@@ -4,6 +4,7 @@ import os
 os.environ["QT_QPA_PLATFORM"] = "offscreen"
 
 import dataclasses  # noqa: E402
+import sys  # noqa: E402
 
 import numpy as np  # noqa: E402
 import pytest  # noqa: E402
@@ -395,9 +396,12 @@ def test_save_figures_and_csv_files_equal_the_terminal_files(win, app, tmp_path)
 
     blocker = tmp_path / "file.txt"
     blocker.write_text("x", encoding="utf-8")
-    for call in (lambda: win.export_csv(tmp_path / "missing" / "x.csv"), lambda: win.export_csv(tmp_path),
-                 lambda: win.export_sweep_csv(""), lambda: win.save_figures(blocker / "sub"),
-                 lambda: win.save_figures(blocker), lambda: win.export_csv(tmp_path / "bad<name.csv")):
+    calls = [lambda: win.export_csv(tmp_path / "missing" / "x.csv"), lambda: win.export_csv(tmp_path),
+             lambda: win.export_sweep_csv(""), lambda: win.save_figures(blocker / "sub"),
+             lambda: win.save_figures(blocker)]
+    if sys.platform == "win32":  # '<' is a valid file name character outside Windows
+        calls.append(lambda: win.export_csv(tmp_path / "bad<name.csv"))
+    for call in calls:
         call()
         text = find(win, "status").text()
         assert text.startswith("error:") and "\n" not in text and text.isascii(), text

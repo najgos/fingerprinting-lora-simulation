@@ -654,7 +654,8 @@ def test_bad_window_input_gives_error_and_code_2(args, tmp_path):
     assert not (tmp_path / "x.png").exists()
 
 
-@pytest.mark.parametrize("name", ["", "missing/x.png", "bad<name.png"])
+@pytest.mark.parametrize("name", ["", "missing/x.png", pytest.param("bad<name.png", marks=pytest.mark.skipif(
+    sys.platform != "win32", reason="'<' is a valid file name character outside Windows"))])
 def test_window_screenshot_path_that_cannot_be_written(name, tmp_path):
     result = run_window("--spacing", "50", "--test-points", "5", "--screenshot", str(tmp_path / name))
     assert result.returncode == 2

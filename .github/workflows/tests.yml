@@ -36,6 +36,6 @@ jobs:
         if: failure()
         shell: bash
         run: |
-          # the last lines of the test log, readable on the pull request without opening the log
-          text=$(tail -n 80 pytest.log | sed -e 's/%/%25/g' -e 's/\r/%0D/g' | sed -e ':a' -e 'N' -e '$!ba' -e 's/\n/%0A/g')
+          # the list of failed tests, readable on the pull request without opening the log
+          text=$(sed -n '/short test summary info/,$p' pytest.log | head -n 40 | sed -e 's/%/%25/g' -e 's/\r/%0D/g' | sed -e ':a' -e 'N' -e '$!ba' -e 's/\n/%0A/g')
           echo "::error title=pytest::$text"
