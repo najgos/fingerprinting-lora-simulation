@@ -50,6 +50,23 @@ P_rx = P_tx + 2·G − PL(d) − S_s(x) − M_s(x) − N
 
 Every default either has a source (ITU-R P.525, P.527-6, 3GPP TR 38.901 UMi LOS for σ, d_c and K, 3GPP TR 36.942 for ρ, Semtech AN1200.13, ERC/REC 70-03) or is marked as an assumption: `python -m lorasim defaults` lists them all.
 
+## Parameters
+
+All parameters are set in the panel of the window, or with the options of the terminal commands; every change is applied with **Run**.
+
+| Group | Parameters |
+|---|---|
+| Area and stations | width, height, grid spacing (the grid always reaches all edges; at most 40 000 nodes), coordinates of the four stations (empty: the corners), station and receiver antenna heights |
+| Radio | EU868 sub-band, spreading factor, bandwidth, Tx power (with an e.r.p. check against the sub-band limit), antenna gain, payload, gap after a frame, noise figure |
+| Path loss | model (two-ray, log-distance), ground type (two-ray), d0, loss at d0 and exponent n (log-distance) |
+| Shadowing | standard deviation σ, correlation distance, correlation between stations ρ |
+| Multipath and frame noise | Ricean K (or Rayleigh, or none), share of the multipath new in every frame, frame noise σ |
+| Frames and receiver positions | frames per station for the scan and for one localization, receiver positions per grid node and per test point |
+| Evaluation | number of test points, NN or WkNN, k, seed |
+| Real-world effects | the five effects below |
+
+The propagation parameters describe a particular site and should be measured there: path loss versus distance gives d0, the loss at d0, n and σ; the spatial correlation of the residuals gives the correlation distance; repeated measurements at one position give the frame noise and the multipath spread. The tooltip of each field describes it, and `python -m lorasim defaults` gives the source of each default or marks it as an assumption.
+
 ## Presets and real-world effects
 
 The preset chooses the starting settings; options given with it override it.
