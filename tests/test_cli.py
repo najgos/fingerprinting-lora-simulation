@@ -626,8 +626,12 @@ def test_extreme_but_valid_sizes_still_report():
 
 def run_window(*args):
     env = dict(os.environ, QT_QPA_PLATFORM="offscreen")
-    return subprocess.run([sys.executable, "-m", "lorasim", "window", *args], cwd=ROOT, capture_output=True,
-                          text=True, check=False, timeout=120, env=env)
+    result = subprocess.run([sys.executable, "-m", "lorasim", "window", *args], cwd=ROOT, capture_output=True,
+                            text=True, check=False, timeout=120, env=env)
+    # Qt's offscreen platform on Linux writes this warning before the program's own output
+    result.stderr = "".join(line for line in result.stderr.splitlines(keepends=True)
+                            if "does not support propagateSizeHints" not in line)
+    return result
 
 
 def test_window_command_saves_a_screenshot_and_exits(tmp_path):
