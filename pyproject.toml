@@ -1,13 +1,12 @@
-# Tool settings only: the application is started with run.bat, not installed as a package.
+# Tool settings only: the program runs from this folder (python -m lorasim), it is not installed.
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
-pythonpath = ["."]       # lets the tests import lorasim from the project folder
-addopts = "-ra"          # short summary of skipped and failed tests at the end
+pythonpath = ["."]
 
 [tool.ruff]
 line-length = 120
-target-version = "py310"
+target-version = "py311"
 
 [tool.ruff.lint]
-select = ["E", "F", "W", "I"]   # pycodestyle errors and warnings, pyflakes, import order
+select = ["E", "F", "W", "I", "B"]   # pycodestyle, pyflakes, import order, bugbear

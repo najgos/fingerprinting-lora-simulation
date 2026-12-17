@@ -1,251 +1,157 @@
-"""Log-distance path loss, exponentially correlated shadowing (shared between stations in part)
-and Ricean multipath with a fixed and a per-frame part."""
-import math
+"""Path loss: free space, log-distance and two-ray over flat ground.
 
+Sources: ITU-R P.525 (free-space loss), ITU-R P.527-6 (ground permittivity: pure water § 5.1.1,
+equations 5-13; soil § 5.2, equations 57-70, silty loam from Table 2).
+"""
 import numpy as np
 
-C = 299_792_458.0
-MAX_RASTER = 2048
-CELLS_PER_CORRELATION_DISTANCE = 10    # coarser rasters overstate short-range correlation
+from lorasim._checks import as_result, check_finite, check_positive
+
+SPEED_OF_LIGHT_M_S = 299_792_458.0
+EPS0_F_M = 8.8541878128e-12  # vacuum permittivity
+
+# ITU-R P.527-6 Table 2, soil type 3 (silty loam), and the soil temperature of the model.
+SOIL_SAND_PERCENT = 30.63
+SOIL_CLAY_PERCENT = 13.48
+SOIL_SPECIFIC_GRAVITY = 2.59  # rho_s, g/cm3
+SOIL_BULK_DENSITY = 1.5750  # rho_b, g/cm3 (equation 57 gives the same value)
+SOIL_TEMPERATURE_C = 23.0
+SOIL_ALPHA = 0.65  # equation 64
+
+GROUND_WATER = {"dry": 0.07, "moist": 0.30, "wet": 0.50}  # volumetric water of the silty loam
+MODELS = ("two-ray", "log-distance", "free-space")
+MIN_DISTANCE_M = 0.1  # every model uses a direct 3-D distance of at least this
+
+
+def _direct_distance(distance_m):
+    """Return the distance as a float array clamped to ``MIN_DISTANCE_M``; ValueError if negative or not finite."""
+    distance = np.asarray(distance_m, dtype=float)
+    if not np.all(np.isfinite(distance) & (distance >= 0)):
+        raise ValueError(f"distance must be finite and not negative, got {distance_m}")
+    return np.maximum(distance, MIN_DISTANCE_M)
+
+
+def _wavelength_m(frequency_mhz):
+    return SPEED_OF_LIGHT_M_S / (check_positive(frequency_mhz, "frequency") * 1e6)
 
 
 def free_space_loss_db(distance_m, frequency_mhz):
-    """ITU-R P.525: free-space basic transmission loss."""
-    wavelength = C / (frequency_mhz * 1e6)
-    return 20 * np.log10(4 * math.pi * np.maximum(distance_m, 1e-3) / wavelength)
+    """Free-space loss in dB (ITU-R P.525): 20·log10(4π·d / λ), with d at least ``MIN_DISTANCE_M``."""
+    distance = _direct_distance(distance_m)
+    return as_result(20 * np.log10(4 * np.pi * distance / _wavelength_m(frequency_mhz)))
 
 
-def reference_loss_db(frequency_mhz):
-    """Free-space loss at 1 m."""
-    return float(free_space_loss_db(1.0, frequency_mhz))
+def log_distance_loss_db(distance_m, frequency_mhz, d0_m, pl0_db, n):
+    """Log-distance loss pl0 + 10·n·log10(d / d0) in dB, never below free-space loss at the same distance.
+
+    The distance d is at least ``MIN_DISTANCE_M``.
+    """
+    distance = _direct_distance(distance_m)
+    d0 = check_positive(d0_m, "reference distance")
+    pl0 = check_finite(pl0_db, "pl0")
+    exponent = check_finite(n, "n")
+    loss = pl0 + 10 * exponent * np.log10(distance / d0)
+    return as_result(np.maximum(loss, free_space_loss_db(distance, frequency_mhz)))
 
 
-def path_loss_db(distance_m, env, frequency_mhz):
-    """Log-distance model PL(d0) + 10 n log10(d / d0), never below free-space loss."""
-    d = np.maximum(distance_m, 1.0)
-    pl = env.reference_loss + 10 * env.path_loss_exponent * np.log10(d / env.reference_distance)
-    return np.maximum(pl, free_space_loss_db(d, frequency_mhz))
-
-
-# Ground: soil model of ITU-R P.527-6 § 5.2 (valid at all frequencies up to 1000 GHz).
-# Soil texture: silty loam from Table 2; temperature 23 °C as in Figs 14-16 of the Recommendation.
-SOIL = {"sand": 30.63, "clay": 13.48, "rho_s": 2.59, "rho_b": 1.5750, "temperature_c": 23.0}
-# Volumetric water content (m3/m3). 0.07 and 0.5 are the dry and wet soil examples of P.527-6;
-# 0.3 is an assumption between them.
-GROUND_TYPES = {
-    "Dry soil (7 % water)": 0.07,
-    "Moist soil (30 % water)": 0.30,
-    "Wet soil (50 % water)": 0.50,
-}
-
-
-def pure_water_debye(f_ghz, temperature_c):
-    """ITU-R P.527-6 eqs (6)-(13): real and imaginary part of the permittivity of pure water."""
-    theta = 300 / (temperature_c + 273.15) - 1
+def _pure_water_permittivity(f_ghz, temperature_c):
+    """Real and imaginary parts of the permittivity of pure water, P.527-6 equations 6-13."""
+    theta = 300.0 / (temperature_c + 273.15) - 1.0
     eps_s = 77.66 + 103.3 * theta
     eps_1 = 0.0671 * eps_s
     eps_inf = 3.52 - 7.52 * theta
-    f1 = 20.20 - 146.4 * theta + 316 * theta ** 2
+    f1 = 20.20 - 146.4 * theta + 316.0 * theta**2
     f2 = 39.8 * f1
-    real = (eps_s - eps_1) / (1 + (f_ghz / f1) ** 2) + (eps_1 - eps_inf) / (1 + (f_ghz / f2) ** 2) + eps_inf
-    imag = ((f_ghz / f1) * (eps_s - eps_1) / (1 + (f_ghz / f1) ** 2)
-            + (f_ghz / f2) * (eps_1 - eps_inf) / (1 + (f_ghz / f2) ** 2))
+    x1, x2 = f_ghz / f1, f_ghz / f2
+    real = (eps_s - eps_1) / (1 + x1**2) + (eps_1 - eps_inf) / (1 + x2**2) + eps_inf
+    imag = x1 * (eps_s - eps_1) / (1 + x1**2) + x2 * (eps_1 - eps_inf) / (1 + x2**2)
     return real, imag
 
 
-def soil_permittivity(f_ghz, water_content, sand, clay, rho_s, rho_b, temperature_c):
-    """ITU-R P.527-6 eqs (58)-(70): complex relative permittivity eps' - j eps'' of soil.
+def ground_values(frequency_mhz, water):
+    """Silty loam at 23 °C (ITU-R P.527-6 § 5.2): (eps_real, eps_imag, sigma_s_per_m).
 
-    Mixture of soil particles (sand, clay, silt), air, bound water and free water; `water_content`
-    is the volumetric water content mv, sand and clay are percentages by volume.
+    ``water`` is the volumetric water content (0 < water < 1). ``eps_imag`` is ε″ of P.527-6 and already
+    contains the conduction loss; ``sigma = eps_imag · 2π·f·ε0``.
     """
-    alpha = 0.65
-    beta_re = 1.2748 - 0.00519 * sand - 0.00152 * clay
-    beta_im = 1.33797 - 0.00603 * sand - 0.00166 * clay
-    eps_sm = (1.01 + 0.44 * rho_s) ** 2 - 0.062
+    f_hz = check_positive(frequency_mhz, "frequency") * 1e6
+    mv = np.asarray(water, dtype=float)
+    if not np.all((mv > 0) & (mv < 1)):
+        raise ValueError(f"volumetric water content must be between 0 and 1, got {water}")
+    f_ghz = f_hz / 1e9
+    sand, clay = SOIL_SAND_PERCENT, SOIL_CLAY_PERCENT
+    rho_s, rho_b, alpha = SOIL_SPECIFIC_GRAVITY, SOIL_BULK_DENSITY, SOIL_ALPHA
+
+    # Effective conductivity of the free water, equations 67-70.
     sigma_1 = 0.0467 + 0.2204 * rho_b - 0.004111 * sand - 0.006614 * clay
     sigma_2 = -1.645 + 1.939 * rho_b - 0.0225622 * sand + 0.01594 * clay
     x = f_ghz / 1.35
-    sigma_re = x * (sigma_1 - sigma_2) / (1 + x ** 2)
-    sigma_im = sigma_2 + (sigma_1 - sigma_2) / (1 + x ** 2)
-    water_re, water_im = pure_water_debye(f_ghz, temperature_c)
-    conduction = 18 / f_ghz * (rho_s - rho_b) / (rho_s * water_content)
-    free_re = water_re + sigma_re * conduction
-    free_im = water_im + sigma_im * conduction
-    real = (1 + rho_b / rho_s * (eps_sm ** alpha - 1)
-            + water_content ** beta_re * free_re ** alpha - water_content) ** (1 / alpha)
-    imag = (water_content ** beta_im * free_im ** alpha) ** (1 / alpha)
-    return complex(real, -imag)
+    sigma_eff_real = x * (sigma_1 - sigma_2) / (1 + x**2)
+    sigma_eff_imag = sigma_2 + (sigma_1 - sigma_2) / (1 + x**2)
+
+    # Free water, equations 65-66.
+    water_real, water_imag = _pure_water_permittivity(f_ghz, SOIL_TEMPERATURE_C)
+    share = (rho_s - rho_b) / (rho_s * mv)
+    free_real = water_real + 18 * sigma_eff_real / f_ghz * share
+    free_imag = water_imag + 18 * sigma_eff_imag / f_ghz * share
+
+    # Four-component mixture, equations 59-63.
+    eps_solid = (1.01 + 0.44 * rho_s) ** 2 - 0.062
+    beta_real = 1.2748 - 0.00519 * sand - 0.00152 * clay
+    beta_imag = 1.33797 - 0.00603 * sand - 0.00166 * clay
+    eps_real = (1 + rho_b / rho_s * (eps_solid**alpha - 1) + mv**beta_real * free_real**alpha - mv) ** (1 / alpha)
+    eps_imag = (mv**beta_imag * free_imag**alpha) ** (1 / alpha)
+    sigma = eps_imag * 2 * np.pi * f_hz * EPS0_F_M
+    return as_result(eps_real), as_result(eps_imag), as_result(sigma)
 
 
-def ground_permittivity(ground, frequency_mhz):
-    """Complex relative permittivity of the ground type at the given frequency."""
-    return soil_permittivity(frequency_mhz / 1000, GROUND_TYPES[ground], **SOIL)
+def two_ray_loss_db(distance_m, h_station_m, h_receiver_m, frequency_mhz, water):
+    """Two-ray loss in dB over flat silty loam; ``distance_m`` is the horizontal distance.
 
-
-def ground_reflection(sin_grazing, eps_c):
-    """Fresnel reflection coefficient of the ground for vertical polarization (vertical antennas)."""
-    root = np.sqrt(eps_c - (1 - sin_grazing ** 2))
-    return (eps_c * sin_grazing - root) / (eps_c * sin_grazing + root)
-
-
-def two_ray_loss_db(distance_m, h_tx, h_rx, frequency_mhz, ground):
-    """Direct wave plus the wave reflected by flat ground (both antennas isotropic in elevation).
-
-    Close to the station the loss follows free space with interference ripples; beyond the
-    breakpoint 4 h_tx h_rx / wavelength it grows by about 40 dB per decade.
+    Each ray falls off as 1/r over its own path (direct: 3-D distance; reflected: via the image antenna).
+    The reflected ray is weighted by the Fresnel coefficient for vertical polarization at the grazing
+    angle, with the complex permittivity ε′ − jε″ from :func:`ground_values`. The direct ray is at least
+    ``MIN_DISTANCE_M`` long, in its amplitude and its phase; the reflected ray is unchanged.
     """
-    wavelength = C / (frequency_mhz * 1e6)
-    d = np.asarray(distance_m, dtype=float)
-    d1 = np.maximum(np.hypot(d, h_tx - h_rx), 1.0)
-    d2 = np.maximum(np.hypot(d, h_tx + h_rx), d1)
-    gamma = ground_reflection((h_tx + h_rx) / d2, ground_permittivity(ground, frequency_mhz))
-    k = 2 * math.pi / wavelength
-    field = np.exp(-1j * k * d1) / d1 + gamma * np.exp(-1j * k * d2) / d2
-    return -20 * np.log10(wavelength / (4 * math.pi) * np.abs(field))
+    distance = np.asarray(distance_m, dtype=float)
+    if not np.all(np.isfinite(distance) & (distance >= 0)):
+        raise ValueError(f"distance must be finite and not negative, got {distance_m}")
+    h_t = check_positive(h_station_m, "station height")
+    h_r = check_positive(h_receiver_m, "receiver height")
+    lam = _wavelength_m(frequency_mhz)
+    eps_real, eps_imag, _ = ground_values(frequency_mhz, water)
+    eps = np.asarray(eps_real) - 1j * np.asarray(eps_imag)
+
+    r1 = np.maximum(np.hypot(distance, h_t - h_r), MIN_DISTANCE_M)
+    r2 = np.hypot(distance, h_t + h_r)
+    sin_psi = (h_t + h_r) / r2
+    root = np.sqrt(eps - (1 - sin_psi**2))
+    gamma = (eps * sin_psi - root) / (eps * sin_psi + root)
+    k = 2 * np.pi / lam
+    field = np.exp(-1j * k * r1) / r1 + gamma * np.exp(-1j * k * r2) / r2
+    return as_result(-20 * np.log10(lam / (4 * np.pi) * np.abs(field)))
 
 
-PATH_LOSS_MODELS = ("Log-distance", "Two-ray")
+def path_loss_db(model, distance_m, h_station_m, h_receiver_m, frequency_mhz, ground="moist",
+                 d0_m=1.0, pl0_db=None, n=2.0):
+    """Path loss in dB of ``model`` (one of ``MODELS``) at the horizontal distances ``distance_m``.
 
-
-def link_loss_db(distance_2d, h_tx, h_rx, env, frequency_mhz):
-    """Mean path loss of a link: log-distance on the 3-D distance, or the two-ray model."""
-    if env.path_loss_model == "Two-ray":
-        return two_ray_loss_db(distance_2d, h_tx, h_rx, frequency_mhz, env.ground)
-    return path_loss_db(np.hypot(distance_2d, h_tx - h_rx), env, frequency_mhz)
-
-
-class ShadowField:
-    """Gaussian random field with standard deviation sigma and exponential correlation.
-
-    The correlation between two positions is exp(-distance / correlation_distance), as in
-    Gudmundson (1991) and 3GPP TR 38.901. White noise on a raster is filtered with the square
-    root of the matching 2-D spectrum; values between raster cells are interpolated bilinearly.
+    Two-ray uses the horizontal distance with both heights over the ``ground`` of ``GROUND_WATER``;
+    free space and log-distance use the 3-D distance between the antennas. Log-distance takes ``d0_m``,
+    ``pl0_db`` (None = free-space loss at d0) and ``n``. Every model uses a direct 3-D distance of at
+    least ``MIN_DISTANCE_M``. ValueError for an unknown model or ground.
     """
-
-    def __init__(self, width, height, sigma, correlation_distance, rng):
-        self.sigma = sigma
-        if sigma <= 0:
-            return
-        margin = 4 * correlation_distance            # avoids wrap-around of the FFT filter
-        span_x, span_y = width + 2 * margin, height + 2 * margin
-        cell = max(correlation_distance / CELLS_PER_CORRELATION_DISTANCE, max(span_x, span_y) / MAX_RASTER)
-        nx, ny = int(math.ceil(span_x / cell)) + 1, int(math.ceil(span_y / cell)) + 1
-        white = rng.standard_normal((ny, nx))
-        fx = np.fft.fftfreq(nx, d=cell)
-        fy = np.fft.fftfreq(ny, d=cell)
-        f2 = fx[None, :] ** 2 + fy[:, None] ** 2
-        # 2-D spectrum of exp(-r/d) is proportional to (1 + (2 pi d f)^2)^(-3/2)
-        amplitude = (1 + (2 * math.pi * correlation_distance) ** 2 * f2) ** -0.75
-        smooth = np.real(np.fft.ifft2(np.fft.fft2(white) * amplitude))
-        smooth /= smooth.std()
-        self.values = smooth * sigma
-        self.origin = -margin
-        self.cell = cell
-        self.coarse = cell > correlation_distance / CELLS_PER_CORRELATION_DISTANCE * 1.01
-
-    def __call__(self, x, y):
-        x = np.asarray(x, dtype=float)
-        if self.sigma <= 0:
-            return np.zeros_like(x)
-        fx = (x - self.origin) / self.cell
-        fy = (np.asarray(y, dtype=float) - self.origin) / self.cell
-        ny, nx = self.values.shape
-        x0 = np.clip(np.floor(fx).astype(int), 0, nx - 2)
-        y0 = np.clip(np.floor(fy).astype(int), 0, ny - 2)
-        tx, ty = fx - x0, fy - y0
-        v = self.values
-        top = v[y0, x0] * (1 - tx) + v[y0, x0 + 1] * tx
-        bottom = v[y0 + 1, x0] * (1 - tx) + v[y0 + 1, x0 + 1] * tx
-        return top * (1 - ty) + bottom * ty
-
-
-class CorrelatedShadow:
-    """Shadowing of one station: a part shared by all stations plus the station's own part.
-
-    S_s = sqrt(rho) * common + sqrt(1 - rho) * own_s. Both fields have the same sigma and spatial
-    correlation, so every station keeps sigma and any two stations are correlated with rho
-    (3GPP TR 36.942 uses 0.5 between sites).
-    """
-
-    def __init__(self, common, own, rho):
-        self.common, self.own, self.rho = common, own, rho
-        self.sigma = own.sigma
-        self.coarse = getattr(own, "coarse", False)
-
-    def __call__(self, x, y):
-        return math.sqrt(self.rho) * self.common(x, y) + math.sqrt(1 - self.rho) * self.own(x, y)
-
-
-_RICE_OFFSET = {}
-_FADING_STATS = {}
-
-
-def _k_linear(k_factor_db, k_rayleigh):
-    return 0.0 if k_factor_db <= k_rayleigh else 10 ** (k_factor_db / 10)
-
-
-def los_amplitude(k_factor_db, k_rayleigh, k_none):
-    """Amplitude of the line-of-sight part when the total mean power is 1 (scattered power 1 - los^2)."""
-    if k_factor_db >= k_none:
-        return 1.0
-    k_lin = _k_linear(k_factor_db, k_rayleigh)
-    return math.sqrt(k_lin / (k_lin + 1))
-
-
-def rice_amplitude(k_factor_db, size, rng, k_rayleigh, k_none):
-    """Complex amplitude with mean power 1: line-of-sight part plus Gaussian scattered part."""
-    los = los_amplitude(k_factor_db, k_rayleigh, k_none)
-    s = math.sqrt((1 - los ** 2) / 2)
-    return los + s * (rng.standard_normal(size) + 1j * rng.standard_normal(size))
-
-
-def _rice_power_db(k_lin, size, rng):
-    los = math.sqrt(k_lin / (k_lin + 1))
-    s = math.sqrt(1 / (2 * (k_lin + 1)))
-    h = los + s * (rng.standard_normal(size) + 1j * rng.standard_normal(size))
-    return 10 * np.log10(np.abs(h) ** 2)
-
-
-def multipath_db(k_factor_db, size, rng, k_rayleigh, k_none):
-    """Ricean (or Rayleigh) power gain in dB at fixed positions, zero mean in dB.
-
-    The mean in dB is removed because path-loss models are fitted to measured dB values.
-    """
-    if k_factor_db >= k_none:
-        return np.zeros(size)
-    k_lin = _k_linear(k_factor_db, k_rayleigh)
-    if k_lin not in _RICE_OFFSET:
-        _RICE_OFFSET[k_lin] = float(_rice_power_db(k_lin, 400_000, np.random.default_rng(12345)).mean())
-    return _rice_power_db(k_lin, size, rng) - _RICE_OFFSET[k_lin]
-
-
-def dynamic_gain_db(fixed, dynamic_share, rng, los):
-    """Power gain in dB of single frames: the line of sight stays, the scattered part changes in part.
-
-    `fixed` holds the complex amplitudes (from rice_amplitude, mean power 1) at the position of each
-    frame and `los` their line-of-sight part. A share `dynamic_share` of the scattered (multipath)
-    power is new in every frame (moving people, vehicles, leaves); frames are independent. The line
-    of sight is not affected, so the K-factor and the mean power stay the same. The mean in dB is
-    not removed here (see fading_stats_db).
-    """
-    scattered_power = 1 - los ** 2
-    new = math.sqrt(dynamic_share * scattered_power / 2) * (
-        rng.standard_normal(fixed.shape) + 1j * rng.standard_normal(fixed.shape))
-    h = los + math.sqrt(1 - dynamic_share) * (fixed - los) + new
-    return 10 * np.log10(np.abs(h) ** 2)
-
-
-def fading_stats_db(k_factor_db, dynamic_share, k_rayleigh, k_none):
-    """Mean and standard deviation in dB of the single-frame multipath gain (fixed and dynamic part)."""
-    key = (float(k_factor_db), float(dynamic_share))
-    if key not in _FADING_STATS:
-        if k_factor_db >= k_none:
-            _FADING_STATS[key] = (0.0, 0.0)            # no multipath: nothing to change either
-        else:
-            rng = np.random.default_rng(12345)
-            los = los_amplitude(k_factor_db, k_rayleigh, k_none)
-            fixed = rice_amplitude(k_factor_db, 400_000, rng, k_rayleigh, k_none)
-            g = dynamic_gain_db(fixed, dynamic_share, rng, los)
-            _FADING_STATS[key] = (float(g.mean()), float(g.std()))
-    return _FADING_STATS[key]
+    if model not in MODELS:
+        raise ValueError(f"model must be one of {', '.join(MODELS)}, got {model!r}")
+    if ground not in GROUND_WATER:
+        raise ValueError(f"ground must be one of {', '.join(GROUND_WATER)}, got {ground!r}")
+    distance = np.asarray(distance_m, dtype=float)
+    if model == "two-ray":
+        return two_ray_loss_db(distance, h_station_m, h_receiver_m, frequency_mhz, GROUND_WATER[ground])
+    h_t = check_positive(h_station_m, "station height")
+    h_r = check_positive(h_receiver_m, "receiver height")
+    slant = np.hypot(distance, h_t - h_r)
+    if model == "free-space":
+        return free_space_loss_db(slant, frequency_mhz)
+    pl0 = free_space_loss_db(d0_m, frequency_mhz) if pl0_db is None else pl0_db
+    return log_distance_loss_db(slant, frequency_mhz, d0_m, pl0, n)
