@@ -1,0 +1,102 @@
+"""Texts that the terminal commands and the window both show: the report of a run and English error texts.
+
+No user interface here: ``lorasim.__main__`` prints these texts, ``lorasim.window`` shows them.
+"""
+import errno
+
+# Errors of the model for invalid or extreme settings; reported as ``error:`` (exit code 2 in the terminal).
+MODEL_ERRORS = (ValueError, OverflowError, FloatingPointError)
+
+# English texts for the errors of writing files and folders, by errno. The operating system's own text
+# (``OSError.strerror``) is in the user's language on Windows, and every text the program prints is English.
+OS_ERROR_TEXTS = {
+    errno.ENOENT: "no such file or folder",
+    errno.ENOTDIR: "a part of the path is not a folder",
+    errno.EISDIR: "it is a folder",
+    errno.EEXIST: "a file or folder of that name already exists",
+    errno.EACCES: "permission denied",
+    errno.EPERM: "operation not permitted",
+    errno.EINVAL: "invalid argument, for example a name with characters the system does not allow",
+    errno.ENAMETOOLONG: "the name is too long",
+    errno.ENOSPC: "no space left on the device",
+    errno.EROFS: "the file system is read-only",
+    errno.EBUSY: "the file or folder is in use",
+    errno.EMFILE: "too many open files",
+    errno.ENFILE: "too many open files",
+    errno.EIO: "input/output error",
+}
+
+
+def os_error_text(exc):
+    """An English description of ``exc``, an OSError, that does not depend on the system's language.
+
+    The text comes from ``OS_ERROR_TEXTS`` by errno, never from ``exc.strerror``; a Windows error code is
+    added as a number. An OSError without errno was raised by Python code, not by the system, so its own
+    message is used.
+    """
+    if exc.errno is None:
+        return str(exc) or type(exc).__name__
+    text = OS_ERROR_TEXTS.get(exc.errno)
+    if text is None:
+        text = f"system error {errno.errorcode.get(exc.errno, exc.errno)}"
+    winerror = getattr(exc, "winerror", None)
+    if winerror is not None:
+        text += f" (Windows error {winerror})"
+    return text
+
+
+def evaluate_report(settings, result):
+    """Values of the report as a dict with the JSON keys of ``evaluate``, not rounded."""
+    return {
+        "n_nodes": result.n_nodes,
+        "spacing_x_m": result.spacing_x_m,
+        "spacing_y_m": result.spacing_y_m,
+        "method": settings.method,
+        "k": settings.k,
+        "seed": settings.seed,
+        "mean_error_m": result.mean_error_m,
+        "median_error_m": result.median_error_m,
+        "p90_error_m": result.p90_error_m,
+        "max_error_m": result.max_error_m,
+        "frame_loss_percent": result.frame_loss_percent,
+        "scan_time_h": result.scan_time_s / 3600.0,
+        "scan_transmit_min": result.scan_transmit_s / 60.0,
+        "scan_walk_h": result.scan_walk_s / 3600.0,
+        "scan_setup_h": result.scan_setup_s / 3600.0,
+        "localization_time_s": result.localization_time_s,
+        "localizations_per_hour": result.localizations_per_hour,
+        "erp_mw": result.erp_mw,
+        "erp_limit_mw": result.erp_limit_mw,
+        "warnings": list(result.warnings),
+    }
+
+
+def format_evaluate(settings, report):
+    """Readable text with units for the values of :func:`evaluate_report`; warnings on 'warning:' lines."""
+    method = "NN" if settings.method == "nn" else f"WkNN, k = {settings.k}"
+    lines = [
+        f"Grid:                {report['n_nodes']} nodes, spacing {report['spacing_x_m']:.3f} m x "
+        f"{report['spacing_y_m']:.3f} m over {settings.width_m:g} m x {settings.height_m:g} m",
+        f"Localization:        {method}, {settings.test_points} random test points, seed {report['seed']}",
+        f"Mean error:          {report['mean_error_m']:.2f} m",
+        f"Median error:        {report['median_error_m']:.2f} m",
+        f"90th percentile:     {report['p90_error_m']:.2f} m",
+        f"Maximum error:       {report['max_error_m']:.2f} m",
+        f"Frame loss:          {report['frame_loss_percent']:.3f} % (scan and localizations)",
+        f"Scan time:           {report['scan_time_h']:.2f} h (transmission {report['scan_transmit_min']:.1f} min; "
+        f"{settings.scan_frames} frames per station and node)",
+    ]
+    if report["scan_walk_h"] != 0:
+        lines.append(f"  walking:           {report['scan_walk_h']:.2f} h (route between the grid nodes at "
+                     f"{settings.walk_speed_mps:g} m/s, part of the scan time)")
+    if report["scan_setup_h"] != 0:
+        lines.append(f"  set-up:            {report['scan_setup_h']:.2f} h ({settings.setup_s:g} s per grid node, "
+                     "part of the scan time)")
+    lines += [
+        f"One localization:    {report['localization_time_s']:.2f} s ({settings.loc_frames} frames per station)",
+        f"Localizations per hour: at most {report['localizations_per_hour']} (duty cycle and localization time)",
+        f"e.r.p.:              {report['erp_mw']:.1f} mW (limit {report['erp_limit_mw']:g} mW in the "
+        f"{settings.sub_band} MHz sub-band)",
+    ]
+    lines += [f"warning: {text}" for text in report["warnings"]]
+    return "\n".join(lines)
