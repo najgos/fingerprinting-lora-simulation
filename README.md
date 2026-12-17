@@ -98,10 +98,11 @@ The body loss has the largest effect. Together, the effects raise the mean error
 
 The File menu saves the figures as PNG and exports the fingerprint map (`x_m, y_m, rssi_s1..s4, frames_s1..s4`), the sweep and the comparison as CSV.
 
-| | |
+| RSSI / coverage | Error |
 |---|---|
 | ![RSSI map](docs/app_rssi.png) | ![Error](docs/app_error.png) |
-| ![Grid spacing sweep](docs/app_sweep_grid.png) | |
+
+![Grid spacing sweep](docs/app_sweep_grid.png)
 
 ## Running
 
