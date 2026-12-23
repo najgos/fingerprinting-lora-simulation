@@ -10,7 +10,7 @@ Iteration: 0 / 8
 No progress: 0 / 2
 Passing: all of E0 to E3
 Running: none
-Lock: none
+Lock: cse_01YBX8EenNXh2GxAu7rfpej2, since 2026-12-23 22:42
 Waiting for: accept stage 3 and approve contract 4, walks drawn as in the tab Tracking
 
 ## Now
