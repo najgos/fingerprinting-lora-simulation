@@ -1595,7 +1595,8 @@ def whole_path(tmp):
         ("simulate-walk", t / "site.json", t / "route.csv", "--map", t / "map.bin", "--out", t / "walk.csv", *world,
          "--walk", "2"),
         ("walk", t / "site.json", t / "map.bin", t / "walk.csv"),
-        ("walk", t / "site.json", t / "map.bin", t / "walk.csv", "--csv", t / "routes.csv"),
+        ("walk", t / "site.json", t / "map.bin", t / "walk.csv", "--csv", t / "routes.csv", "--figures",
+         tmp / "terminal-pictures"),
         None, None, ("walk", t / "site.json", t / "first.bin", t / "walk.csv", "--csv", t / "other-map.csv")]
     with ThreadPoolExecutor(1) as pool:
         running = pool.submit(window, tmp, *steps, options=PANEL[:2])
@@ -1614,12 +1615,15 @@ def whole_path(tmp):
     for i, views in ((0, ["Site"]), (3, ["Site", "Scan: RSSI", "Scan: coverage"]),
                      (5, ["Site", "Scan: RSSI", "Scan: coverage", "Map: RSSI", "Map: uncertainty"]),
                      (12, ["Site", "Scan: RSSI", "Scan: coverage", "Map: RSSI", "Map: uncertainty", "Walk: routes",
-                           "Walk: errors"]),
+                           "Walk: over time", "Walk: errors"]),
                      (15, ["Site", "Scan: RSSI", "Scan: coverage", "Map: RSSI", "Map: uncertainty"])):
         need(shown[i]["views"] == views, f"after {steps[i]['click']} the pictures are {shown[i]['views']}")
     pictures = {p.name for p in (w / "pictures").iterdir()}
     need(pictures == {"site.png", "rssi.png", "coverage.png", "map_rssi.png", "map_uncertainty.png", "walk.png",
-                      "errors.png"} and all(is_png(w / "pictures" / p) for p in pictures), f"pictures {pictures}")
+                      "walk_time.png", "errors.png"} and all(is_png(w / "pictures" / p) for p in pictures),
+         f"pictures {pictures}")
+    pictures = {p.name for p in (tmp / "terminal-pictures").iterdir()}
+    need(pictures == {"walk.png", "walk_time.png", "errors.png"}, f"'field walk --figures' writes {pictures}")
 
 
 @criterion("E4.K3", "the tab offers only what is possible, and a refused or cancelled step changes nothing")
@@ -1750,11 +1754,20 @@ def sizes(tmp):
     good("field", "simulate-walk", world, route, "--map", tmp / "garden.bin", "--out", tmp / "walk.csv")
     steps = [click("site_open", world), click("scan_read", [recorded]), click("map_open", tmp / "garden.bin"),
              click("walk_read", tmp / "walk.csv"),
-             *({"set": {"site_view": view}} for view in ("Scan: coverage", "Map: uncertainty", "Walk: errors"))]
-    for after in window(tmp, *steps):
+             *({"set": {"site_view": view}} for view in ("Scan: coverage", "Map: uncertainty", "Walk: errors",
+                                                              "Walk: over time", "Walk: routes")),
+             *({"set": {"site_highlight": name}} for name in ("Known route", "Live", "Corrected", "All paths"))]
+    shown = window(tmp, *steps)
+    for after in shown:
         canvas, least = after["canvas"], 0.65 if after["view"].startswith(("Scan", "Map")) else 0.75
         need(canvas["cut_off"] <= 2, f"{after['view']}: {canvas['cut_off']:.0f} pixels of the picture are cut off")
-        need(canvas["plot"] >= least, f"{after['view']}: the plot takes only {canvas['plot']:.0%} of the picture")
+        alone = after["view"] in ("Site", "Walk: routes")
+        need(canvas["plot"] >= least and (not alone or canvas["largest"] >= 0.7),
+             f"{after['view']}: the plot takes only {canvas['largest']:.0%} of the picture")
+    look = shown[3]["canvas"]
+    need(look["timed"] == ["later", "now", "true"], f"only {look['timed']} darken with time, as in the tab Tracking")
+    seen = [after["canvas"]["picture"] for after in shown[8:13]]
+    need(seen[0] == seen[4] and len(set(seen)) == 4, "site_highlight does not change the picture")
 
 
 @criterion("E4.K6", "a refresh route that is too short is announced, and no CSV file replaces a map")

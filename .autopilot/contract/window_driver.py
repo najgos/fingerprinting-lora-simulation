@@ -22,6 +22,7 @@ from pathlib import Path
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 
+from matplotlib.collections import LineCollection  # noqa: E402
 from PySide6.QtCore import QTimer  # noqa: E402
 from PySide6.QtWidgets import (  # noqa: E402
     QAbstractButton,
@@ -60,7 +61,10 @@ def drawing(canvas):
     needed, dpi = figure.get_tightbbox(canvas.get_renderer()), figure.dpi
     width, height = figure.get_size_inches()
     boxes = [axes.get_position() for axes in figure.axes]
-    return {"cut_off": dpi * max(0, -needed.x0, -needed.y0, needed.x1 - width, needed.y1 - height),
+    timed = [line.get_gid() for axes in figure.axes for line in axes.collections
+             if isinstance(line, LineCollection) and line.get_array() is not None and len(set(line.get_array())) > 1]
+    return {"timed": sorted(filter(None, timed)), "largest": max(max(b.width, b.height) for b in boxes),
+            "cut_off": dpi * max(0, -needed.x0, -needed.y0, needed.x1 - width, needed.y1 - height),
             "plot": max(max(b.x1 for b in boxes) - min(b.x0 for b in boxes),
                         max(b.y1 for b in boxes) - min(b.y0 for b in boxes))}
 

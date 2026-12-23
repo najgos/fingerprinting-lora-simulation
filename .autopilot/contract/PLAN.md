@@ -87,7 +87,8 @@ real measurements. After the user accepts the result, `.autopilot/` is removed.
   in the status line, earlier results stay, no file of the user is overwritten. Another site clears the results of the former.
 - E4.K4 (slow) A long calculation shows its progress, the window keeps reacting, and Cancel really stops it within 5 s.
 - E4.K5 At the usual and at the smallest window size no button is cut and the picture chosen is large enough to see. At the usual
-  size every picture fits: nothing is cut off, and the plot itself takes at least three
+  size every picture fits: nothing is cut off, a recorded walk looks as in the tab Tracking (also in
+  the files of `field walk --figures`), and the plot itself takes at least three
   quarters of its width or height (four maps together 65 %); the panel of the simulator on the left is hidden in this tab to make room. The six old tabs are unchanged; the window still fits a screen of 1280 x 800.
 - E4.K6 `field route --lines` warns when the route is too short to correct a map; no CSV file replaces a device map.
 - E4.K7 (slow) The README leads through the tab, naming every button, and through the work in the field; its practice commands work.

@@ -11,11 +11,12 @@ No progress: 0 / 2
 Passing: all of E0 to E3
 Running: none
 Lock: none
-Waiting for: accept stage 3 and approve contract 4 with the larger route picture
+Waiting for: accept stage 3 and approve contract 4, walks drawn as in the tab Tracking
 
 ## Now
 Contract 4 is written and reviewed (3 rounds; the last finding, a stale picture after a step, fixed with the line the reviewer tried; then
-"pictures fit the tab" added to E4.K5 by the manager, then the user's wish that the picture uses the room there is: panel hidden, larger plot; tried on the throwaway
+"pictures fit the tab" added to E4.K5 by the manager, then the user's wish that the picture uses the room there is: panel hidden, larger plot, and that
+the walk looks as in the tab Tracking (site_highlight, "Walk: over time", walk_time.png); tried on the throwaway
 tab, not reviewed). It waits for the user's approval,
 together with the result of stage 3. Until then only `strays` and `wait`, no `check-contract`. After it: `contract --number 4`.
 

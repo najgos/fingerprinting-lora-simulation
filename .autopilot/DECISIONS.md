@@ -425,10 +425,17 @@ The tab is the seventh and last, text `Real site`. The check finds everything by
   simulator, is hidden while this tab is shown and comes back with the others; the route is drawn for the size of the canvas, with a title of one line
   (the report has the details) and the legend beside or below the map, whichever leaves the larger map.
 - The pictures of a file (`figure_walk` and others) do not fit the tab as they are: small plots, legends cut off. At the usual size nothing of a picture
-  may stick out of the canvas, and the plot takes at least 75 % of its width or height (four maps together 65 %). The files keep
+  may stick out of the canvas, and the plot takes at least 75 % of its width or height (four maps together 65 %, the map of `Site` and `Walk: routes` without legend
+  and time bars 70 %). The files keep
   their present look.
+- The user wants the pictures of a recorded walk to look as in the tab Tracking, in the window and in the files: `Walk: routes` (walk.png) like `figure_track`,
+  `Walk: over time` (walk_time.png, also written by `field walk --figures`) like `figure_track_time`, sharing their code. That is: colours that darken with
+  time, a ring at the start, a square at the stop, live as dots with a smoothed line, arrows, three time bars. The names are `known route`, `live`,
+  `corrected`; the lines have the gids `true`, `now`, `later` as there. Different from there: gaps where the known route is missing, small numbers
+  at the checkpoints, no other marks for them, and the legend and the time bars beside the map when that leaves a larger map. `site_highlight` (choice: `All
+  paths`, `Known route`, `Live`, `Corrected`) as `track_highlight`; it changes both pictures. `Walk: errors` keeps its look.
 - Inputs: `refresh_lines` (spin box, m, default 10: `--lines`), `route_points` (line of text, `5,5 55,5 ...`: `--points`). `site_view` (choice
-  of the picture): `Site`, `Scan: RSSI`, `Scan: coverage`, `Map: RSSI`, `Map: uncertainty`, `Walk: routes`, `Walk: errors`, only those there are, in this
+  of the picture): `Site`, `Scan: RSSI`, `Scan: coverage`, `Map: RSSI`, `Map: uncertainty`, `Walk: routes`, `Walk: over time`, `Walk: errors`, only those there are, in this
   order; after a step the first picture of that step is chosen. `site_report` (QPlainTextEdit, read-only): the readable report of the last step, the
   text of the terminal command. A map opened from a file has pictures too, always without nodes; one made in the tab shows the nodes
   of its scan. Steps without a terminal command: `refresh_read` reports the updates that can be used and the warnings, and refuses a walk with too few
@@ -450,7 +457,7 @@ The tab is the seventh and last, text `Real site`. The check finds everything by
   belong to the former; the walk can be read again.
 - The virtual receiver takes the world (preset, seed, path loss, shadowing, effects) from the panel (it keeps its values while hidden), and area, stations and radio from
   the site: `simulate-scan`; `simulate-walk --drift-sigma 0` without a map for the refresh walk; `simulate-walk --map ... --walk 2` for the walk.
-- `pictures_save` writes all pictures there are into a folder: site.png, rssi.png, coverage.png, map_rssi.png, map_uncertainty.png, walk.png, errors.png. `Site`
+- `pictures_save` writes all pictures there are into a folder: site.png, rssi.png, coverage.png, map_rssi.png, map_uncertainty.png, walk.png, walk_time.png, errors.png. `Site`
   shows the area, the stations, the nodes in walking order and the routes saved, with their checkpoints.
 - Everything longer than a moment, `pictures_save` and the virtual recordings included, runs in the worker of the window with `Cancel`; the window never
   stops reacting for more than a second. Long calculations show a number in the status line at least once a second. After Cancel the
