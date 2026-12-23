@@ -119,8 +119,9 @@ class RadioMap:
     every station, 0 for one that is not usable, and ``scan_variance`` their mean.
 
     ``weight`` (optional, positive, like ``frames``): the noise variance of a fingerprint is in inverse proportion to
-    it, and ``noise_db2`` is then that of a fingerprint of weight 1. ``shape`` (optional) is the raster, columns and
-    rows, at least 2 each.
+    it, but only among stations with the same weights at all nodes. Every such group has the noise share q at its own
+    mean weight, so the same weight can mean another noise in another group. ``noise_db2`` is then that of weight 1,
+    averaged over the groups. ``shape`` (optional) is the raster, columns and rows, at least 2 each.
     """
 
     def __init__(self, stations, width_m, height_m, x, y, rssi, frames, stop, weight=None, shape=None):

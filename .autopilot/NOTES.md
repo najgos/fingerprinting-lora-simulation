@@ -24,3 +24,7 @@
 - Stage 2: with fewer than 10 nodes and none heard in 4 directions the guessed noise is still a share of the fitted, too small
   terrain variance. Contrived.
 - Stage 2: `simulate-live` with 50 walks of 60 min takes 52 s without showing progress.
+- Stage 2, wording, first tasks of stage 3: `RadioMap` docstring (radiomap.py:121): "for each station in inverse proportion to it; the
+  factor differs between stations (s2) and between groups (mean weight)". docs/device-files.md, "Updates", step 3: before the
+  first finished update of a walk nothing is made up.
+- Stage 2: tests/old-data/stage-2 also holds map.bin with expected-map.txt; no project test reads them yet (first task of stage 3).

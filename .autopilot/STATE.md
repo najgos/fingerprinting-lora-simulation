@@ -9,7 +9,7 @@ Stage: 2 / 4, contract 2 approved
 Iteration: 4 / 8
 No progress: 0 / 2
 Passing: all of E0, E1 and E2
-Running: reviewer, iteration 4
+Running: none
 Lock: cse_01YBX8EenNXh2GxAu7rfpej2, since 2026-12-23 17:15
 Waiting for: none
 
@@ -25,7 +25,7 @@ Iteration 4: cleanup built; review running, then commit, then close stage 2 (old
   warning; a map is replaced only by a complete one (both rules in Interface)
 - [x] `field simulate-live`: virtual receiver from the map file alone (E2.K4, E2.K5, E2.K6)
 - [x] docs/device-files.md: map.bin and "Live position"; README (E2.K7)
-- [ ] cleanup
+- [x] cleanup
 
 ## What failed
 

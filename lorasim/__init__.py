@@ -15,9 +15,11 @@ Modules:
 - sites: a real site, its file and the plan for the receiver (not re-exported)
 - recordings: the scan of a real site, read from the files of the receiver (not re-exported)
 - device_map: the map file of the receiver, computed from a scan (not re-exported)
-- virtual_receiver: simulated scans of a real site in the form the receiver writes, for trials (not re-exported)
-- export: the fingerprint map, a sweep, a comparison and tracked walks as CSV files
-- figures: matplotlib figures of a result, a sweep, a comparison and a tracked walk, saved as PNG
+- live_position: the position as the receiver computes it, the model for its firmware (not re-exported)
+- virtual_receiver: simulated scans of a real site in the form the receiver writes, and its live position on simulated
+  walks, for trials (not re-exported)
+- export: the fingerprint map, a sweep, a comparison, tracked walks and live positions as CSV files
+- figures: matplotlib figures of a result, a sweep, a comparison, a tracked walk, a real scan and its map, saved as PNG
   (``lorasim.figures``, not re-exported)
 - options: the table of the settings (option, kind, panel label and group) and the shared text parsers
 - reports: the report of a run and English error texts, shown by the terminal and the window

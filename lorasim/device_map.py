@@ -18,7 +18,7 @@ from dataclasses import dataclass
 
 import numpy as np
 
-from lorasim.radiomap import RadioMap, _lattice
+from lorasim.radiomap import _MIN_VARIANCE, RadioMap, _lattice
 from lorasim.reports import os_error_text
 from lorasim.simulation import N_STATIONS
 from lorasim.sites import DIRECTIONS
@@ -33,7 +33,6 @@ STEPS_PER_DB = 100  # the grids are in 0.01 dBm and 0.01 dB²
 
 _HEADER = struct.Struct("<4sHHIIff8fHHBBHIIBBHI7f20x")
 _CHECKSUM = struct.Struct("<I")
-_MIN_SCATTER_DB2 = 0.02  # the 0.5 dB steps of the reported RSSI: 0.25 / 12
 
 
 @dataclass(frozen=True)
@@ -181,7 +180,7 @@ def _weights(mean, cosine, slope, between):
     heard = np.isfinite(mean)
     count = np.maximum(heard.sum(axis=1), 1)  # 1 where never heard: such a node is left out later
     body = slope * np.where(heard, cosine, 0.0).sum(axis=1) / count
-    between = max(between, _MIN_SCATTER_DB2)
+    between = max(between, _MIN_VARIANCE)
     return np.where(count == DIRECTIONS, DIRECTIONS, between / (between / count + body ** 2))
 
 
@@ -206,7 +205,8 @@ def parse_device_map(raw):
     cells = N_STATIONS * nx * ny
     if not (header == _HEADER.size and size == header + 4 * cells + _CHECKSUM.size and min(nx, ny) >= 2
             and CELL_RANGE[0] <= nx * ny <= CELL_RANGE[1] and PARTICLE_RANGE[0] <= particles <= PARTICLE_RANGE[1]
-            and frames > 0 and period > 0 and np.isfinite([width, height, *stations.ravel(), *numbers]).all()
+            and usable & 0b1111 and frames > 0 and period > 0
+            and np.isfinite([width, height, *stations.ravel(), *numbers]).all()
             and min(width, height, correlation, noise, leg) > 0 and min(offset_sd, low, high) >= 0):
         raise ValueError("holds numbers that are not allowed")
 

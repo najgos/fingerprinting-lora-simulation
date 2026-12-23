@@ -101,7 +101,9 @@ def test_maps_that_are_refused(tmp_path):
              (changed(raw, 62, "<H", 0), "not allowed"), (changed(raw, 74, "<H", 0), "not allowed"),
              (changed(raw, 76, "<I", 0), "not allowed"), (changed(raw, 80, "<f", 0), "not allowed"),
              (changed(raw, 84, "<f", math.nan), "not allowed"), (changed(raw, 24, "<f", math.inf), "not allowed"),
-             (changed(raw, 92, "<f", -1), "not allowed")]
+             (changed(raw, 92, "<f", -1), "not allowed"),
+             # No usable station; the bits 4 to 7 say nothing about one.
+             (changed(raw, 60, "<B", 0), "not allowed"), (changed(raw, 60, "<B", 0b11110000), "not allowed")]
     for content, message in cases:
         path.write_bytes(content)
         with pytest.raises(ValueError, match=message) as refusal:
@@ -111,6 +113,8 @@ def test_maps_that_are_refused(tmp_path):
         read_device_map(tmp_path / "none.bin", site)
     # Other numbers in a file with a right checksum are followed.
     assert parse_device_map(changed(raw, 84, "<f", 900.0)).noise_db2 == 900
+    # So are maps with unknown bits, which are ignored.
+    assert parse_device_map(changed(raw, 60, "<B", 0b10100100)).usable.tolist() == [False, False, True, False]
 
 
 def test_noise_worked_out_by_hand():

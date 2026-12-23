@@ -298,35 +298,32 @@ def _figure_scan(site, scan, values, title, label, vmin, vmax, extend):
     entries = [(not measured.all(), Patch(**HATCH), "not measured"),
                (silent.any(), Patch(facecolor=NO_FRAME_COLOUR), "measured, no frame received"),
                (len(partial) > 0, Line2D([], [], **dot), "not measured in all 4 directions")]
-    shown = [(handle, text) for needed, handle, text in entries if needed]
-    if shown:
-        fig.legend(*zip(*shown, strict=True), loc="outside lower center", ncols=len(shown))
+    _legend_below(fig, entries)
     return fig
 
 
 def figure_device_map_rssi(site, scan, device_map):
     """The expected RSSI in the map file of the receiver (:class:`~lorasim.device_map.DeviceMap`), one panel per
     station, with the nodes of the scan it was made from."""
-    values = np.where(device_map.usable[:, None, None], device_map.rssi, np.nan)
-    return _figure_device_map(site, scan, device_map, values, "Expected RSSI (one colour scale, 1st-99th percentile)",
-                              "RSSI (dBm)", "both")
+    return _figure_device_map(site, scan, device_map, device_map.rssi, "Expected RSSI", "RSSI (dBm)")
 
 
 def figure_device_map_uncertainty(site, scan, device_map):
     """The standard deviation of the expected RSSI in the map file, as :func:`figure_device_map_rssi`."""
-    values = np.where(device_map.usable[:, None, None], np.sqrt(device_map.variance), np.nan)
-    return _figure_device_map(site, scan, device_map, values, "Uncertainty: standard deviation of the expected RSSI "
-                              "(one colour scale, 1st-99th percentile)", "std. dev. (dB)", "both")
+    return _figure_device_map(site, scan, device_map, np.sqrt(device_map.variance),
+                              "Uncertainty: standard deviation of the expected RSSI", "std. dev. (dB)")
 
 
-def _figure_device_map(site, scan, device_map, values, title, label, extend):
-    """:func:`_station_maps` of the cells ``values`` (4, rows, columns), nan for a station that is not usable."""
+def _figure_device_map(site, scan, device_map, values, title, label):
+    """:func:`_station_maps` of the cells ``values`` (4, rows, columns); a station that is not usable stays empty."""
     _, ny, nx = values.shape
+    values = np.where(device_map.usable[:, None, None], values, np.nan)
     x, y = np.meshgrid(np.linspace(0.0, device_map.width_m, nx), np.linspace(0.0, device_map.height_m, ny))
     result = SimpleNamespace(map_x=x.ravel(), map_y=y.ravel(), stations=device_map.stations,
                              spacing_x_m=device_map.width_m / (nx - 1), spacing_y_m=device_map.height_m / (ny - 1))
-    fig = _station_maps(result, values.reshape(len(values), -1).T, f"{site.name}: map {device_map.id}\n{title}", label,
-                        *_rssi_scale(values[device_map.usable]), extend, top_in=SCAN_TOP_IN)
+    title = f"{site.name}: map {device_map.id}\n{title} (one colour scale, 1st-99th percentile)"
+    fig = _station_maps(result, values.reshape(len(values), -1).T, title, label,
+                        *_rssi_scale(values[device_map.usable]), "both", top_in=SCAN_TOP_IN)
     dot = {"linestyle": "none", "marker": "o", "markeredgecolor": "white", "markeredgewidth": 0.6}
     whole = {**dot, "markersize": 3.5, "color": "#6f6f6f"}
     partial = {**dot, "markersize": 5, "color": PARTIAL_COLOUR, "markeredgewidth": 1.0}
@@ -346,9 +343,15 @@ def _figure_device_map(site, scan, device_map, values, title, label, extend):
     entries = [(True, Line2D([], [], **whole), "node where the station was heard"),
                (is_partial.any(), Line2D([], [], **partial), "the same, not measured in all 4 directions"),
                (not device_map.usable.all(), Patch(**HATCH), "station not usable")]
-    shown = [(handle, text) for needed, handle, text in entries if needed]
-    fig.legend(*zip(*shown, strict=True), loc="outside lower center", ncols=len(shown))
+    _legend_below(fig, entries)
     return fig
+
+
+def _legend_below(fig, entries):
+    """A legend of the needed ones of the ``entries`` (needed, handle, text) in one line below all panels."""
+    shown = [(handle, text) for needed, handle, text in entries if needed]
+    if shown:
+        fig.legend(*zip(*shown, strict=True), loc="outside lower center", ncols=len(shown))
 
 
 def figure_errors(result):

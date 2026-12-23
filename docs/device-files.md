@@ -285,7 +285,7 @@ The file may have any name; it is called `map.bin` here. It is binary: a header 
 | 24 | f32 x 8 | x and y of station 1, x and y of station 2, then 3 and 4, m |
 | 56 | u16 | nx, columns of the grids, at least 2 |
 | 58 | u16 | ny, rows of the grids, at least 2 |
-| 60 | u8 | usable stations: bit 0 (the lowest) is station 1, bit 3 is station 4. A station whose bit is 0 was never received in the scan |
+| 60 | u8 | usable stations: bit 0 (the lowest) is station 1, bit 3 is station 4. A station whose bit is 0 was never received in the scan. At least one of the four is usable. Ignore the bits 4 to 7 |
 | 61 | u8 | bit 0: 1 when the map was corrected by a refresh walk. The program does not write such maps yet, but the bit changes the meaning of the body loss at offset 96. The other bits are 0; ignore them |
 | 62 | u16 | number of particles, 100 to 10,000 |
 | 64 | u32 | radio: frequency, Hz |
@@ -324,7 +324,7 @@ The receiver checks the map every time it loads it, at the latest when a walk st
 | The version is 1, if the file has at least 6 bytes. This comes before the checks below, because another version may be laid out differently | the map has a newer format, the firmware is too old for it |
 | The file has at least 132 bytes, and exactly as many as the number at offset 8 says | the map is damaged: it was cut or is too long |
 | The CRC-32 is right | the map is damaged |
-| The size of the header is 128; nx and ny are at least 2; nx · ny is 2500 to 10,000; the size of the file is 132 + 16 nx ny; the particles, frames and period are in the ranges of the table; no `f32` is infinite or not a number; width, height, correlation distance, noise variance and duration of a leg are above 0; the standard deviation of the offset and both numbers of the body loss are not below 0 | the map holds numbers that are not allowed |
+| The size of the header is 128; nx and ny are at least 2; nx · ny is 2500 to 10,000; the size of the file is 132 + 16 nx ny; at least one of the four stations is usable, whatever the bits 4 to 7 at offset 60 say; the particles, frames and period are in the ranges of the table; no `f32` is infinite or not a number; width, height, correlation distance, noise variance and duration of a leg are above 0; the standard deviation of the offset and both numbers of the body loss are not below 0 | the map holds numbers that are not allowed |
 | The site id is the one of the plan in use, if the receiver has one | the map is of another site |
 | The memory is enough for the particles and the grids, see [Memory](#memory-and-computing-time) | the map is too large for this receiver |
 
@@ -351,7 +351,11 @@ T = F · period / 1000 seconds.
 4. A station without any frame in the update is **not heard**. It gets no replacement value, neither the last RSSI nor a very low one.
 5. At the end of the F cycles, by the clock, the calculation below runs once and gives one position. It must be finished before the next update ends, and meanwhile the receiver keeps receiving the frames of the next one.
 
-**Duty:** every update stands for the time T, so none may be left out, also when no station was heard. If more time passes without an update, e.g. because the cycle counter jumped and the cycles began anew, the receiver calculates one update without any station heard for every whole T that passed.
+**Duty:** every update stands for the time T, so none may be left out, also when no station was heard. When the cycles begin anew, e.g. because the cycle counter jumped, it does this:
+
+1. It discards the frames already collected in the running update.
+2. The next update begins with the next whole cycle.
+3. For every whole T between the end of the last finished update and the beginning of that next one, it calculates one update without any station heard. A remainder shorter than T is ignored.
 
 The position belongs to the middle of the update. It is therefore T/2 old when the update ends.
 
@@ -359,7 +363,7 @@ The position belongs to the middle of the update. It is therefore T/2 old when t
 
 The receiver draws all particles anew at the start of every walk, as described under [Step 0](#step-0-new-particles). The first update is the first F whole cycles after that. If no station has been heard since the receiver was switched on, it listens for one whole cycle first and then goes by its own clock, as in a scan.
 
-The particles start all over the area, so nobody has to say where the walk begins. It takes a while until they have found the person: the errors given below leave out the first 60 s. Before any station was heard the position is just about the middle of the area. **Duty:** the receiver shows no position before the first station was heard, and shows with every position how many stations were heard in the update.
+The particles start all over the area, so nobody has to say where the walk begins. It takes a while until they have found the person: the errors given below leave out the first 60 s. Before any station was heard the position is just about the middle of the area. **Duty:** the receiver shows no position before the first station was heard, and shows with every position how many stations were heard in the update. For both, only stations that are usable according to the map count: the calculation ignores the others.
 
 The person carries the same receiver as in the scan, in front of the body, at the same height, and looks where they walk. The calculation relies on it.
 
@@ -634,7 +638,7 @@ All of these are **(simulated)**: 12 simulated sites of 100 m x 100 m with a nod
 | 2000 | 9.7 m | 132 kB |
 | 3000 | 9.5 m | 198 kB |
 
-On 200 m x 200 m it was 14.7 m with 2000 particles and 12.3 m with 5000. Between 2500 and 10,000 cells there was no measurable difference.
+On 12 simulated sites of 200 m x 200 m, with the same grid and walks, it was 15.2 m with 2000 particles and 13.9 m with 5000. Both are means over 20 runs of every walk, each with other random numbers for the particles; chance still moves such a mean by about 0.3 m. Between 2500 and 10,000 cells there was no measurable difference.
 
 ### Worked example
 
