@@ -1,4 +1,4 @@
-# Goal (draft, interview running)
+# Goal
 
 User's request: prepare the program so that real scans measured by the devices can be loaded into it; the program makes
 the map with all calculations needed before it is loaded back onto the devices; after a walk its recording can be
@@ -12,7 +12,34 @@ loaded into the program. The transmitter and receiver code does not exist yet.
 - On the walk the receiver computes and shows the position live and also records the raw RSSI; the program computes the
   more accurate route afterwards. So the device map must hold all that the live tracking needs.
 - True position on the walk: a planned route through known points, a button press at each; even pace assumed between them.
+- Scan: the program makes the list of points, the receiver leads the person through it in order; at every point the
+  frames are split over 4 body directions, a quarter turn apart, so that the body loss averages out.
+- Refresh walk: optional. The person walks along known lines before the actual walk; the program corrects the map with
+  it. Everything works without it.
 - `.autopilot/` is removed from the repository at the end, after the user accepts the result.
+
+## The whole path, when finished
+1. The user describes the site once: area, station positions, radio, grid. The program writes the plan for the receiver.
+2. The user scans; the program reads the scan, reports what is missing or doubtful, and shows the RSSI maps.
+3. The program computes the device map with every calculation the receiver needs and writes it as one file.
+4. Optional: a refresh walk; the program reads it and writes a corrected device map.
+5. After the walk the program reads the recording and shows the route, live and corrected afterwards, with the errors in
+   metres against the checkpoints.
+All of it in the window (the user starts the program with run.bat on Windows) and as terminal commands.
+
+## Limits and requirements
+- The existing simulator keeps working and gives the same results; existing commands, options and CSV files stay.
+- Up to the grid of 441 nodes (100 m x 100 m, 5 m) the program reads a scan within 10 s on an ordinary computer.
+- Recordings come from a battery device: a power cut may leave a broken line or an unfinished measurement anywhere. The
+  program uses what is good, says what it left out and why, and never guesses.
+- A file of another site, or of another kind, is refused with a clear message.
+- The device map fits the free flash of the receiver (8 MB in all) and can be read without a JSON or text parser.
+- The program stores nothing on its own: it writes only the files the user names.
+- Iterations per stage: 8; iterations without progress: 2.
+
+## Out of scope
+- Firmware for the transmitters and the receiver; transfer over Wi-Fi or a serial protocol; GPS; more or fewer than 4
+  stations; several receivers at once; automatic measurement of the station positions.
 
 ## Devices (from the user's two wiring diagrams)
 - 4 transmitters and 1 receiver, each XIAO ESP32-S3 + Wio-SX1262, 868 MHz 3 dBi antenna on u.FL, Li-Po 3.7 V with a

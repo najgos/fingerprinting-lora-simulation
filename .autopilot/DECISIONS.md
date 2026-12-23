@@ -1,7 +1,110 @@
 # Decisions
 
-Install command (Linux): apt-get install -y libegl1 libgl1 libxkbcommon0 libfontconfig1 libdbus-1-3 &&
-  python3 -m venv .venv && .venv/bin/python -m pip install -r requirements-dev.txt
-Start command: Windows: run.bat; Linux: .venv/bin/python -m lorasim window
-Lint command: .venv/bin/python -m ruff check .
-Test command: QT_QPA_PLATFORM=offscreen .venv/bin/python -m pytest -q (100 s; split the files over parallel runs)
+Check command:
+  Windows: .venv/Scripts/python -X utf8 .autopilot/contract/verify.py
+  Linux: .venv/bin/python -X utf8 .autopilot/contract/verify.py
+Install command:
+  Windows: python -m venv .venv && .venv/Scripts/python -m pip install -r requirements-dev.txt
+  Linux: apt-get install -y libegl1 libgl1 libxkbcommon0 libfontconfig1 libdbus-1-3 && python3 -m venv .venv && .venv/bin/python -m pip install -r requirements-dev.txt
+Start command:
+  Windows: run.bat
+  Linux: .venv/bin/python -m lorasim window
+Lint command:
+  Windows: .venv/Scripts/python -m ruff check
+  Linux: .venv/bin/python -m ruff check
+Test command: `.venv/bin/python -m pytest -q` (Windows: .venv/Scripts/python) with QT_QPA_PLATFORM=offscreen, about 100 s.
+  Under a minute as four processes at once, over tests/test_window.py; tests/test_tracking.py tests/test_walks.py;
+  tests/test_cli.py; all others. Then also set OPENBLAS_NUM_THREADS=1, or they take several minutes and time out.
+
+## Lasting decisions
+- Python, numpy, matplotlib and PySide6 as before; no new library.
+- New code in new modules of `lorasim`; the window and the terminal only call them. New terminal commands form one group,
+  `python -m lorasim field ...`, so that the existing commands stay as they are.
+- The site is one JSON file, read and written only by the program. The receiver gets simple line files and one binary map.
+- Recordings hold raw frames, not averages: the averaging can then change without a new scan.
+- Every device file carries the site id, so that files of different sites cannot be mixed.
+- Text files for the device: ASCII, LF, comma, decimal point. Recordings are read with LF or CRLF.
+- The virtual receiver uses the simulated world of `lorasim.simulation` and `lorasim.walks`; with the same seed and
+  propagation options the later walks take place in the same world as the scan.
+
+## Interface
+
+All commands: `python -m lorasim field COMMAND ...`; errors as everywhere in the program: `error: ...` on stderr, exit
+code 2, no traceback, no output file written or changed. Every command has `--json`: one JSON object on stdout.
+
+`field new SITE.json [options]` writes a site file. Options: those of the groups "Area and stations" and "Radio" of
+`lorasim.options` with the same names and defaults, except `--spacing`, default 10; and `--frames-per-direction N`,
+default 5. An existing file is refused.
+
+`field plan SITE.json --out plan.csv` writes the plan (an existing file is overwritten).
+JSON: `site` (id), `nodes`, `frames_per_direction`, `measuring_time_s` = nodes x 4 directions x frames x period.
+The period is the time between two frames of one station, as `lorasim.walks.update_timing` gives it.
+
+`field simulate-scan SITE.json --out scan.csv [options]`: the virtual receiver. Options: `--preset`, `--seed`, `--body-loss`
+and those of the groups "Path loss", "Shadowing" and "Multipath and frame noise". JSON: `site`, `nodes`, `rows`.
+Frame rows are the received frames only.
+
+`field scan SITE.json SCAN.csv [SCAN.csv ...] [--csv map.csv] [--figures DIR]`: reads recordings in the given order.
+`--csv` has the format of `lorasim.export.save_map_csv`, measured nodes only, by node number. `--figures` writes `rssi.png` and
+`coverage.png`. JSON: `site`, `nodes_planned`, `nodes_measured` (any direction complete), `nodes_missing` and
+`nodes_partial` (lists of node numbers; partial = 1 to 3 directions), `frames_expected` (one number: frames sent by one
+station over the measurements used), `frames_received` and `frame_loss_percent` (lists of 4), `warnings` (list of texts).
+Without `--json` the same as a readable report, warnings included.
+
+### plan.csv
+```
+#lorasim-plan,1
+#site,1a2b3c4d
+#area,20.0,10.0
+#station,1,0.0,0.0
+#station,2,20.0,0.0
+#station,3,0.0,10.0
+#station,4,20.0,10.0
+#radio,868100000,7,125000,13.0,10
+#period,4122
+#frames,2
+node,x_m,y_m
+1,0.0,0.0
+...
+```
+- `#site`: 8 lowercase hex digits computed from everything else in the plan: the same settings give the same id, any
+  other plan another one. `#radio`: frequency Hz, spreading factor, bandwidth Hz, Tx power dBm, payload bytes.
+  `#period`: ms between two frames of one station, rounded up. `#frames`: frames per station and direction.
+- Coordinates in m, rounded to 0.001.
+- Nodes are numbered from 1 in walking order: line by line, every other line backwards. They are the points of
+  `lorasim.simulation.make_grid`.
+
+### scan.csv
+```
+#lorasim-scan,1
+#site,1a2b3c4d
+node,direction,station,seq,rssi_dbm,snr_db
+1,1,0,0,,
+1,1,1,1,-61.5,9.25
+1,1,1,2,-62.0,9.0
+1,1,0,2,,
+```
+- A measurement is one node in one direction. Station 0 marks its start (`seq` 0) and its end (`seq` = the number of
+  frames every station has sent, 1 to 1000). Between them one row per received frame: station 1-4, `seq` 1 to the number
+  sent, each at most once per station; RSSI -200 to 20 dBm, SNR -50 to 50 dB. A frame not received has no row.
+- Direction: 1 = facing along +x, 2 = +y, 3 = -x, 4 = -y.
+- Only a measurement with both its start and its end counts. A start before the end of the last measurement begins anew
+  and leaves the unfinished one out. A line that breaks any rule (columns, numbers, ranges, unknown node, another
+  node or direction than the start said) spoils the measurement it stands in, up to the next start. Outside a
+  measurement it spoils nothing. Blank lines are ignored.
+- The same node and direction measured again, later in the file or in a later file, replaces the earlier one.
+- Every spoilt or unfinished measurement gives a warning with the file name, the line number (from 1, as `line 12`), and
+  the node; missing nodes, partial nodes and a station that was never received give one warning each kind.
+- Fingerprint of a node and station: the mean over the directions with a received frame of the mean RSSI (dB) in that
+  direction; frames = all received frames of the directions used. No frame at all: -140 dBm and 0 frames.
+- Refused as a whole: a missing or unreadable file, first line other than `#lorasim-scan,1` (another kind and another
+  version get different messages), another site id, no complete measurement in all files together. The message names the
+  file.
+
+### docs/device-files.md
+Holds the plan of the site `--width 20 --height 10 --spacing 10 --frames-per-direction 2`, complete, in a fenced block that
+starts with "```csv plan", and a recording for it in a block "```csv scan", which loads without a warning except for
+missing or partial nodes. Both as the program writes and accepts them.
+
+### Window
+`python -m lorasim window --screenshot PATH` with QT_QPA_PLATFORM=offscreen.

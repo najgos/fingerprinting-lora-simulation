@@ -4,18 +4,18 @@ Program folder: the repository root (cloud session)
 Branch: claude/eager-bell-tli4ux
 Push: yes
 Conversation language: Polish
-Phase: interview
-Stage: none
+Phase: plan
+Stage: 0 and 1 / 4, one contract for both (stage 0 has no building)
 Iteration: 0 / 8
 No progress: 0 / 2
 Passing: none
 Running: none
-Lock: none
-Waiting for: Round 2, rest: 4 body directions in the scan, optional refresh walk
+Lock: cse_01YBX8EenNXh2GxAu7rfpej2, since 2026-12-23 12:58
+Waiting for: none
 
 ## Now
-Interview round 2, partly answered (GOAL.md). Still open: 4 body directions in the scan, optional refresh walk. The user
-asked what both mean; explained in chat, waiting for the choice. Then: stage split and plan.
+Interview finished, answers in GOAL.md. Plan, Interface and verify.py for stages 0 and 1 written. Next: reviews (plan,
+check), fix, commit "Project setup", ask the user to approve the plan and the contract.
 
 ## Remember
 - The platform allows pushing only to claude/eager-bell-tli4ux, so there is no autopilot/... branch. A new session may

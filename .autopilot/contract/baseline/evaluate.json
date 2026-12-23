@@ -1,0 +1,22 @@
+{
+ "n_nodes": 121,
+ "spacing_x_m": 10.0,
+ "spacing_y_m": 10.0,
+ "method": "wknn",
+ "k": 4,
+ "seed": 1,
+ "mean_error_m": 25.432593110440976,
+ "median_error_m": 22.785609153615844,
+ "p90_error_m": 45.227523660405204,
+ "max_error_m": 74.14899289989161,
+ "frame_loss_percent": 0.0,
+ "scan_time_h": 3.440075555555556,
+ "scan_transmit_min": 8.262848,
+ "scan_walk_h": 0.3333333333333333,
+ "scan_setup_h": 0.33611111111111114,
+ "localization_time_s": 4.0972800000000005,
+ "localizations_per_hour": 43,
+ "erp_mw": 24.266100950824157,
+ "erp_limit_mw": 25.0,
+ "warnings": []
+}

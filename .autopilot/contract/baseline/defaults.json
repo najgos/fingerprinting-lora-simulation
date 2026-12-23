@@ -1,0 +1,182 @@
+{
+ "width_m": {
+  "value": 100.0,
+  "source": "assumption: a 100 m x 100 m site"
+ },
+ "height_m": {
+  "value": 100.0,
+  "source": "assumption: a 100 m x 100 m site"
+ },
+ "spacing_m": {
+  "value": 5.0,
+  "source": "assumption: 5 m; 441 nodes keep the scan time near 10 h"
+ },
+ "stations": {
+  "value": null,
+  "source": "assumption: the four corners give the widest geometry and cover the whole area"
+ },
+ "h_station_m": {
+  "value": 2.0,
+  "source": "assumption: a light mast that one person can set up"
+ },
+ "h_receiver_m": {
+  "value": 1.2,
+  "source": "assumption: a receiver held in the hand at about chest height"
+ },
+ "sub_band": {
+  "value": "868.0-868.6",
+  "source": "ERC/REC 70-03 Annex 1 (868.0-868.6 MHz, 1 % duty cycle, 25 mW e.r.p.); channel 868.1 MHz of LoRaWAN EU868"
+ },
+ "sf": {
+  "value": 7,
+  "source": "assumption: the shortest time on air, so the most frames per duty cycle"
+ },
+ "bw_khz": {
+  "value": 125,
+  "source": "assumption: 125 kHz, the narrowest LoRa bandwidth and the lowest noise floor"
+ },
+ "payload_bytes": {
+  "value": 10,
+  "source": "assumption: a short frame with a station id and a counter"
+ },
+ "gap_ms": {
+  "value": 10.0,
+  "source": "assumption: time for the next station to switch to transmit"
+ },
+ "tx_dbm": {
+  "value": 13.0,
+  "source": "assumption: with 3 dBi it gives 24.3 mW e.r.p., just below the 25 mW limit of ERC/REC 70-03"
+ },
+ "gain_dbi": {
+  "value": 3.0,
+  "source": "assumption: a small whip or dipole antenna"
+ },
+ "noise_figure_db": {
+  "value": 6.0,
+  "source": "assumption: a typical noise figure of a LoRa receiver module"
+ },
+ "model": {
+  "value": "two-ray",
+  "source": "assumption: open flat ground with line of sight, where the ground reflection dominates"
+ },
+ "ground": {
+  "value": "moist",
+  "source": "ITU-R P.527-6 soil model, silty loam at 23 C; assumption: moist soil (30 % water)"
+ },
+ "d0_m": {
+  "value": 1.0,
+  "source": "assumption: the usual 1 m reference distance (log-distance only)"
+ },
+ "pl0_db": {
+  "value": null,
+  "source": "ITU-R P.525: free-space loss at d0 (log-distance only)"
+ },
+ "n": {
+  "value": 2.0,
+  "source": "ITU-R P.525: exponent 2 of free space (log-distance only)"
+ },
+ "sigma_db": {
+  "value": 4.0,
+  "source": "3GPP TR 38.901, UMi street canyon LOS: shadow fading standard deviation 4 dB"
+ },
+ "correlation_distance_m": {
+  "value": 10.0,
+  "source": "3GPP TR 38.901, UMi street canyon LOS: shadow fading correlation distance 10 m"
+ },
+ "rho": {
+  "value": 0.5,
+  "source": "3GPP TR 36.942: shadowing correlation 0.5 between base stations"
+ },
+ "k_factor": {
+  "value": 9.0,
+  "source": "3GPP TR 38.901, UMi street canyon LOS: Ricean K-factor 9 dB"
+ },
+ "frame_share": {
+  "value": 0.0,
+  "source": "assumption: a receiver held still, so the multipath changes only between positions"
+ },
+ "frame_noise_db": {
+  "value": 2.0,
+  "source": "assumption: frame-to-frame RSSI scatter of a few dB beyond multipath"
+ },
+ "scan_frames": {
+  "value": 20,
+  "source": "assumption: 20 frames per station average the noise down by a factor of about 4.5"
+ },
+ "loc_frames": {
+  "value": 20,
+  "source": "assumption: the same number of frames as the scan"
+ },
+ "scan_positions": {
+  "value": 1,
+  "source": "assumption: one receiver position per node"
+ },
+ "loc_positions": {
+  "value": 1,
+  "source": "assumption: one receiver position per test point"
+ },
+ "test_points": {
+  "value": 500,
+  "source": "assumption: enough test points for stable statistics in a few seconds"
+ },
+ "method": {
+  "value": "wknn",
+  "source": "assumption: WkNN is more accurate than NN between the grid nodes"
+ },
+ "k": {
+  "value": 4,
+  "source": "assumption: 4 neighbours, the corners of a grid cell"
+ },
+ "seed": {
+  "value": 1,
+  "source": "assumption: a fixed seed, so a run can be repeated"
+ },
+ "time_sigma_db": {
+  "value": 0.0,
+  "source": "assumption: off (the ideal model); the preset realistic uses 3 dB for changes of soil moisture, vegetation, people and vehicles between the scan and the localization"
+ },
+ "body_loss_db": {
+  "value": 0.0,
+  "source": "assumption: off (the ideal model); the preset realistic uses 10 dB for the body of the person holding the receiver"
+ },
+ "rssi_offset_db": {
+  "value": 0.0,
+  "source": "assumption: off (the ideal model); the preset realistic uses 3 dB for a different receiver at the localization"
+ },
+ "walk_speed_mps": {
+  "value": 0.0,
+  "source": "assumption: off (walking not counted); the preset realistic uses 1 m/s, a slow walk"
+ },
+ "setup_s": {
+  "value": 0.0,
+  "source": "assumption: off (no set-up time); the preset realistic uses 10 s per grid node"
+ },
+ "frame_correlation": {
+  "value": 0.0,
+  "source": "assumption: off (independent frames); the preset realistic uses 0.9 for a receiver held still between consecutive frames"
+ },
+ "drift_sigma_db": {
+  "value": 0.0,
+  "source": "assumption: off (the ideal model); the preset realistic uses 1 dB for what still changes at the site after the refresh walk"
+ },
+ "facing_spread_deg": {
+  "value": 0.0,
+  "source": "assumption: off (the body faces the walking direction); the preset realistic uses 10 degrees for a receiver held a little to the side"
+ },
+ "refresh_gap_m": {
+  "value": 10.0,
+  "source": "assumption: lines as far apart as the shadowing correlation distance; about 18 minutes of walking on the default site"
+ },
+ "track_walks": {
+  "value": 8,
+  "source": "assumption: 8 walks, enough for a stable mean error of one site"
+ },
+ "track_minutes": {
+  "value": 10.0,
+  "source": "assumption: 10 minutes, several crossings of the default site"
+ },
+ "track_delay_s": {
+  "value": 40.0,
+  "source": "assumption: 40 s, about ten later measurements that correct a position"
+ }
+}
