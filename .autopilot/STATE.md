@@ -9,7 +9,7 @@ Stage: 0 and 1 / 4, one contract for both (stage 0 has no building)
 Iteration: 0 / 8
 No progress: 0 / 2
 Passing: none
-Running: none
+Running: two reviewers (plan; check of stage 1), reports expected in this session
 Lock: cse_01YBX8EenNXh2GxAu7rfpej2, since 2026-12-23 12:58
 Waiting for: none
 
