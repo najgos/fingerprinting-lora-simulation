@@ -6,15 +6,15 @@ Push: yes
 Conversation language: Polish
 Phase: loop
 Stage: 2 / 4, contract 2 approved
-Iteration: 3 / 8
+Iteration: 4 / 8
 No progress: 0 / 2
 Passing: all of E0, E1 and E2
-Running: none
-Lock: cse_01YBX8EenNXh2GxAu7rfpej2, since 2026-12-23 15:11
+Running: reviewer, iteration 4
+Lock: cse_01YBX8EenNXh2GxAu7rfpej2, since 2026-12-23 17:15
 Waiting for: none
 
 ## Now
-Iteration 3 (document, README, tests of live_position.py) built; review running, then commit, then cleanup.
+Iteration 4: cleanup built; review running, then commit, then close stage 2 (old-data set, full check, stage review).
 
 ## Tasks
 - [x] measure how many particles are needed and affordable; decide the particles and the grid size
