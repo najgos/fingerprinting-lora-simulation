@@ -4,21 +4,25 @@ Program folder: the repository root (cloud session)
 Branch: claude/eager-bell-tli4ux
 Push: yes
 Conversation language: Polish
-Phase: contract
-Stage: 2 closed; writing contract 3 (stage 3 / 4)
-Iteration: 0 / 8
+Phase: loop
+Stage: 3 / 4, contract 3 approved
+Iteration: 1 / 8
 No progress: 0 / 2
 Passing: all of E0, E1 and E2
-Running: none
+Running: builder, iteration 1
 Lock: cse_01YBX8EenNXh2GxAu7rfpej2, since 2026-12-23 18:49
-Waiting for: accept stage 2 and approve contract 3 (stage 3 in PLAN.md)
+Waiting for: none
 
 ## Now
-Stage 2 closed, stage review OK. Writing the contract of stage 3 (PLAN, Interface, verify.py), then its check review, then the
-user's approval of stage 2 and contract 3 together.
+Iteration 1: task 1 with the builder.
 
 ## Tasks
-First tasks of stage 3: the entries of NOTES.md marked "first task of stage 3" and "Stage 2, stage review".
+- [ ] 1. left over from stage 2 (entries of NOTES.md "first task(s) of stage 3" and "Stage 2, stage review"); `field route`; walk.csv written
+      and read; `field simulate-walk` (E3.K2 but for its last part, which needs `field walk`; the plan and route commands of E3.K6)
+- [ ] 2. `field map --refresh`: the corrected map (E3.K4)
+- [ ] 3. `field walk`: known, live and corrected route, errors, CSV, pictures (E3.K1, K2, K3, K5, K6)
+- [ ] 4. docs/device-files.md: route.csv, walk.csv, replaced passages; README (E3.K7)
+- [ ] 5. cleanup: entries of NOTES.md about code changed on this branch
 
 ## What failed
 
