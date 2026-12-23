@@ -10,8 +10,8 @@ Iteration: 0 / 8
 No progress: 0 / 2
 Passing: none
 Running: none
-Lock: cse_01YBX8EenNXh2GxAu7rfpej2, since 2026-12-23 12:58
-Waiting for: none
+Lock: none
+Waiting for: Approve the plan and contract 1 (stages 0 and 1)
 
 ## Now
 Plan and check reviews passed. Waiting for the user's approval of the plan and of contract 1 (stages 0 and 1). After it:
