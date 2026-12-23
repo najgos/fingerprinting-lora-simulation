@@ -7,6 +7,7 @@ import numpy as np
 import pytest
 
 from lorasim import virtual_receiver
+from lorasim.corrected_route import correct_route
 from lorasim.device_map import make_device_map, parse_device_map
 from lorasim.recordings import read_scan
 from lorasim.routes import make_route
@@ -103,6 +104,11 @@ def test_no_random_numbers_of_another_module(monkeypatch, tmp_path):
     simulate_walk(site(), make_route(site(), [(0, 0), (20, 10)]), settings, 1, device_map)
     assert keys & (others | scans | lives) == {(1,), (1, 5), (1, 6)}
     assert keys - lives == {(1, 10, 1), (1, 11, 1)}
+    # The corrected route draws the same numbers for every walk, those of no seed above.
+    walks = set(keys)
+    keys.clear()
+    correct_route(device_map, np.full((2, 4), -70.0), 4.0)
+    assert keys == {(0, 12)} and not keys & (others | scans | lives | walks)
 
 
 def test_weak_frames_have_no_row_and_the_levels_stay_in_the_limits_of_the_format(tmp_path):

@@ -1,5 +1,5 @@
 """The terminal commands ``python -m lorasim field ...`` for a real site: its file, the plan, the scan, the map, the
-routes and the live position.
+routes, the walks and the live position.
 
 - ``field new`` writes the site file: the area, the stations, the radio, the grid and the frames per direction.
 - ``field plan`` writes the plan the receiver follows: the nodes in walking order.
@@ -11,22 +11,28 @@ routes and the live position.
   ``--csv PATH`` also writes the fingerprint map, ``--figures DIR`` the figures rssi.png and coverage.png.
 - ``field map`` reads a scan in the same way and writes the map file for the receiver, corrected by a refresh walk with
   ``--refresh PATH``; ``--figures DIR`` also writes the figures map_rssi.png and map_uncertainty.png.
+- ``field walk`` reads the recording of a walk and reports how far the live route and the route corrected afterwards
+  are from the known one; ``--csv PATH`` also writes the three routes, ``--figures DIR`` the figures walk.png and
+  errors.png.
 - ``field simulate-live`` lets the virtual receiver follow simulated walks with nothing but the map file and reports the
   errors of its live position; ``--csv PATH`` also writes the positions.
 
 The work is done in ``lorasim.sites``, ``lorasim.routes``, ``lorasim.virtual_receiver``, ``lorasim.recordings``,
-``lorasim.walk_recordings`` and ``lorasim.device_map``. A file of the receiver (its first line starts with
-``#lorasim-``) is never replaced (``lorasim.outputs``), except a plan by a new plan and a route by a new route.
+``lorasim.walk_recordings``, ``lorasim.device_map`` and ``lorasim.corrected_route``. A file of the receiver (its first
+line starts with ``#lorasim-``) is never replaced (``lorasim.outputs``), except a plan by a new plan and a route by a
+new route.
 """
 import json
 import os
 import sys
+import time
 from pathlib import PurePath
 
 import numpy as np
 
 from lorasim._checks import check_count
 from lorasim.arguments import UsageError, add_setting_options, argument_type, evaluate_settings, given_settings
+from lorasim.corrected_route import WalkResult, correct_route
 from lorasim.device_map import (
     MAGIC,
     make_device_map,
@@ -36,7 +42,7 @@ from lorasim.device_map import (
     read_device_map,
     refresh_updates,
 )
-from lorasim.export import save_live_csv, save_map_csv
+from lorasim.export import save_live_csv, save_map_csv, save_walk_csv
 from lorasim.options import parse_count, parse_number, parse_station
 from lorasim.outputs import (
     check_output_file,
@@ -59,12 +65,14 @@ from lorasim.reports import (
     format_scan,
     format_virtual_scan,
     format_virtual_walk,
+    format_walk,
     live_report,
     plan_report,
     route_report,
     scan_report,
     virtual_scan_report,
     virtual_walk_report,
+    walk_report,
 )
 from lorasim.routes import MAX_POINTS, make_lines, make_route, read_route, save_route
 from lorasim.simulation import MAX_PAYLOAD_BYTES, Settings
@@ -85,18 +93,20 @@ from lorasim.walks import update_timing
 
 WORLD_GROUPS = ("Path loss", "Shadowing", "Multipath and frame noise")  # of the options, for the virtual receiver
 
-# Files written by 'field scan --figures DIR' and by 'field map --figures DIR': name -> name of the figure function in
-# lorasim.figures.
+# Files written by 'field scan', 'field map' and 'field walk' with '--figures DIR': name -> name of the figure function
+# in lorasim.figures.
 FIGURE_FILES = (("rssi.png", "figure_scan_rssi"), ("coverage.png", "figure_scan_coverage"))
 MAP_FIGURE_FILES = (("map_rssi.png", "figure_device_map_rssi"),
                     ("map_uncertainty.png", "figure_device_map_uncertainty"))
+WALK_FIGURE_FILES = (("walk.png", "figure_walk"), ("errors.png", "figure_walk_errors"))
+PROGRESS_S = 5.0  # between two lines about a long calculation
 
 
 def add_field_parser(commands):
     field = commands.add_parser(
-        "field", allow_abbrev=False, help="a real site: its plan, scan and map for the receiver",
+        "field", allow_abbrev=False, help="a real site: its plan, scan and map for the receiver, and walks",
         description="Work with a real site: describe it once, write the plan for the receiver, read the scan the "
-                    "receiver recorded and compute its map.")
+                    "receiver recorded, compute its map, and read the walks recorded with it.")
     parts = field.add_subparsers(dest="field_command", metavar="COMMAND", required=True, title="commands")
     new = parts.add_parser(
         "new", allow_abbrev=False, help="write the site file: area, stations, radio and grid",
@@ -192,6 +202,25 @@ def add_field_parser(commands):
                             help="also write the figures map_rssi.png and map_uncertainty.png, one map per station, "
                                  "into this folder (created with any missing parent folders; existing files are "
                                  "overwritten)")
+    recorded = parts.add_parser(
+        "walk", allow_abbrev=False, help="read a recorded walk: its live and its corrected route, with their errors",
+        description="Read the recording of a walk and compare two routes with the known one. The known route comes "
+                    "from the button presses: straight and at even pace from one checkpoint to the next. The live "
+                    "route is what the receiver showed. The corrected route is computed from the map file and the "
+                    "frames of the whole walk alone, with later frames helping earlier positions. The errors leave out "
+                    "the first minute, while the person is being found. Broken rows are left out and reported.")
+    recorded.add_argument("site", metavar="SITE.json", help="the site file")
+    recorded.add_argument("map", metavar="MAP.bin",
+                          help="the map file for the corrected route, normally the one the receiver used")
+    recorded.add_argument("walk", metavar="WALK.csv", help="the recording of the walk")
+    recorded.add_argument("--csv", metavar="PATH",
+                          help="also write the three routes to this CSV file, one row per update (time_s, known_x_m, "
+                               "known_y_m, live_x_m, live_y_m, corrected_x_m, corrected_y_m; an existing file is "
+                               "overwritten, but not one of the receiver)")
+    recorded.add_argument("--figures", metavar="DIR",
+                          help="also write the figures walk.png, the three routes on the map, and errors.png, the "
+                               "errors over time, into this folder (created with any missing parent folders; existing "
+                               "files are overwritten, but not those of the receiver)")
     live = parts.add_parser(
         "simulate-live", allow_abbrev=False,
         help="follow simulated walks with a virtual receiver that knows only the map file",
@@ -208,7 +237,7 @@ def add_field_parser(commands):
                       help="also write the true and the live position of every update to this CSV file (walk, time_s, "
                            "true_x_m, true_y_m, live_x_m, live_y_m; an existing file is overwritten, but not one of "
                            "the receiver)")
-    for command in (new, plan, virtual, route, walk, scan, device_map, live):
+    for command in (new, plan, virtual, route, walk, scan, device_map, recorded, live):
         command.add_argument("--json", action="store_true", help="print one JSON object instead of text")
 
 
@@ -216,7 +245,7 @@ def run_field(args):
     """The text a ``field`` command prints."""
     run = {"new": _run_new, "plan": _run_plan, "simulate-scan": _run_simulate_scan, "route": _run_route,
            "simulate-walk": _run_simulate_walk, "scan": _run_scan, "map": _run_map,
-           "simulate-live": _run_simulate_live}[args.field_command]
+           "walk": _run_walk, "simulate-live": _run_simulate_live}[args.field_command]
     return run(args)
 
 
@@ -320,6 +349,33 @@ def _run_map(args):
     return _output(args, device_map_report(site, scan, device_map, updates, warnings), format_device_map, site)
 
 
+def _run_walk(args):
+    inputs = [args.site, args.map, args.walk]
+    if args.csv is not None:
+        _check_output(args.csv, "CSV file", "--csv", inputs)
+    if args.figures is not None:
+        _check_figures(args.figures, WALK_FIGURE_FILES, "--csv", args.csv, inputs)
+    site = _read(read_site, args.site)
+    device_map = _read(read_device_map, args.map, site)
+    walk = _read(read_walk, args.walk, site, device_map)
+    try:
+        corrected = correct_route(device_map, walk.rssi, walk.interval_s, progress=_progress(len(walk.rssi)))
+    except ValueError as exc:
+        raise UsageError(f"no route can be computed from the walk {args.walk!r}: {exc}") from None
+    result = WalkResult(walk, corrected)
+    warnings = outdated_warnings(site, device_map)
+    if walk.map_id not in (None, device_map.id):
+        warnings = [f"{os.path.basename(args.walk)} was recorded with the map {walk.map_id}, not with {device_map.id}, "
+                    "the map given here: the live route comes from the former, the corrected route from the latter",
+                    *warnings]
+    if args.csv is not None:
+        write_output(args.csv, "CSV file", lambda: save_walk_csv(result, args.csv))
+    if args.figures is not None:
+        _save_figures(args.figures, WALK_FIGURE_FILES, site, device_map, result)
+    return _output(args, walk_report(site, device_map, result, warnings),
+                   lambda site, report: format_walk(site, report, result), site)
+
+
 def _run_simulate_live(args):
     settings = evaluate_settings(args)
     if args.csv is not None:
@@ -335,6 +391,19 @@ def _run_simulate_live(args):
 
 def _parse_point(text):
     return parse_station(text, "a checkpoint")
+
+
+def _progress(updates):
+    """What tells the user every few seconds, on stderr, how far the corrected route is."""
+    shown = time.monotonic()
+
+    def progress(done):
+        nonlocal shown
+        if time.monotonic() - shown >= PROGRESS_S:
+            shown = time.monotonic()
+            print(f"corrected route: {done} of {updates} updates", file=sys.stderr, flush=True)
+
+    return progress
 
 
 def _check_live(live, path):

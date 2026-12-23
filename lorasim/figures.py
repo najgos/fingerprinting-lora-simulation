@@ -1,5 +1,5 @@
-"""Figures of a simulation, a sweep, a comparison, a tracked walk, a real scan and the map of the receiver, as
-matplotlib ``Figure`` objects.
+"""Figures of a simulation, a sweep, a comparison, a tracked walk, a real scan, the map of the receiver and a recorded
+walk, as matplotlib ``Figure`` objects.
 
 ``matplotlib.pyplot`` is never imported and the global backend is never changed: every figure is a plain
 ``matplotlib.figure.Figure`` and :func:`save_figure` renders it through ``FigureCanvasAgg``. No window can open,
@@ -24,7 +24,8 @@ from matplotlib.patheffects import withStroke
 from matplotlib.transforms import offset_copy
 
 from lorasim._checks import check_count
-from lorasim.tracking import TRACK_PATHS
+from lorasim.reports import duration_text, nodes_text, why_no_error
+from lorasim.tracking import SKIPPED_S, TRACK_PATHS
 
 MIN_WIDTH_PX = 1000
 MIN_HEIGHT_PX = 600
@@ -90,6 +91,16 @@ MARK_SIZES = {"true": 24.0, "now": 18.0, "later": 9.5}  # nested, so that marks 
 # holds for a square site in the window's default size; on a smaller one they shrink with it, down to MIN_MARK_SCALE.
 FULL_MARKS_IN, MIN_MARK_SCALE = 4.5, 0.4
 MIN_ARROW_SCALE = 0.6  # smaller arrows no longer show a direction
+
+# The figures of a recorded walk. The routes differ in width and pattern too: known wide and pale, live dotted and thin,
+# corrected solid.
+WALK_COLOURS = {"known": "#b4b4b4", "live": TRACK_MAIN["now"], "corrected": TRACK_MAIN["later"]}
+WALK_NAMES = {"known": "known route", "live": "live route", "corrected": "corrected route"}
+WALK_TOP_IN = 0.95  # the title of up to three lines
+WALK_MOVING_MPS = 0.3  # a corrected route slower than this gets no arrow: the person may stand
+WALK_DOTS = 400  # updates up to which the live route gets a dot for every one
+MAX_CHECKPOINT_NAMES = 40  # numbered on the map; of more only every second, third, ...
+CHECKPOINT_TICKS = 40  # over time: those nearer to the one before than this part of the walk have no number
 
 
 def _new_figure(width_in, height_in):
@@ -160,16 +171,22 @@ def figure_map(result):
     ax.set_ylabel("y (m)")
     fig.suptitle(f"Map: {result.n_nodes} grid nodes, {test_x.size} test points, mean error {result.mean_error_m:.1f} m"
                  "\n(lines join each test point to its estimate)")
-    # The legend is anchored to the axes, moved in inches past the station names beside them or past the x label
-    # under them; "compressed" keeps the title and the legend next to the axes when the figure has room to spare.
+    _legend_outside(fig, ax, place, ncols=4)
+    return fig
+
+
+def _legend_outside(fig, ax, place, ncols, **legend):
+    """The legend of a map beside it (``place`` "right") or under it ("below", in ``ncols`` columns)."""
+    # It is anchored to the axes, moved in inches past the station names beside them or past the x label under them;
+    # "compressed" keeps the title and the legend next to the axes when the figure has room to spare.
     if place == "right":
         beside = offset_copy(ax.transAxes, fig=fig, x=MAP_LEGEND_SHIFT_IN["right"], units="inches")
-        ax.legend(loc="upper left", bbox_to_anchor=(1.0, 1.0), bbox_transform=beside, borderaxespad=0.0)
+        ax.legend(loc="upper left", bbox_to_anchor=(1.0, 1.0), bbox_transform=beside, borderaxespad=0.0, **legend)
     else:
         below = offset_copy(ax.transAxes, fig=fig, y=-MAP_LEGEND_SHIFT_IN["below"], units="inches")
-        ax.legend(loc="upper center", bbox_to_anchor=(0.5, 0.0), bbox_transform=below, ncols=4, borderaxespad=0.0)
+        ax.legend(loc="upper center", bbox_to_anchor=(0.5, 0.0), bbox_transform=below, ncols=ncols, borderaxespad=0.0,
+                  **legend)
     fig.set_layout_engine("compressed")
-    return fig
 
 
 def _grid_shape(result):
@@ -680,6 +697,161 @@ def figure_track_time(track_result, walk=0, highlight=None):
     axes[1].set_xlabel("time since the start (min)")
     fig.suptitle(f"Walk {walk + 1} of {walks}, simulated: position over time")
     fig.legend(handles=axes[0].get_lines(), loc="outside lower center", ncols=3)
+    return fig
+
+
+def figure_walk(site, device_map, result):
+    """The map of a recorded walk (:class:`~lorasim.corrected_route.WalkResult`): the known, the live and the corrected
+    route, the checkpoints with their numbers and the stations.
+
+    The known route is drawn from checkpoint to checkpoint; where it is not known, it has a gap. Arrows along the
+    corrected route and the numbers show the direction where the route crosses itself.
+    """
+    walk, size = result.walk, (device_map.width_m, device_map.height_m)
+    stations = np.asarray(device_map.stations, dtype=float)
+    places = np.concatenate([stations, [(0.0, 0.0), size], walk.known_lines.reshape(-1, 2)])
+    pad = 0.05 * np.ptp(places, axis=0).max()
+    (left, bottom), (right, top) = places.min(axis=0) - pad, places.max(axis=0) + pad
+    aspect = (right - left) / (top - bottom)
+    fits = {place: _fit_panels(aspect, 1, 1, extra, WALK_TOP_IN) for place, extra in MAP_EXTRA_IN.items()}
+    place = max(fits, key=lambda name: fits[name][0])
+    fig = _fitted_figure(1, 1, fits[place], MAP_EXTRA_IN[place], WALK_TOP_IN)
+    ax = fig.add_subplot()
+    ax.set_xlim(left, right)
+    ax.set_ylim(bottom, top)
+    ax.set_aspect("equal", adjustable="box")
+    ax.set_xlabel("x (m)")
+    ax.set_ylabel("y (m)")
+    ax.set_axisbelow(True)
+    ax.grid(True, alpha=0.2)
+
+    # A long walk covers the map: thinner lines leave more of it visible.
+    lengths_m = np.hypot(*np.diff(result.corrected, axis=0).T)
+    thin = min(1.0, max(0.4, math.sqrt(TRACK_CROSSINGS * max(size) / max(np.nansum(lengths_m), 1e-9))))
+    handles = []
+    if len(walk.known_lines):
+        handles.append(ax.add_collection(LineCollection(
+            walk.known_lines, colors=WALK_COLOURS["known"], linewidths=9 * thin, capstyle="round", zorder=1,
+            label=WALK_NAMES["known"], gid="known"), autolim=False))
+    for name in ("live", "corrected"):
+        handles += _draw_route(ax, name, *getattr(result, name).T, WALK_NAMES[name], thin)
+    # A white edge shows which leg crosses over which.
+    handles[-1].set_path_effects([withStroke(linewidth=handles[-1].get_linewidth() + 2, foreground="white")])
+    moving = np.nan_to_num(lengths_m) >= WALK_MOVING_MPS * walk.interval_s
+    for arrow in _draw_arrows(ax, result.corrected, moving, (right - left) / fits[place][0], outline=True):
+        arrow.arrowprops["mutation_scale"] = 14
+    handles += _draw_checkpoints(ax, walk.presses)
+    handles += ax.plot(*stations.T, linestyle="none", marker="^", markersize=11, color=STATION_COLOUR,
+                       markeredgecolor="black", label="stations", zorder=5, clip_on=False)
+    for i, position in enumerate(stations, start=1):
+        ax.annotate(f"s{i}", position, xytext=(9, 6), textcoords="offset points", fontsize=11, fontweight="bold",
+                    zorder=6, annotation_clip=False)
+    fig.suptitle(_walk_title(site, result))
+    _legend_outside(fig, ax, place, ncols=5, handles=handles)
+    return fig
+
+
+def _draw_route(ax, name, x, y, label, thin=1.0):
+    """Draw the ``"live"`` or the ``"corrected"`` route, one value per update, with gaps at nan; returns the line in a
+    list, which is empty when there is no value.
+
+    The live route jumps by metres, so it is thin, and dots show its positions. Elsewhere only a position between two
+    gaps gets a dot: it has no line.
+    """
+    there = np.isfinite(y)
+    if not there.any():
+        return []
+    beside = np.pad(there, 1)
+    alone = there & ~beside[:-2] & ~beside[2:]
+    look = {"live": {"linewidth": 1.1 * thin, "linestyle": (0, (2.5, 1.5)), "zorder": 2},
+            "corrected": {"linewidth": 2.8 * thin, "zorder": 3}}[name]
+    if name == "live" and len(y) <= WALK_DOTS:
+        look |= {"marker": "o"}
+    elif alone.any():
+        look |= {"marker": "o", "markevery": alone}
+    return ax.plot(x, y, color=WALK_COLOURS[name], label=label, gid=name, markersize=3.6 * thin, **look)
+
+
+def _draw_checkpoints(ax, presses):
+    """The checkpoints pressed, each with its number, those at one place with all of theirs; returns the handles for
+    the legend."""
+    numbers = {}  # place -> the checkpoints there
+    for press in presses:
+        there = numbers.setdefault((press.x, press.y), [])
+        if press.number not in there:
+            there.append(press.number)
+    if not numbers:
+        return []
+    drawn, = ax.plot(*np.transpose(list(numbers)), linestyle="none", marker="o", markersize=8, color="white",
+                     markeredgecolor=ARROW_COLOUR, markeredgewidth=1.6, label="checkpoints pressed", zorder=7,
+                     clip_on=False)
+    for place, there in list(numbers.items())[::math.ceil(len(numbers) / MAX_CHECKPOINT_NAMES)]:
+        text = ", ".join(map(str, there[:3])) + (", ..." if len(there) > 3 else "")
+        name = ax.annotate(text, place, xytext=(7, -7), textcoords="offset points", verticalalignment="top",
+                           fontsize=11, zorder=8, annotation_clip=False)
+        name.set_path_effects([withStroke(linewidth=3, foreground="white")])
+    return [drawn]
+
+
+def _walk_title(site, result):
+    """The site, how long the walk took, the mean errors or why there are none, and why the known route has gaps."""
+    walk = result.walk
+    errors = {name: result.errors(name)[1] for name in ("live", "corrected")}
+    first = f"Walk at the site {site.name}, {duration_text(walk.duration_s)}"
+    if errors["corrected"] is None:
+        second = f"no error: {why_no_error(result, 'corrected')}"
+    else:
+        live = "none" if errors["live"] is None else f"{errors['live']:.1f} m"
+        second = (f"mean distance to the known route after the first {SKIPPED_S:g} s: live {live}, corrected "
+                  f"{errors['corrected']:.1f} m")
+    missing = walk.points_missing
+    third = f"\nnot pressed: {nodes_text(missing, 'checkpoint')}, so the known route has a gap there" if missing else ""
+    return f"{first}\n{second}{third}"
+
+
+def figure_walk_errors(site, device_map, result):
+    """The distance of the live and of the corrected position from the known one over the time of the walk
+    (:class:`~lorasim.corrected_route.WalkResult`), with the checkpoints pressed. Without a known position there is a
+    gap."""
+    walk = result.walk
+    minutes, total_min = walk.time_s / 60, walk.duration_s / 60
+    fig = _new_figure(12.6, 6.5)
+    ax = fig.add_subplot()
+    known = np.isfinite(result.known[:, 0])
+    half_min = walk.interval_s / 120
+    # Shades behind the lines: where there is nothing to compare, and what does not count.
+    gaps = ax.fill_between(np.repeat(minutes, 2) + np.tile([-half_min, half_min], len(minutes)), 0, 1,
+                           where=np.repeat(~known, 2), transform=ax.get_xaxis_transform(), linewidth=0,
+                           facecolor="white", edgecolor=HATCH["edgecolor"], hatch=HATCH["hatch"], zorder=0,
+                           label="known position missing")
+    early = ax.axvspan(0, min(SKIPPED_S / 60, total_min), facecolor="#ececec", zorder=-1,
+                       label=f"first {SKIPPED_S:g} s, not counted")
+    handles = []
+    for name in ("live", "corrected"):
+        mean = result.errors(name)[1]
+        label = WALK_NAMES[name] + ("" if mean is None else f", mean {mean:.1f} m")
+        handles += _draw_route(ax, name, minutes, result.distances_m(name), label)
+    if handles:
+        ax.set_ylim(bottom=0)
+        handles.append(early)
+    else:
+        ax.set_yticks([])
+    ax.set_xlim(0, total_min)
+    ax.set_xlabel("time since the start (min)")
+    ax.set_ylabel("distance to the known position (m)")
+    ax.grid(True, alpha=0.3)
+    ticks = {}  # checkpoint -> when it was pressed first
+    for press in walk.presses:
+        minute = press.time_ms / 60_000
+        if press.number not in ticks and (not ticks or minute - max(ticks.values()) >= total_min / CHECKPOINT_TICKS):
+            ticks[press.number] = minute
+    if ticks:
+        top = ax.secondary_xaxis("top")
+        top.set_xticks(list(ticks.values()), [str(number) for number in ticks])
+        top.set_xlabel("checkpoint pressed (-)")
+    handles += [gaps] if (~known).any() else []
+    fig.suptitle(_walk_title(site, result))
+    fig.legend(handles=handles, loc="outside lower center", ncols=len(handles))
     return fig
 
 

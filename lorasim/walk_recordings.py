@@ -20,7 +20,8 @@ from typing import NamedTuple
 
 import numpy as np
 
-from lorasim.recordings import RSSI_RANGE_DBM, SNR_RANGE_DB, _level, _shown, _whole, nodes_text, read_recording
+from lorasim.recordings import RSSI_RANGE_DBM, SNR_RANGE_DB, _level, _shown, _whole, read_recording
+from lorasim.reports import nodes_text
 from lorasim.routes import MAX_POINTS, MAX_WALK_MS
 from lorasim.simulation import N_STATIONS
 from lorasim.walks import UPDATE_S, update_timing
@@ -72,6 +73,19 @@ class Walk:
     def points_pressed(self):
         """The numbers of the checkpoints pressed, each once."""
         return sorted({press.number for press in self.presses})
+
+    @property
+    def points_missing(self):
+        """The numbers of the checkpoints between the first and the last pressed one that were not pressed."""
+        pressed = self.points_pressed
+        return sorted(set(range(pressed[0], pressed[-1])) - set(pressed)) if pressed else []
+
+    @property
+    def known_lines(self):
+        """The known route as straight lines ``(x, y)`` to ``(x, y)`` in m from one checkpoint to the next, in the order
+        they were walked: an array (lines, 2, 2)."""
+        return np.reshape([((a.x, a.y), (b.x, b.y)) for a, b in _stretches(self.presses) if a.number != b.number],
+                          (-1, 2, 2))
 
 
 class _Row(NamedTuple):
@@ -129,12 +143,11 @@ def read_walk(path, site, device_map=None):
     warnings = [f"{name}, line {number}: {faults[number]}; left out" for number in sorted(faults)]
     if end is None:
         warnings.append(f"{name} has no end: the walk is taken to end with its last frame")
-    pressed = {press.number for press in presses}
-    missing = sorted(set(range(min(pressed), max(pressed))) - pressed) if pressed else []
-    if missing:
-        warnings.append(f"{name}: not pressed: {nodes_text(missing, 'checkpoint')}")
-    return Walk(map_id=map_id, period_ms=period_ms, frames=frames, duration_s=end_ms / 1000.0, rssi=rssi,
+    walk = Walk(map_id=map_id, period_ms=period_ms, frames=frames, duration_s=end_ms / 1000.0, rssi=rssi,
                 live=positions, known=known, facing=facing, presses=presses, warnings=warnings)
+    if walk.points_missing:
+        warnings.append(f"{name}: not pressed: {nodes_text(walk.points_missing, 'checkpoint')}")
+    return walk
 
 
 def update_rssi(frames, n):
@@ -288,12 +301,15 @@ def _judge_presses(rows):
     return counting, wrong
 
 
+def _stretches(presses):
+    """The presses ``(a, b)`` between which the position is known: of the same checkpoint, or of one and the next."""
+    return [(a, b) for a, b in itertools.pairwise(presses) if a.time_ms != b.time_ms and b.number <= a.number + 1]
+
+
 def _known(presses, times_ms):
     """``(known, facing)`` as in :class:`Walk` at the given times."""
     known, facing = np.full((len(times_ms), 2), np.nan), np.full(len(times_ms), np.nan)
-    for a, b in itertools.pairwise(presses):
-        if a.time_ms == b.time_ms or b.number > a.number + 1:
-            continue
+    for a, b in _stretches(presses):
         i = np.flatnonzero((times_ms >= a.time_ms) & (times_ms <= b.time_ms) & np.isnan(known[:, 0]))
         share = (times_ms[i] - a.time_ms) / (b.time_ms - a.time_ms)
         known[i, 0], known[i, 1] = a.x + share * (b.x - a.x), a.y + share * (b.y - a.y)

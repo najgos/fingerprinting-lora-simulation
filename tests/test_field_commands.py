@@ -1,8 +1,9 @@
 """The terminal commands ``field new``, ``field plan``, ``field simulate-scan``, ``field scan``, ``field map``,
-``field simulate-live``, ``field route`` and ``field simulate-walk``."""
+``field simulate-live``, ``field route``, ``field simulate-walk`` and ``field walk``."""
 import csv
 import errno
 import json
+import math
 import os
 import struct
 import subprocess
@@ -12,7 +13,9 @@ from pathlib import Path
 
 import pytest
 
+from lorasim import field_commands
 from lorasim.__main__ import main
+from lorasim.sites import read_site
 
 ROOT = Path(__file__).resolve().parent.parent
 SMALL = ["--name", "Test site", "--width", "20", "--height", "10", "--frames-per-direction", "2"]
@@ -520,3 +523,115 @@ def test_no_output_replaces_a_file_of_the_receiver(site, small_map, tmp_path, ca
     good(capsys, "scan", site, scan, "--csv", tmp_path / "notes.txt")
     good(capsys, "scan", site, scan, "--csv", tmp_path / "notes.txt")
     good(capsys, "plan", site, "--out", tmp_path / "plan.csv")
+
+
+# (update at whose start the button was pressed, checkpoint, x, y). 10 updates on the way to checkpoint 2, 4 without a
+# known position, 4 standing at checkpoint 4 and 2 on the way to 5.
+PRESSES = [(0, 1, 0, 0), (10, 2, 20, 0), (14, 4, 10, 9), (18, 4, 10, 9), (20, 5, 10, 1)]
+
+
+def hand_walk(site, small_map, path, presses=PRESSES, live=range(20), map_id=None):
+    """A recording of 20 updates of 4.122 s with a frame of every station in each. After the updates in ``live`` the
+    receiver showed the position (10, 5)."""
+    rows = [f"{update * 4122},point,{n},{x},{y},," for update, n, x, y in presses]
+    rows += [f"{k * 4122 + 900 * s},frame,{s},,,-50.0,9.0" for k in range(20) for s in (1, 2, 3, 4)]
+    rows += [f"{(k + 1) * 4122},live,4,10.0,5.0,," for k in live]
+    path.write_text("\n".join([
+        "#lorasim-walk,1", f"#site,{read_site(site).id}", f"#map,{map_id or small_map.read_bytes()[:-5:-1].hex()}",
+        "#period,4122", "#update,1", "time_ms,event,number,x_m,y_m,rssi_dbm,snr_db", *rows, "82440,end,,,,,"]) + "\n",
+        encoding="ascii", newline="\n")
+    return path
+
+
+def test_walk(site, small_map, tmp_path, capsys):
+    walk, out, folder = hand_walk(site, small_map, tmp_path / "walk.csv"), tmp_path / "out.csv", tmp_path / "new" / "f"
+    command = ("walk", site, small_map, walk)
+    report = json.loads(good(capsys, *command, "--csv", out, "--figures", folder, "--json"))
+    map_id = small_map.read_bytes()[:-5:-1].hex()
+    corrected = {name: report.pop(name) for name in ("mean_corrected_m", "p90_corrected_m")}
+    # The middle of update 15 is the first after 60 s. From there on the live position is 4 m off three times and then
+    # 2 m twice, where the person walks from y = 9 m to 1 m: at 7 m and 3 m. The 90th percentile of 2, 2, 4, 4, 4 is 4.
+    assert report == {"site": read_site(site).id, "map": map_id, "recorded_with": map_id, "updates": 20,
+                      "interval_s": 4.122, "duration_s": 82.44, "points_pressed": [1, 2, 4, 5], "updates_compared": 5,
+                      "mean_live_m": pytest.approx(3.2), "p90_live_m": pytest.approx(4),
+                      "warnings": ["walk.csv: not pressed: checkpoint 3"]}
+    with open(out, encoding="ascii", newline="") as fh:
+        rows = list(csv.reader(fh))
+    assert rows[0] == ["time_s", "known_x_m", "known_y_m", "live_x_m", "live_y_m", "corrected_x_m", "corrected_y_m"]
+    assert len(rows) == 21 and [float(v) for v in rows[1][:5]] == pytest.approx([2.061, 1, 0, 10, 5])
+    assert rows[11][1:5] == ["", "", "10.0", "5.0"] and [float(v) for v in rows[19][1:3]] == pytest.approx([10, 7])
+    errors = sorted(math.hypot(float(r[5]) - 10, float(r[6]) - y)
+                    for r, y in zip(rows[16:], (9, 9, 9, 7, 3), strict=True))
+    assert corrected["mean_corrected_m"] == pytest.approx(sum(errors) / 5)
+    assert corrected["p90_corrected_m"] == pytest.approx(errors[3] + 0.6 * (errors[4] - errors[3]))
+    for name in ("walk.png", "errors.png"):
+        assert (folder / name).read_bytes().startswith(b"\x89PNG")
+    before = out.read_bytes()
+    text = good(capsys, *command, "--csv", out)  # an earlier result may be replaced
+    assert out.read_bytes() == before
+    for words in ("Recorded with:   this map", "1.4 min, 20 updates", "checkpoints 1, 2, 4, 5", "known in 16 of 20",
+                  "Live route:      mean error 3.20 m, 90th percentile 4.00 m, over 5 updates",
+                  "Not compared:    15 updates in the first 60 s", "warning: walk.csv: not pressed: checkpoint 3"):
+        assert words in text
+
+
+def test_walk_with_less_to_compare(site, small_map, tmp_path, capsys):
+    def text(*presses, live=range(20), **form):
+        return good(capsys, "walk", site, small_map, hand_walk(site, small_map, tmp_path / "walk.csv", presses, live,
+                                                               **form), "--figures", tmp_path / "figures")
+
+    # The live position is missing in the updates 17 to 19; 18 and 19 are not known either: 3 and 2 are left.
+    shown = text((0, 1, 0, 0), (18, 2, 18, 0), live=range(17))
+    assert "Live route:      mean error" in shown and "over 2 updates" in shown and "over 3 updates" in shown
+    assert "15 updates in the first 60 s, while the person is being found; 2 later, where the known" in shown
+    assert "for the live route also 1, where it has no position; the two errors are therefore not of the" in shown
+    shown = text(*PRESSES, live=())
+    assert "Live route:      no error, because the recording has no live position" in shown
+    assert "Corrected route: mean error" in shown
+    for presses, why in (((), "no two checkpoints in a row were pressed"),
+                         (PRESSES[:2], "the known position is missing after the first 60 s")):
+        shown = text(*presses)
+        assert shown.count("no error, because ") == 2 and shown.count(why) == 2 and "Not compared" not in shown
+    assert "Pressed:         no checkpoint" in text()
+    shown = text(*PRESSES, map_id="0123abcd")
+    new_id = small_map.read_bytes()[:-5:-1].hex()
+    assert "another map, id 0123abcd" in shown
+    assert f"warning: walk.csv was recorded with the map 0123abcd, not with {new_id}" in shown
+
+
+def test_walk_refuses(site, small_map, tmp_path, capsys):
+    walk = hand_walk(site, small_map, tmp_path / "walk.csv")
+    good(capsys, "simulate-walk", site, _route(site, tmp_path, capsys), "--out", tmp_path / "other.csv")
+    before = {path: path.read_bytes() for path in tmp_path.iterdir()}
+    new, command = tmp_path / "new.csv", ("walk", site, small_map, walk)
+    for path in (site, small_map, walk):
+        assert "a file this command reads" in refused(capsys, *command, "--csv", path)
+    for name in ("other.csv", "scan.csv", "route.csv"):
+        assert f"{name}': a " in refused(capsys, *command, "--csv", tmp_path / name)
+    assert "needs" in refused(capsys, *command, "--csv", tmp_path / "f", "--figures", tmp_path / "f" / "g")
+    assert "scan.csv' is not a walk" in refused(capsys, "walk", site, small_map, tmp_path / "scan.csv", "--csv", new)
+    assert "walk.csv' is not a map" in refused(capsys, "walk", site, walk, walk, "--csv", new)
+    assert "missing.csv" in refused(capsys, "walk", site, small_map, tmp_path / "missing.csv", "--csv", new)
+    # A map that cannot use the only station heard.
+    raw = small_map.read_bytes()
+    body = raw[:60] + bytes([0b0111]) + raw[61:-4]
+    (tmp_path / "three.bin").write_bytes(body + struct.pack("<I", zlib.crc32(body)))
+    fourth = [line for line in walk.read_text().splitlines() if ",frame," not in line or ",frame,4," in line]
+    (tmp_path / "fourth.csv").write_text("\n".join(fourth) + "\n")
+    message = refused(capsys, "walk", site, tmp_path / "three.bin", tmp_path / "fourth.csv", "--csv", new)
+    assert "fourth.csv" in message and "no station that the map can use was heard" in message
+    assert {path: path.read_bytes() for path in before} == before and not new.exists()
+
+
+def _route(site, tmp_path, capsys):
+    good(capsys, "route", site, "--out", tmp_path / "route.csv", "--points", "0,0", "20,0")
+    return tmp_path / "route.csv"
+
+
+def test_a_long_walk_says_how_far_it_is(site, small_map, tmp_path, capsys, monkeypatch):
+    monkeypatch.setattr(field_commands, "PROGRESS_S", 0.0)
+    walk = hand_walk(site, small_map, tmp_path / "walk.csv")
+    assert main(["field", "walk", str(site), str(small_map), str(walk), "--json"]) == 0
+    captured = capsys.readouterr()
+    assert json.loads(captured.out)["updates"] == 20
+    assert captured.err.splitlines()[-1] == "corrected route: 20 of 20 updates"

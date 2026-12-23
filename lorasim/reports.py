@@ -4,11 +4,15 @@ No user interface here: ``lorasim.__main__`` prints these texts, ``lorasim.windo
 """
 import errno
 
+import numpy as np
+
 from lorasim.simulation import erp_check
 from lorasim.tracking import SKIPPED_S
 
 # Errors of the model for invalid or extreme settings; reported as ``error:`` (exit code 2 in the terminal).
 MODEL_ERRORS = (ValueError, OverflowError, FloatingPointError)
+
+MAX_LISTED_NODES = 20  # in a list of numbers
 
 # English texts for the errors of writing files and folders, by errno. The operating system's own text
 # (``OSError.strerror``) is in the user's language on Windows, and every text the program prints is English.
@@ -46,6 +50,18 @@ def os_error_text(exc):
     if winerror is not None:
         text += f" (Windows error {winerror})"
     return text
+
+
+def nodes_text(numbers, what="node"):
+    """``"node 2"`` or ``"nodes 3, 4, 5"``; after ``MAX_LISTED_NODES`` numbers ``"and 7 more"``."""
+    text = ", ".join(str(number) for number in numbers[:MAX_LISTED_NODES])
+    more = len(numbers) - MAX_LISTED_NODES
+    return f"{what}{'s' if len(numbers) != 1 else ''} {text}" + (f" and {more} more" if more > 0 else "")
+
+
+def duration_text(seconds):
+    """Minutes, or hours from 2 hours on."""
+    return f"{seconds / 3600:.1f} h" if seconds >= 7200 else f"{seconds / 60:.1f} min"
 
 
 def evaluate_report(settings, result):
@@ -188,6 +204,96 @@ def format_virtual_walk(site, report):
         f"Rows:            {report['rows']}, simulated and not measured",
         *(f"warning: {text}" for text in report["warnings"]),
     ])
+
+
+def walk_report(site, device_map, result, warnings):
+    """Values of a :class:`~lorasim.corrected_route.WalkResult` as a dict with the JSON keys of ``field walk``.
+    ``warnings``: those beside the ones of the recording."""
+    walk = result.walk
+    _, mean_live, p90_live = result.errors("live")
+    compared, mean_corrected, p90_corrected = result.errors("corrected")
+    return {
+        "site": site.id,
+        "map": device_map.id,
+        "recorded_with": walk.map_id,
+        "updates": len(walk.rssi),
+        "interval_s": walk.interval_s,
+        "duration_s": walk.duration_s,
+        "points_pressed": walk.points_pressed,
+        "updates_compared": compared,
+        "mean_live_m": mean_live,
+        "p90_live_m": p90_live,
+        "mean_corrected_m": mean_corrected,
+        "p90_corrected_m": p90_corrected,
+        "warnings": [*walk.warnings, *warnings],
+    }
+
+
+def format_walk(site, report, result):
+    """Readable text with units for the values of :func:`walk_report`; warnings on 'warning:' lines."""
+    updates, pressed = report["updates"], report["points_pressed"]
+    known = np.isfinite(result.known[:, 0])
+    if report["recorded_with"] is None:
+        recorded_with = "no map, so no live positions"
+    elif report["recorded_with"] == report["map"]:
+        recorded_with = "this map"
+    else:
+        recorded_with = f"another map, id {report['recorded_with']}"
+    lines = [
+        f"Site:            {site.name} (id {report['site']})",
+        f"Map:             id {report['map']}",
+        f"Recorded with:   {recorded_with}",
+        f"Walk:            {duration_text(report['duration_s'])}, {_updates(updates)}, one every "
+        f"{report['interval_s']:.2f} s",
+        f"Pressed:         {nodes_text(pressed, 'checkpoint') if pressed else 'no checkpoint'}",
+        f"Known route:     known in {known.sum()} of {_updates(updates)}, from the presses: straight and at even pace "
+        "from one checkpoint to the next",
+        f"Live route:      {_error_text(result, 'live')}",
+        f"Corrected route: {_error_text(result, 'corrected')}",
+        "The live route is what the receiver showed. The corrected route is computed now, from this map and the frames "
+        "of the whole walk, without the presses.",
+    ]
+    if report["updates_compared"]:
+        lines.append("The error is the distance to the known position at the same time, the middle of an update.")
+        unknown = int((result.late & ~known).sum())
+        early = _updates(int((~result.late).sum()))
+        left_out = [f"{early} in the first {SKIPPED_S:g} s, while the person is being found"]
+        left_out += [f"{unknown} later, where the known position is missing"] if unknown else []
+        lines.append(f"Not compared:    {'; '.join(left_out)}")
+        # Where the place is known, but one of the two routes has a gap.
+        for route in ("live", "corrected"):
+            gaps = int((result.late & known & np.isnan(getattr(result, route)[:, 0])).sum())
+            if gaps and result.errors(route)[0]:
+                lines.append(f"                 for the {route} route also {gaps}, where it has no position; the two "
+                             "errors are therefore not of the same updates")
+    lines += [f"warning: {text}" for text in report["warnings"]]
+    return "\n".join(lines)
+
+
+def _updates(n):
+    return f"{n} update{'s' if n != 1 else ''}"
+
+
+def _error_text(result, route):
+    """The errors of the ``route`` (as in :meth:`~lorasim.corrected_route.WalkResult.errors`), or why there are none."""
+    compared, mean, p90 = result.errors(route)
+    if compared:
+        return f"mean error {mean:.2f} m, 90th percentile {p90:.2f} m, over {_updates(compared)}"
+    return f"no error, because {why_no_error(result, route)}"
+
+
+def why_no_error(result, route):
+    """Why no update of the ``route`` can be compared with the known position."""
+    known = np.isfinite(result.known[:, 0])
+    if np.isnan(getattr(result, route)[:, 0]).all():
+        return f"the recording has no {route} position"
+    if not known.any():
+        return "the known position is missing: no two checkpoints in a row were pressed"
+    if not result.late.any():
+        return f"the walk has no update after the first {SKIPPED_S:g} s, while the person is being found"
+    if not (known & result.late).any():
+        return f"the known position is missing after the first {SKIPPED_S:g} s, while the person is being found"
+    return f"there is no {route} position where the known one is there after the first {SKIPPED_S:g} s"
 
 
 def scan_report(site, scan):

@@ -17,6 +17,7 @@ Modules:
 - routes: the checkpoints of a walk at a real site, for the receiver (not re-exported)
 - walk_recordings: a walk at a real site, read from the file of the receiver (not re-exported)
 - device_map: the map file of the receiver, computed from a scan (not re-exported)
+- corrected_route: the route of a recorded walk corrected afterwards, and its errors (not re-exported)
 - live_position: the position as the receiver computes it, the model for its firmware (not re-exported)
 - virtual_receiver: simulated scans and walks at a real site in the form the receiver writes, and its live position on
   simulated walks, for trials (not re-exported)

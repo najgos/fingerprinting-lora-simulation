@@ -15,6 +15,7 @@ delay is the mean, with the weights of the later update, of where the particles 
 How people walk is assumed, not learnt: straight to some point of the area at 0.5-1.5 m/s, sometimes a stop there,
 and on to the next one.
 """
+import itertools
 import math
 from collections import deque
 from dataclasses import dataclass
@@ -23,7 +24,7 @@ import numpy as np
 
 from lorasim._checks import check_count, check_finite, check_positive
 from lorasim.localization import locate
-from lorasim.radiomap import RadioMap
+from lorasim.radiomap import RadioMap, raster_cell
 from lorasim.simulation import N_STATIONS, NO_SIGNAL_DBM, scan_map
 from lorasim.sweeps import check_stop, stop_point
 from lorasim.walks import check_walks, simulate_walks
@@ -125,10 +126,11 @@ class Tracker:
         if rssi.ndim != 3 or rssi.shape[2] != N_STATIONS:
             raise ValueError(f"RSSI must have shape (walks, updates, {N_STATIONS}), got {rssi.shape}")
         delay = math.ceil(min(delay_s / interval_s, rssi.shape[1]))
+        model = _walk_model(self._map, self._size)
         now, later = np.empty((2, *rssi.shape[:2], 2))
         for i, walk in enumerate(rssi):
             rng = np.random.default_rng([int(seed), 7, i])  # 5 and 6 make the simulated world
-            now[i], later[i] = _Walk(self._map, self._size, interval_s, rng).follow(walk, delay, stop)
+            now[i], later[i] = ParticleWalk(model, interval_s, rng).follow(walk, delay, stop)
         return now, later
 
 
@@ -157,38 +159,72 @@ def _check_rssi(rssi, name):
     return rssi
 
 
-class _Walk:
+@dataclass(frozen=True)
+class WalkModel:
+    """What the particles are told: the map on a raster (see ``lorasim.radiomap``), and what a receiver, a body and a
+    walk can be like. Everything is learnt from observations or assumed."""
+
+    particles: int  # that follow one walk
+    size: tuple  # width and height of the area, m
+    shape: tuple  # columns and rows of the raster
+    mean: np.ndarray  # (stations, cells) expected RSSI, dBm
+    variance: np.ndarray  # the same, dB², with the part for later changes of the site
+    cos: np.ndarray  # (stations, cells) direction to the station
+    sin: np.ndarray
+    usable: np.ndarray  # (stations,) bool
+    correlation_m: float
+    noise_db2: float  # of one update, for a particle
+    offset_db: tuple  # mean and standard deviation of the receiver offset
+    refreshed: bool  # after a refresh walk
+    body_loss_db: tuple  # lowest and highest value, or if refreshed the mean and the standard deviation
+    leg_s: float  # mean duration of a straight leg
+
+
+def _walk_model(m, size):
+    """The :class:`WalkModel` of the :class:`~lorasim.radiomap.RadioMap` ``m`` of an area of this size."""
+    if m.offset_db is None:
+        offset, body_loss = (0.0, OFFSET_SD_DB), (0.0, MAX_BODY_LOSS_DB)
+        unknown = UNKNOWN_CHANGE_SHARE * m.scan_variance
+        field = m.scan_variance + unknown
+    else:
+        offset = m.offset_db, math.hypot(m.offset_sd_db, OFFSET_LATER_SD_DB)
+        body_loss = m.body_loss_db, BODY_LOSS_SD_DB
+        unknown = LATER_CHANGE_SHARE * m.change_db2
+        field = m.scan_variance + m.change_db2
+    return WalkModel(
+        particles=particle_count(*size), size=size, shape=m.shape, mean=m.mean, variance=m.variance + unknown,
+        cos=m.cos, sin=m.sin, usable=m.usable, correlation_m=m.correlation_m,
+        noise_db2=particle_noise_db2(m.noise_db2, field, m.correlation_m),
+        offset_db=offset, refreshed=m.offset_db is not None, body_loss_db=body_loss, leg_s=leg_s(*size))
+
+
+class ParticleWalk:
     """The particles of one walk. All arrays hold one value per particle, or (stations, particles)."""
 
-    def __init__(self, radio_map, size, interval_s, rng):
-        self._map, self._size, self._rng = radio_map, size, rng
+    def __init__(self, model, interval_s, rng):
+        self._model, self._size, self._rng = model, model.size, rng
         self._steps = min(MAX_STEPS, math.ceil(interval_s / STEP_S))
         self._step_s = min(interval_s / self._steps, STEP_S)
-        self._leg_s = leg_s(*size)
-        n = particle_count(*size)
-        self._x, self._y = rng.uniform(0.0, size[0], n), rng.uniform(0.0, size[1], n)
+        (width, height), n = model.size, model.particles
+        self._x, self._y = rng.uniform(0.0, width, n), rng.uniform(0.0, height, n)
         self._direction, self._speed = rng.uniform(-math.pi, math.pi, n), rng.uniform(*SPEED_MPS, n)
         self._walks = rng.random(n) >= 0.1
         self._turn = rng.normal(0.0, TURN_SD_RAD, n)
-        m = radio_map
-        if m.offset_db is None:
-            offset, half_loss = rng.normal(0.0, OFFSET_SD_DB, n), rng.uniform(0.0, 0.5 * MAX_BODY_LOSS_DB, n)
-            unknown = UNKNOWN_CHANGE_SHARE * m.scan_variance
-            field = m.scan_variance + unknown
+        offset, offset_sd = model.offset_db
+        self._offset = offset + rng.normal(0.0, offset_sd, n)
+        if model.refreshed:
+            loss, loss_sd = model.body_loss_db
+            self._half_loss = np.abs(loss + rng.normal(0.0, loss_sd, n)) / 2.0
         else:
-            offset = m.offset_db + rng.normal(0.0, math.hypot(m.offset_sd_db, OFFSET_LATER_SD_DB), n)
-            half_loss = np.abs(m.body_loss_db + rng.normal(0.0, BODY_LOSS_SD_DB, n)) / 2.0
-            unknown = LATER_CHANGE_SHARE * m.change_db2
-            field = m.scan_variance + m.change_db2
-        self._offset, self._half_loss = offset, half_loss
-        self._noise = particle_noise_db2(m.noise_db2, field, m.correlation_m)
-        self._variance = m.variance + unknown
+            lowest, highest = model.body_loss_db
+            self._half_loss = rng.uniform(0.5 * lowest, 0.5 * highest, n)
         self._error = np.zeros((N_STATIONS, n))  # Kalman filter of the map error: mean and variance
         self._error_var = None
         self._log_weight = np.zeros(n)
 
-    def follow(self, rssi, delay, stop):
-        """Positions (updates, 2) now and after ``delay`` updates."""
+    def follow(self, rssi, delay, stop, progress=None):
+        """Positions (updates, 2) now and after ``delay`` updates. ``progress`` (optional) is called with the number of
+        updates done, after every update."""
         n = len(rssi)
         now, later = np.empty((2, n, 2))
         past = deque(maxlen=delay + 1)  # per update: the particles' positions, and which of them they descend from
@@ -202,17 +238,28 @@ class _Walk:
             past.append((self._x, self._y, parents))
             now[t] = self._mean(weight, self._x, self._y)
             if t >= delay and t < n - 1:
-                later[t - delay] = self._look_back(past, weight)[-1]
+                later[t - delay] = self._oldest(past, weight)
             elif t == n - 1:
                 means = self._look_back(past, weight)
                 later[t + 1 - len(means):] = means[::-1]
             parents = self._resample(weight)
+            if progress is not None:
+                progress(t + 1)
         return now, later
 
     def _mean(self, weight, x, y):
         width, height = self._size
         # Sums of numpy, not of OpenBLAS (@), whose last digits depend on its number of threads; so in _resample.
         return min(max(float((weight * x).sum()), 0.0), width), min(max(float((weight * y).sum()), 0.0), height)
+
+    def _oldest(self, past, weight):
+        """The last one of :meth:`_look_back` alone, which takes less time."""
+        index = slice(None)
+        for _, _, parents in itertools.islice(reversed(past), len(past) - 1):
+            if parents is not None:
+                index = parents[index]
+        x, y, _ = past[0]
+        return self._mean(weight, x[index], y[index])
 
     def _look_back(self, past, weight):
         """The weighted mean positions of the updates in ``past``, the latest first."""
@@ -234,10 +281,10 @@ class _Walk:
             self._step(self._step_s)
         distance = np.hypot(self._x - x0, self._y - y0)
         # Between two places the map error keeps the share a of its value and gains the rest of its variance.
-        a = np.exp(-distance / self._map.correlation_m)
+        a = np.exp(-distance / self._model.correlation_m)
         self._error *= a
-        cell = self._cell = self._map.cell(self._x, self._y)
-        self._error_var = a * a * self._error_var + (1.0 - a * a) * np.take(self._variance, cell, axis=1)
+        cell = self._cell = raster_cell(self._x, self._y, self._size, self._model.shape)
+        self._error_var = a * a * self._error_var + (1.0 - a * a) * np.take(self._model.variance, cell, axis=1)
 
     def _step(self, dt):
         rng, n, (width, height), root = self._rng, self._x.size, self._size, math.sqrt(dt)
@@ -248,7 +295,7 @@ class _Walk:
         far = dt * speed * walks
         x, y = self._x + far * np.cos(direction), self._y + far * np.sin(direction)
         outside = (x < 0) | (x > width) | (y < 0) | (y > height)
-        arrives = walks & ((event < 1.0 - math.exp(-dt / self._leg_s)) | outside)
+        arrives = walks & ((event < 1.0 - math.exp(-dt / self._model.leg_s)) | outside)
         starts = ~walks & (event < 1.0 - math.exp(-dt / STAND_S))
         changed = np.flatnonzero(arrives | starts)
         # These go on in the old way for a part of the step, and then in the new one.
@@ -270,16 +317,17 @@ class _Walk:
 
     def _weigh(self, rssi):
         """Update the map errors and the weights with the RSSI of one update."""
+        m = self._model
         if self._error_var is None:
-            self._cell = self._map.cell(self._x, self._y)
-            self._error_var = np.take(self._variance, self._cell, axis=1)
+            self._cell = raster_cell(self._x, self._y, self._size, m.shape)
+            self._error_var = np.take(m.variance, self._cell, axis=1)
         facing = self._direction + self._turn
         along, across = self._half_loss * np.cos(facing), self._half_loss * np.sin(facing)
-        for j in np.flatnonzero(np.isfinite(rssi) & self._map.usable):
-            expected = (self._map.mean[j].take(self._cell) + self._offset + along * self._map.cos[j].take(self._cell)
-                        + across * self._map.sin[j].take(self._cell))
+        for j in np.flatnonzero(np.isfinite(rssi) & m.usable):
+            expected = (m.mean[j].take(self._cell) + self._offset + along * m.cos[j].take(self._cell)
+                        + across * m.sin[j].take(self._cell))
             surprise = rssi[j] - expected - self._error[j]
-            total = self._error_var[j] + self._noise
+            total = self._error_var[j] + m.noise_db2
             gain = self._error_var[j] / total
             self._error[j] += gain * surprise
             self._error_var[j] *= 1.0 - gain

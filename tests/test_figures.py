@@ -12,6 +12,7 @@ from matplotlib.backends.backend_agg import FigureCanvasAgg
 from matplotlib.colors import to_rgb
 
 from lorasim import Settings, SweepResult, simulate, sweep
+from lorasim.corrected_route import WalkResult
 from lorasim.device_map import make_device_map, parse_device_map
 from lorasim.figures import (
     figure_coverage,
@@ -25,11 +26,14 @@ from lorasim.figures import (
     figure_sweep,
     figure_track,
     figure_track_time,
+    figure_walk,
+    figure_walk_errors,
     save_figure,
 )
 from lorasim.recordings import read_scan
 from lorasim.sites import Site
 from lorasim.virtual_receiver import save_scan, simulate_scan
+from lorasim.walk_recordings import Press, Walk
 
 STATIONS = ((5.0, 5.0), (75.0, 0.0), (0.0, 45.0), (80.0, 50.0))
 
@@ -499,3 +503,92 @@ def test_track_map_nothing_is_cut_off_or_overlaps(width, height, canvas):
             assert across <= 1 or min(box.y1, other.y1) - max(box.y0, other.y0) <= 1, (k, i)
     ax = fig.axes[0].get_window_extent()
     assert max(ax.width, ax.height) > 350  # three quarters of the narrow canvas
+
+
+def walk_result(width=100.0, height=100.0, live=True):
+    """Of 40 updates of 6 s: 10 along the lower edge, 10 without a known position, a pause of 10 at checkpoint 4, 10 to
+    checkpoint 5, which lies where 1 does. The live route is 3 m and the corrected 1 m beside the known one; in the
+    updates 5 and 7 the corrected one is missing."""
+    known = np.full((40, 2), np.nan)
+    known[:10] = np.column_stack([(np.arange(10) + 0.5) * width / 10, np.zeros(10)])
+    known[20:30] = 0, height
+    known[30:] = np.column_stack([np.zeros(10), height * (1 - (np.arange(10) + 0.5) / 10)])
+    walk = Walk(map_id=None, period_ms=6000, frames=1, duration_s=240.0, rssi=np.zeros((40, 4)),
+                live=np.nan_to_num(known, nan=20.0) + (0, 3) if live else np.full((40, 2), np.nan), known=known,
+                facing=np.full(40, np.nan),
+                presses=[Press(0, 1, 0.0, 0.0), Press(60_000, 2, width, 0.0), Press(120_000, 4, 0.0, height),
+                         Press(180_000, 4, 0.0, height), Press(240_000, 5, 0.0, 0.0)])
+    corrected = np.nan_to_num(known, nan=20.0) + (1, 0)
+    corrected[[5, 7]] = np.nan
+    stations = np.array([(0, 0), (width, 0), (0, height), (width, height)])
+    return (SimpleNamespace(name="Garden"), SimpleNamespace(width_m=width, height_m=height, stations=stations),
+            WalkResult(walk, corrected))
+
+
+def test_walk_figure():
+    shown = walk_result()
+    fig = figure_walk(*shown)
+    ax = fig.axes[0]
+    known = next(c for c in ax.collections if c.get_gid() == "known")
+    # A gap where checkpoint 3 was not pressed.
+    assert [s.tolist() for s in known.get_segments()] == [[[0, 0], [100, 0]], [[0, 100], [0, 0]]]
+    drawn = {ln.get_gid(): ln for ln in ax.get_lines()}
+    assert np.array_equal(drawn["live"].get_xydata(), shown[2].live)
+    assert np.array_equal(drawn["corrected"].get_xydata(), shown[2].corrected, equal_nan=True)
+    # The position between two gaps has no line, so it has a dot.
+    assert np.flatnonzero(drawn["corrected"].get_markevery()).tolist() == [6]
+    # Width and pattern tell the routes apart without any colour.
+    assert known.get_linewidths()[0] > 2 * drawn["corrected"].get_linewidth() > 4 * drawn["live"].get_linewidth()
+    assert drawn["live"].is_dashed() and not drawn["corrected"].is_dashed()
+    texts = [t.get_text() for t in ax.texts]
+    assert {"1, 5", "2", "4"} <= set(texts) and "3" not in texts
+    title = fig.get_suptitle()
+    for words in ("Garden, 4.0 min", "live 3.0 m, corrected 1.0 m", "not pressed: checkpoint 3"):
+        assert words in title
+    assert [t.get_text() for t in ax.get_legend().get_texts()] == ["known route", "live route", "corrected route",
+                                                                  "checkpoints pressed", "stations"]
+
+
+def test_walk_errors_figure():
+    fig = figure_walk_errors(*walk_result())
+    ax = fig.axes[0]
+    drawn = {ln.get_gid(): ln for ln in ax.get_lines()}
+    expected = np.where((np.arange(40) < 10) | (np.arange(40) >= 20), 3.0, np.nan)
+    assert np.allclose(drawn["live"].get_ydata(), expected, equal_nan=True)
+    assert drawn["live"].get_xdata()[:2] == pytest.approx((0.05, 0.15))
+    names = [t.get_text() for t in fig.legends[0].get_texts()]
+    assert names == ["live route, mean 3.0 m", "corrected route, mean 1.0 m", "first 60 s, not counted",
+                     "known position missing"]
+    top = ax.child_axes[0]
+    assert [t.get_text() for t in top.get_xticklabels()] == ["1", "2", "4", "5"]
+    assert top.get_xticks() == pytest.approx([0, 1, 2, 4])
+
+
+def test_walk_figures_without_live_positions_and_without_presses():
+    site, device_map, result = walk_result(live=False)
+    ax = figure_walk(site, device_map, result).axes[0]
+    assert "live route" not in [t.get_text() for t in ax.get_legend().get_texts()]
+    result.walk.presses.clear()
+    result.walk.known[:] = np.nan
+    for draw in (figure_walk, figure_walk_errors):
+        fig = draw(site, device_map, result)
+        assert "no error: the known position is missing" in fig.get_suptitle()
+        FigureCanvasAgg(fig).draw()
+
+
+@pytest.mark.parametrize("draw", [figure_walk, figure_walk_errors])
+@pytest.mark.parametrize("width, height", [(100.0, 100.0), (300.0, 30.0), (30.0, 150.0)])
+def test_walk_figures_nothing_is_cut_off_or_overlaps(draw, width, height):
+    fig = draw(*walk_result(width, height))
+    agg = FigureCanvasAgg(fig)
+    agg.draw()
+    renderer = agg.get_renderer()
+    legend = (fig.legends or [fig.axes[0].get_legend()])[0]
+    legend.set_in_layout(False)
+    boxes = [fig._suptitle.get_window_extent(renderer), legend.get_window_extent(renderer),
+             fig.axes[0].get_tightbbox(renderer)]
+    for i, box in enumerate(boxes):
+        assert box.x0 >= 0 and box.x1 <= fig.bbox.width and box.y0 >= 0 and box.y1 <= fig.bbox.height, i
+        for other in boxes[:i]:
+            assert (min(box.x1, other.x1) - max(box.x0, other.x0) <= 1
+                    or min(box.y1, other.y1) - max(box.y0, other.y0) <= 1), i

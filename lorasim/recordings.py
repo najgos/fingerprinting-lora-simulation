@@ -14,14 +14,13 @@ from dataclasses import dataclass
 
 import numpy as np
 
-from lorasim.reports import os_error_text
+from lorasim.reports import nodes_text, os_error_text
 from lorasim.simulation import N_STATIONS, NO_SIGNAL_DBM
 from lorasim.sites import DIRECTIONS, MAX_FRAMES
 
 SCAN_HEADER = "node,direction,station,seq,rssi_dbm,snr_db"
 RSSI_RANGE_DBM = (-200, 20)
 SNR_RANGE_DB = (-50, 50)
-MAX_LISTED_NODES = 20  # in a warning
 
 _FIRST_LINE = re.compile(rb"#lorasim-([a-z]{1,20}),(\d{1,9})")
 _SITE_LINE = re.compile(rb"#site,([0-9a-f]{8})")
@@ -276,10 +275,3 @@ def _put_together(site, used, warnings):
     return Scan(measurements=used, nodes_planned=n_nodes, nodes_missing=missing, nodes_partial=partial,
                 map_nodes=nodes, map_x=places[:, 0], map_y=places[:, 1], map_rssi=rssi, map_frames=frames,
                 map_sent=sent, frames_expected=int(sent.sum()), frames_received=received, warnings=warnings)
-
-
-def nodes_text(numbers, what="node"):
-    """``"node 2"`` or ``"nodes 3, 4, 5"``; after ``MAX_LISTED_NODES`` numbers ``"and 7 more"``."""
-    text = ", ".join(str(number) for number in numbers[:MAX_LISTED_NODES])
-    more = len(numbers) - MAX_LISTED_NODES
-    return f"{what}{'s' if len(numbers) != 1 else ''} {text}" + (f" and {more} more" if more > 0 else "")

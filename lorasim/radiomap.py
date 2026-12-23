@@ -70,6 +70,27 @@ def _hill_climb(score, start, shape, stop):
         best = top
 
 
+def raster_points(size, shape):
+    """x and y of all cells of a raster over an area of this ``size``, row by row from y = 0. ``shape`` is its columns
+    and rows."""
+    x, y = np.meshgrid(np.linspace(0.0, size[0], shape[0]), np.linspace(0.0, size[1], shape[1]))
+    return x.ravel(), y.ravel()
+
+
+def raster_cell(x, y, size, shape):
+    """Index of the raster cell nearest to points inside the area."""
+    (width, height), (nx, ny) = size, shape
+    return (np.rint(y * ((ny - 1) / height)) * nx + np.rint(x * ((nx - 1) / width))).astype(np.intp)
+
+
+def station_directions(stations, x, y):
+    """The cosine and the sine of the directions θ from the places to the ``stations``, each (stations, places); both
+    are 0 at a station itself."""
+    dx, dy = stations[:, 0, None] - x, stations[:, 1, None] - y
+    d = np.hypot(dx, dy)
+    return dx / np.where(d == 0, 1.0, d), dy / np.where(d == 0, 1.0, d)
+
+
 class _Scan:
     """The Gaussian process of the stations that were received at the same places."""
 
@@ -129,9 +150,8 @@ class RadioMap:
         self.stations = stations
         self._size = width_m, height_m
         nx, ny = shape or (max(2, n) for n in _lattice(width_m, height_m, MAX_CELLS))
-        self._shape = nx, ny
-        gx, gy = np.meshgrid(np.linspace(0.0, width_m, nx), np.linspace(0.0, height_m, ny))
-        self._x, self._y = gx.ravel(), gy.ravel()
+        self.shape = nx, ny
+        self._x, self._y = raster_points(self._size, self.shape)
         self.usable = (frames > 0).any(axis=0)
         self._groups = self._group(x, y, rssi, np.where(frames > 0, 1.0 if weight is None else weight, 0.0))
         self.correlation_m, self.noise_db2, self.scan_variance = math.hypot(width_m, height_m), 1.0, 1.0
@@ -139,10 +159,7 @@ class RadioMap:
         self.change_db2 = None
         self.offset_db = self.offset_sd_db = self.body_loss_db = self.body_loss_sd_db = None
         self.mean, self.variance = np.zeros((2, len(stations), self._x.size))
-        # Directions to the stations: the cosine and sine of θ, both 0 at a station itself.
-        dx, dy = stations[:, 0, None] - self._x, stations[:, 1, None] - self._y
-        d = np.hypot(dx, dy)
-        self.cos, self.sin = dx / np.where(d == 0, 1.0, d), dy / np.where(d == 0, 1.0, d)
+        self.cos, self.sin = station_directions(stations, self._x, self._y)
         if self._groups:
             self._fit(stop)
             self._draw(stop)
@@ -214,11 +231,6 @@ class RadioMap:
             value = getattr(self, name)
             if value is not None:
                 setattr(self, name, round(value, _DECIMALS))
-
-    def cell(self, x, y):
-        """Index of the raster cell of points inside the area."""
-        (width, height), (nx, ny) = self._size, self._shape
-        return (np.rint(y * ((ny - 1) / height)) * nx + np.rint(x * ((nx - 1) / width))).astype(np.intp)
 
     def raise_terrain(self, least_db2):
         """Take a terrain variance s² of at least ``least_db2``, one value per station, where the scan cannot show it.

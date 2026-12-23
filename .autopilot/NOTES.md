@@ -39,3 +39,13 @@
 - Stage 3, cleanup: `refresh_updates` is computed twice (`_run_map` and `make_device_map`); "has 1 updates".
 - Stage 3, cleanup: `--refresh` given twice uses the last walk without a message: refuse it.
 - Stage 3, cleanup: the help "existing files are overwritten" (`__main__`, `field_commands`) does not say that files of the receiver are refused.
+- Stage 3: a 24 h recording needs 418 s and 0.69 GB (300 x 300 m, 870,000 rows), probably because `read_walk` keeps rows as objects.
+- For task 4 of stage 3: README line 172 ("does not read recorded walks yet") is wrong now.
+- Stage 3, field walk: the third title line of walk.png and errors.png is cut at both edges with many checkpoints missing; the "not" of "not
+  pressed" is lost (figures.py:808).
+- Stage 3, field walk: `why_no_error` (reports.py:290) says "no two checkpoints in a row were pressed" also when both presses lie within one
+  update before its middle, or both after the last frame of a recording without an end.
+- Stage 3, field walk: "missing after the first 60 s, while the person is being found" (reports.py:294) reads the wrong way round.
+- Stage 3, field walk: errors.png keeps the title "checkpoint pressed (-)" of the top axis when it has no ticks.
+- Stage 3, field walk: a map with a right checksum but absurd numbers gives a route; `simulate-live` refuses the same file.
+- Stage 3, cleanup: `duration_text` (reports.py:62) and `format_plan` (:148) have two rules for minutes and hours.

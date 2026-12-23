@@ -8,6 +8,7 @@ COMPARE_HEADER = ("label", "mean_error_m", "median_error_m", "p90_error_m", "fra
                   "localizations_per_hour")
 TRACK_HEADER = ("walk", "time_s", "true_x_m", "true_y_m", "now_x_m", "now_y_m", "later_x_m", "later_y_m",
                 "wknn_x_m", "wknn_y_m")
+WALK_HEADER = ("time_s", "known_x_m", "known_y_m", "live_x_m", "live_y_m", "corrected_x_m", "corrected_y_m")
 LIVE_HEADER = ("walk", "time_s", "true_x_m", "true_y_m", "live_x_m", "live_y_m")
 
 
@@ -91,6 +92,20 @@ def save_live_csv(live_walks, path):
     ``walk,time_s,true_x_m,true_y_m,live_x_m,live_y_m``."""
     r = live_walks
     _save_walks(path, LIVE_HEADER, r.time_s, (r.true_x, r.true_y, r.live_x, r.live_y))
+
+
+def save_walk_csv(walk_result, path):
+    """Write a :class:`~lorasim.corrected_route.WalkResult` to ``path``, one row per update.
+
+    Header ``time_s,known_x_m,known_y_m,live_x_m,live_y_m,corrected_x_m,corrected_y_m``: the middle of the update, the
+    known position then, the one the receiver showed after the update and the corrected one. Floats as in
+    :func:`save_track_csv`; a position that does not exist is two empty cells.
+    """
+    r = walk_result
+    lines = [",".join(WALK_HEADER)]
+    for time_s, *row in np.column_stack([r.time_s, r.known, r.live, r.corrected]):
+        lines.append(",".join((repr(float(time_s)), *("" if np.isnan(v) else repr(float(v)) for v in row))))
+    _write_lines(path, lines)
 
 
 def _save_walks(path, header, times_s, columns):

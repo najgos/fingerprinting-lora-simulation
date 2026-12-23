@@ -83,7 +83,9 @@ def test_a_whole_walk(tmp_path):
     assert_known(walk, KNOWN)
     assert walk.facing.tolist() == pytest.approx([0] * 4 + [math.nan] * 4 + [math.pi] * 4 + [math.nan], nan_ok=True)
     assert walk.points_pressed == [1, 2, 4, 5] and walk.presses[2] == (12000, 2, 16.0, 0.0)
-    assert walk.warnings == [NOT_PRESSED]
+    assert walk.warnings == [NOT_PRESSED] and walk.points_missing == [3]
+    # The way from checkpoint 2 to 4 is not known, and at 2 the person stands.
+    assert walk.known_lines.tolist() == [[[0, 0], [16, 0]], [[16, 10], [0, 10]]]
 
 
 def test_the_order_of_the_rows_and_the_line_ends_do_not_matter(tmp_path):
