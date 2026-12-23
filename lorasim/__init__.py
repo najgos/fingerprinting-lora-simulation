@@ -7,17 +7,29 @@ Modules:
 - multipath: Ricean / Rayleigh fading amplitudes and zero-mean gain in dB, per frame and receiver position
 - localization: NN and WkNN fingerprint matching
 - simulation: settings and presets, grid, scan, localization at random test points, timing
+- walks: the simulated world of the tracking: update timing, walks, refresh walk and their RSSI (not re-exported)
+- radiomap: the map of the tracking, learnt from the scan and the refresh walk by Gaussian processes (not re-exported)
+- tracking: the tracker that locates a walking person from observations only, and its evaluation on simulated walks
 - sweeps: the error versus one parameter, as the mean over several seeds; ``stop`` and ``Cancelled``
 - comparison: the ideal model against each real-world effect alone and all effects together
-- export: the fingerprint map, a sweep and a comparison as CSV files
-- figures: matplotlib figures of a result, a sweep and a comparison, saved as PNG (``lorasim.figures``, not re-exported)
+- export: the fingerprint map, a sweep, a comparison and tracked walks as CSV files
+- figures: matplotlib figures of a result, a sweep, a comparison and a tracked walk, saved as PNG
+  (``lorasim.figures``, not re-exported)
 - options: the table of the settings (option, kind, panel label and group) and the shared text parsers
 - reports: the report of a run and English error texts, shown by the terminal and the window
 - arguments: the command-line options of the settings, built from the table (terminal and window command)
 The terminal command (``python -m lorasim``) and the window only call these functions; neither imports the other.
 """
+import os
+
+# OpenBLAS, the matrix library inside numpy, reads this once, when numpy is loaded, so it stands before every import
+# that loads numpy. Only the tracking uses matrices, and they are too small for several threads: those mostly wait for
+# each other, for many seconds when other programs keep the processor busy. A value the user has set stays, and so
+# does the number of threads of a program that loaded numpy earlier; the results are the same.
+os.environ.setdefault("OPENBLAS_NUM_THREADS", "1")
+
 from lorasim.comparison import EFFECTS, CompareResult, compare, ideal_settings
-from lorasim.export import save_compare_csv, save_map_csv, save_sweep_csv
+from lorasim.export import save_compare_csv, save_map_csv, save_sweep_csv, save_track_csv
 from lorasim.localization import locate
 from lorasim.multipath import multipath_frames_db, multipath_gain_db, rice_amplitudes
 from lorasim.propagation import MIN_DISTANCE_M, free_space_loss_db, ground_values, log_distance_loss_db, two_ray_loss_db
@@ -25,6 +37,7 @@ from lorasim.radio import noise_floor_dbm, reported_rssi, sensitivity_dbm, time_
 from lorasim.shadowing import ShadowField, station_shadows
 from lorasim.simulation import Settings, SimulationResult, make_grid, preset_settings, simulate
 from lorasim.sweeps import SWEEP_PARAMETERS, Cancelled, SweepResult, apply_sweep_value, sweep
+from lorasim.tracking import Tracker, TrackResult, track
 
 __all__ = [
     "EFFECTS",
@@ -36,6 +49,8 @@ __all__ = [
     "ShadowField",
     "SimulationResult",
     "SweepResult",
+    "TrackResult",
+    "Tracker",
     "apply_sweep_value",
     "compare",
     "free_space_loss_db",
@@ -53,10 +68,12 @@ __all__ = [
     "save_compare_csv",
     "save_map_csv",
     "save_sweep_csv",
+    "save_track_csv",
     "sensitivity_dbm",
     "simulate",
     "station_shadows",
     "sweep",
     "time_on_air_ms",
+    "track",
     "two_ray_loss_db",
 ]

@@ -1,10 +1,11 @@
-"""Tests of the CSV export of the fingerprint map: header, exact read-back, integer frames, overwrite, errors."""
+"""Tests of the CSV exports: header, exact read-back, integer frames, overwrite, errors."""
 import csv
+from types import SimpleNamespace
 
 import numpy as np
 import pytest
 
-from lorasim import Settings, SweepResult, save_map_csv, save_sweep_csv, simulate
+from lorasim import Settings, SweepResult, save_map_csv, save_sweep_csv, save_track_csv, simulate
 
 STATIONS = ((0.0, 0.0), (60.0, 0.0), (0.0, 40.0), (60.0, 40.0))
 
@@ -55,3 +56,20 @@ def test_sweep_table_reads_back_exactly(tmp_path):
                          p90_error_m=[3.0, 4.0])
     save_sweep_csv(floats, path)
     assert [row[0] for row in read(path)[1]] == ["0.25", "1.0"]
+
+
+def test_track_rows_run_walk_by_walk_and_read_back_exactly(tmp_path):
+    def values(start):
+        return np.array([[start, start + 0.1], [start + 0.2, 1.0 / 3.0]])
+
+    names = ("true_x", "true_y", "now_x", "now_y", "later_x", "later_y", "wknn_x", "wknn_y")
+    result = SimpleNamespace(time_s=np.array([2.0608, 6.1824]), **{name: values(10.0 * i)
+                                                                   for i, name in enumerate(names)})
+    path = tmp_path / "track.csv"
+    save_track_csv(result, path)
+    header, rows = read(path)
+    assert header == ["walk", "time_s", "true_x_m", "true_y_m", "now_x_m", "now_y_m", "later_x_m", "later_y_m",
+                      "wknn_x_m", "wknn_y_m"]
+    assert [row[:2] for row in rows] == [["1", "2.0608"], ["1", "6.1824"], ["2", "2.0608"], ["2", "6.1824"]]
+    assert [float(v) for v in rows[1][2:]] == [0.1, 10.1, 20.1, 30.1, 40.1, 50.1, 60.1, 70.1]
+    assert [float(v) for v in rows[3][2:]] == [1.0 / 3.0] * 8

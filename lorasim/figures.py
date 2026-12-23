@@ -1,4 +1,4 @@
-"""Figures of a simulation, a sweep and a comparison, built as matplotlib ``Figure`` objects.
+"""Figures of a simulation, a sweep, a comparison and a tracked walk, built as matplotlib ``Figure`` objects.
 
 ``matplotlib.pyplot`` is never imported and the global backend is never changed: every figure is a plain
 ``matplotlib.figure.Figure`` and :func:`save_figure` renders it through ``FigureCanvasAgg``. No window can open,
@@ -12,8 +12,16 @@ import math
 import numpy as np
 from matplotlib.backends.backend_agg import FigureCanvasAgg
 from matplotlib.collections import LineCollection
+from matplotlib.colors import LinearSegmentedColormap, Normalize, to_rgb
 from matplotlib.figure import Figure
+from matplotlib.layout_engine import ConstrainedLayoutEngine
+from matplotlib.legend_handler import HandlerTuple
+from matplotlib.lines import Line2D
+from matplotlib.patheffects import withStroke
 from matplotlib.transforms import offset_copy
+
+from lorasim._checks import check_count
+from lorasim.tracking import TRACK_PATHS
 
 MIN_WIDTH_PX = 1000
 MIN_HEIGHT_PX = 600
@@ -36,6 +44,14 @@ GRID_COLOUR = "#9a9a9a"
 TEST_COLOUR = "#1f77b4"
 ESTIMATE_COLOUR = "#ff7f0e"
 
+# The paths of a tracked walk (TRACK_PATHS): shades from early over the middle to late, and the one main colour of
+# their marks and of the lines over time.
+TRACK_SHADES = {"true": ("#dcdcdc", "#9a9a9a", "#4a4a4a"), "now": ("#9ed3f7", "#2183d6", "#07285e"),
+                "later": ("#ffc58c", "#ee6c0c", "#6e2300")}
+TRACK_MAIN = {"true": "#6f6f6f", "now": "#1769bd", "later": "#d95f02"}
+ARROW_COLOUR = "#222222"
+PALE_SHARE = 0.18  # what a path keeps of its colour while another one is highlighted; the rest is white
+WIDE_SHARE = 0.6  # the same for the wide true path while no path is highlighted, so that it does not outweigh them
 
 # Figures whose size follows the area's shape stay within these limits (inches at SAVE_DPI); the minimum gives
 # the smallest PNG at SAVE_DPI itself, so save_figure never needs a higher resolution for them.
@@ -49,6 +65,22 @@ COLOUR_BAR_GAP_IN, COLOUR_BAR_WIDTH_IN = 0.1, 0.18
 MAP_TOP_IN = 0.75  # the two-line suptitle
 MAP_EXTRA_IN = {"right": (0.85 + 1.9, 0.65), "below": (0.85, 0.65 + 0.45)}  # legend beside or under the axes
 MAP_LEGEND_SHIFT_IN = {"right": 0.4, "below": 0.5}
+
+# The figures of a tracked walk.
+TRACK_SMOOTH_S = 12.0  # the line "now" on the map: half the time its positions are averaged over
+TRACK_DOTS = 300  # updates of a walk up to which every one gets a dot over time
+TRACK_TOP_IN = 0.6  # the two-line suptitle
+TRACK_BAR_IN = 0.2  # planned height of a time bar; the drawn height depends on the canvas (0.07 to 0.32 in measured)
+TRACK_EXTRA_IN = {"right": (0.85 + 1.8, 1.0), "below": (0.85, 1.0 + 0.6)}  # labels, and the legend beside or below
+TRACK_CROSSINGS = 10  # walks longer than this many times the longer side of the area get thinner lines
+ARROW_GAP_IN, MIN_ARROWS, MAX_ARROWS = 1.05, 5, 60
+ARROW_LENGTH_IN = 0.08
+RING_WIDTHS = {"true": 4.2, "now": 3.6, "later": 3.0}
+MARK_SIZES = {"true": 24.0, "now": 18.0, "later": 9.5}  # nested, so that marks at one place all stay visible
+# Marks, lines and arrows keep their full size on a map whose shorter side is drawn at least this long (inches), which
+# holds for a square site in the window's default size; on a smaller one they shrink with it, down to MIN_MARK_SCALE.
+FULL_MARKS_IN, MIN_MARK_SCALE = 4.5, 0.4
+MIN_ARROW_SCALE = 0.6  # smaller arrows no longer show a direction
 
 
 def _new_figure(width_in, height_in):
@@ -277,6 +309,263 @@ def figure_compare(compare_result):
     ax.set_title(f"Ideal and realistic results\nmean over {len(seeds)} seed{'s' if len(seeds) != 1 else ''}",
                  fontsize="large")
     ax.legend(loc="upper left", fontsize="small")
+    return fig
+
+
+def _track_choice(track_result, walk, highlight):
+    """The checked ``walk`` and what every path keeps of its colour, by name, with ``highlight`` chosen."""
+    walk = check_count(walk, "walk", 0, track_result.true_x.shape[0] - 1)
+    if highlight not in (None, *TRACK_PATHS):
+        raise ValueError(f"highlight must be None or one of {', '.join(TRACK_PATHS)}, got {highlight!r}")
+    return walk, {name: 1.0 if highlight in (None, name) else PALE_SHARE for name in TRACK_PATHS}
+
+
+def _track_positions(track_result, walk):
+    """``{path: positions (updates, 2)}`` of one walk, in metres."""
+    return {name: np.column_stack([getattr(track_result, f"{name}_x")[walk], getattr(track_result, f"{name}_y")[walk]])
+            for name in TRACK_PATHS}
+
+
+def _track_labels(track_result):
+    return {"true": "true path", "now": "now", "later": f"after {track_result.delay_s:g} s"}
+
+
+def _on_white(colour, share):
+    """``colour`` mixed with white: opaque, so that nothing below it shines through."""
+    return tuple(1 - share * (1 - value) for value in to_rgb(colour))
+
+
+def _smoothed(points, interval_s):
+    """``points`` ``(n, 2)`` averaged over about TRACK_SMOOTH_S to either side, the near ones counting more.
+
+    The window is symmetric everywhere: it shrinks towards the ends, and the first and the last point stay.
+    """
+    n = len(points)
+    widest = round(TRACK_SMOOTH_S / interval_s)
+    result = np.empty((n, 2))
+    for i in range(n):
+        half = min(widest, i, n - 1 - i)
+        weights = np.hanning(2 * half + 3)[1:-1]
+        result[i] = weights @ points[i - half:i + half + 1] / weights.sum()
+    return result
+
+
+class _TrackLayout(ConstrainedLayoutEngine):
+    """The layout of the map of a walk ``ax`` over its time bars, worked out before every drawing, because the window
+    resizes the figure.
+
+    Each time bar is planned TRACK_BAR_IN high and the map gets the height that is left; the layout then scales all of
+    them to the room between the labels. ``set_sizes(scale)`` fits the marks, lines and arrows to the size of the map: 1
+    for full size, less on a small map.
+    """
+
+    def __init__(self, ax, place, set_sizes):
+        super().__init__()
+        self._ax, self._set_sizes = ax, set_sizes
+        self._map_in = ax.get_gridspec().get_height_ratios()[0]
+        self._others_in = TRACK_TOP_IN + 3 * TRACK_BAR_IN + TRACK_EXTRA_IN[place][1]
+
+    def execute(self, fig):
+        map_in = max(self._map_in, fig.get_figheight() - self._others_in)
+        self._ax.get_gridspec().set_height_ratios([map_in, *[TRACK_BAR_IN] * 3])
+        super().execute(fig)
+        self._ax.apply_aspect()
+        box = self._ax.get_window_extent()
+        self._set_sizes(min(1.0, max(MIN_MARK_SCALE, min(box.width, box.height) / fig.dpi / FULL_MARKS_IN)))
+
+
+def _draw_arrows(ax, points, moving, inch_m, outline):
+    """Arrowheads along the path ``points``, evenly spread over the distance walked in the steps that are ``moving``;
+    returns them.
+
+    ``inch_m`` is the length of an inch of the map in metres; ``outline`` gives them a white edge. Nobody moving means
+    no arrows.
+    """
+    steps = np.diff(points, axis=0)
+    lengths = np.where(moving, np.hypot(steps[:, 0], steps[:, 1]), 0.0)
+    walked = np.concatenate([[0.0], np.cumsum(lengths)])
+    if walked[-1] == 0:
+        return []
+    look = {"arrowstyle": "-|>", "facecolor": ARROW_COLOUR, "edgecolor": "white" if outline else ARROW_COLOUR,
+            "linewidth": 0, "shrinkA": 0, "shrinkB": 0}
+    count = min(max(round(walked[-1] / (ARROW_GAP_IN * inch_m)), MIN_ARROWS), MAX_ARROWS)
+    arrows = []
+    for distance in (np.arange(count) + 0.5) / count * walked[-1]:
+        i = int(np.searchsorted(walked, distance, side="right")) - 1  # the step that passes this distance
+        way = steps[i] / lengths[i]
+        middle = points[i] + (distance - walked[i]) * way
+        half = way * ARROW_LENGTH_IN / 2 * inch_m
+        arrow = ax.annotate("", xy=middle + half, xytext=middle - half, zorder=6, arrowprops=dict(look))
+        arrow.set_in_layout(False)
+        arrows.append(arrow)
+    return arrows
+
+
+def _track_axes(track_result):
+    """``(figure, map axes, three axes for the time bars, legend place, metres per inch of the map)``, empty.
+
+    The figure's size follows the site's shape, and the legend goes under the bars or, for a tall site, beside the map.
+    """
+    # The same margin on all sides, wide enough for the marks of a path that ends at the edge of the site.
+    stations = _stations(track_result)
+    x = np.append(stations[:, 0], [0.0, track_result.width_m])
+    y = np.append(stations[:, 1], [0.0, track_result.height_m])
+    pad = 0.05 * max(np.ptp(x), np.ptp(y))
+    xlim, ylim = (x.min() - pad, x.max() + pad), (y.min() - pad, y.max() + pad)
+    aspect = (xlim[1] - xlim[0]) / (ylim[1] - ylim[0])
+    place = "right" if aspect < 0.75 else "below"  # the legend: beside a tall site there is room for it
+    bars_in = 3 * TRACK_BAR_IN
+    width_in, height_in = _fit_panels(aspect, 1, 1, TRACK_EXTRA_IN[place], TRACK_TOP_IN + bars_in)
+    fig = _fitted_figure(1, 1, (width_in, height_in), TRACK_EXTRA_IN[place], TRACK_TOP_IN + bars_in)
+    ax, *bars = fig.subplots(4, 1, height_ratios=[height_in, *[TRACK_BAR_IN] * 3])
+    ax.set_xlim(*xlim)
+    ax.set_ylim(*ylim)
+    ax.set_aspect("equal", adjustable="box")
+    ax.set_xlabel("x (m)")
+    ax.set_ylabel("y (m)")
+    ax.set_axisbelow(True)
+    ax.grid(True, alpha=0.2)
+    return fig, ax, bars, place, (xlim[1] - xlim[0]) / width_in
+
+
+def _draw_time_bars(axes, cmaps, norm, labels):
+    """One bar per path under the map: which shade is which minute."""
+    shades = np.linspace(norm.vmin, norm.vmax, 256)[None, :]
+    for ax, name in zip(axes, TRACK_PATHS, strict=True):
+        ax.imshow(shades, cmap=cmaps[name], norm=norm, aspect="auto", extent=(norm.vmin, norm.vmax, 0, 1))
+        ax.set_yticks([])
+        ax.set_ylabel(labels[name], rotation=0, horizontalalignment="right", verticalalignment="center")
+        ax.tick_params(bottom=ax is axes[-1], labelbottom=ax is axes[-1])
+    axes[-1].set_xlabel("time since the start (min), from light to dark")
+
+
+def _track_legend(fig, place, cmaps, colours, labels):
+    """The legend of the map: the paths in their middle shades, and the start and the stop once for all of them."""
+    def line(name, width):
+        return Line2D([], [], color=cmaps[name](0.5), linewidth=width, solid_capstyle="butt")
+
+    rings = tuple(Line2D([], [], linestyle="none", marker="o", markersize=7, markerfacecolor="white",
+                         markeredgecolor=colours[name], markeredgewidth=2.2) for name in TRACK_PATHS)
+    squares = tuple(Line2D([], [], linestyle="none", marker="s", markersize=8, color=colours[name])
+                    for name in TRACK_PATHS)
+    dot = Line2D([], [], linestyle="none", marker="o", markersize=5, color=cmaps["now"](0.5), alpha=0.6)
+    station = Line2D([], [], linestyle="none", marker="^", markersize=10, color=STATION_COLOUR, markeredgecolor="black")
+    entries = {labels["true"]: line("true", 8), labels["now"]: dot, "now, smoothed": line("now", 2.6),
+               labels["later"]: line("later", 3.2), "start": rings, "stop": squares, "stations": station}
+    # Compact enough for the narrow canvas beside the window's table, and beside a tall map clear of the title.
+    where = {"right": {"loc": "outside center right"}, "below": {"loc": "outside lower center", "ncols": 4}}[place]
+    fig.legend(entries.values(), entries.keys(), handler_map={tuple: HandlerTuple(ndivide=None, pad=0.3)},
+               handlelength=2.0, handletextpad=0.5, columnspacing=0.9, **where)
+
+
+def figure_track(track_result, walk=0, highlight=None):
+    """The map of one walk of a :class:`~lorasim.tracking.TrackResult` (from 0): from where to where every path goes.
+
+    Each path has a colour of its own that darkens with time, a ring at its start and a square at its stop. "now" is
+    drawn as dots with a smoothed line, because the positions themselves jump by metres and hide the route; only the
+    drawing is smoothed. ``highlight`` ("true", "now" or "later") pales the other two paths and moves the arrows, which
+    otherwise follow the delayed path. The bars under the map show which shade is which minute.
+    """
+    r = track_result
+    walk, shares = _track_choice(r, walk, highlight)
+    walks, updates = r.true_x.shape
+    labels = _track_labels(r)
+    minutes = np.asarray(r.time_s, dtype=float) / 60
+    norm = Normalize(0, updates * r.interval_s / 60)
+    colours = {name: _on_white(TRACK_MAIN[name], shares[name]) for name in TRACK_PATHS}
+    shade_shares = {**shares, "true": WIDE_SHARE} if highlight is None else shares
+    cmaps = {name: LinearSegmentedColormap.from_list(name, [_on_white(c, share) for c in TRACK_SHADES[name]])
+             for name, share in shade_shares.items()}
+
+    fig, ax, bars, place, inch_m = _track_axes(r)
+    positions = _track_positions(r, walk)
+    lines = {**positions, "now": _smoothed(positions["now"], r.interval_s)}
+    steps_m = np.hypot(*np.diff(positions["true"], axis=0).T)
+    # A long walk crosses the map again and again: thinner lines leave more of it visible.
+    thin = min(1.0, max(0.5, math.sqrt(TRACK_CROSSINGS * max(r.width_m, r.height_m) / max(steps_m.sum(), 1e-9))))
+    widths = {"true": thin * (8 if highlight == "true" else 10), "now": thin * (3.6 if highlight == "now" else 2.6),
+              "later": thin * 3.2}
+    levels = {name: 4 if name == highlight else level for level, name in enumerate(TRACK_PATHS, start=1)}
+    stations = _stations(r)
+    triangles, = ax.plot(stations[:, 0], stations[:, 1], linestyle="none", marker="^", color=STATION_COLOUR,
+                         markeredgecolor="black", label="stations", zorder=5, clip_on=False)
+    paths, rings, squares = {}, {}, {}
+    for level, name in enumerate(TRACK_PATHS, start=7):
+        paths[name] = ax.add_collection(LineCollection(
+            np.stack([lines[name][:-1], lines[name][1:]], axis=1), array=minutes[:-1], cmap=cmaps[name], norm=norm,
+            capstyle="round", zorder=levels[name], gid=name), autolim=False)
+        rings[name], = ax.plot(*positions[name][:1].T, linestyle="none", marker="o", markerfacecolor="white",
+                               markeredgecolor=colours[name], zorder=level, gid=f"start {name}", clip_on=False)
+        squares[name], = ax.plot(*positions[name][-1:].T, linestyle="none", marker="s", color=colours[name],
+                                 markeredgecolor="white", zorder=level + 0.5, gid=f"stop {name}", clip_on=False)
+    dots = ax.scatter(*positions["now"].T, c=minutes, cmap=cmaps["now"], norm=norm, linewidths=0, gid="dots now",
+                      alpha=0.55 if shares["now"] == 1 else None, zorder=levels["now"] - 0.2)
+    # An edge on the wide grey band, which gets almost as dark as the arrows are.
+    outline = highlight == "true"
+    arrows = _draw_arrows(ax, lines[highlight or "later"], steps_m > 1e-6, inch_m, outline)
+
+    def set_sizes(scale):
+        """The size of everything drawn on the map, in points times ``scale``."""
+        triangles.set(markersize=11 * scale, markeredgewidth=scale)
+        for name in TRACK_PATHS:
+            paths[name].set_linewidths(widths[name] * scale)
+            if shares[name] != PALE_SHARE:
+                # A white edge under every step shows which leg crosses over which. Its flat ends keep it off the step
+                # before.
+                paths[name].set_path_effects([withStroke(linewidth=(widths[name] + 2.4) * scale, foreground="white",
+                                                         capstyle="butt")])
+            size, ring = MARK_SIZES[name] * scale, RING_WIDTHS[name]
+            rings[name].set(markersize=size, markeredgewidth=ring * scale)
+            rings[name].set_path_effects([withStroke(linewidth=(ring + 2.4) * scale, foreground="white")])
+            squares[name].set(markersize=size, markeredgewidth=1.8 * scale)
+        dots.set_sizes([thin * (24 if highlight == "now" else 15) * scale ** 2])
+        for arrow in arrows:
+            arrow.arrowprops["mutation_scale"] = 15 * max(scale, MIN_ARROW_SCALE)
+            arrow.arrow_patch.set_linewidth(0.8 * scale if outline else 0)
+
+    set_sizes(1.0)
+    fig.set_layout_engine(_TrackLayout(ax, place, set_sizes))
+    _draw_time_bars(bars, cmaps, norm, labels)
+    _track_legend(fig, place, cmaps, colours, labels)
+    fig.suptitle(f"Walk {walk + 1} of {walks}, simulated, {norm.vmax:.1f} min\nmean error of all walks: "
+                 f"now {r.mean_now_m:.1f} m, {labels['later']} {r.mean_later_m:.1f} m")
+    return fig
+
+
+def figure_track_time(track_result, walk=0, highlight=None):
+    """x and y of one walk (from 0) over the time since its start: the true path and both results, not smoothed.
+
+    ``highlight`` as in :func:`figure_track`.
+    """
+    r = track_result
+    walk, shares = _track_choice(r, walk, highlight)
+    walks, updates = r.true_x.shape
+    minutes = np.asarray(r.time_s, dtype=float) / 60
+    total_min = updates * r.interval_s / 60
+    positions, labels = _track_positions(r, walk), _track_labels(r)
+    colours = {name: _on_white(TRACK_MAIN[name], shares[name]) for name in TRACK_PATHS}
+    if highlight is None:
+        colours["true"] = _on_white(TRACK_MAIN["true"], WIDE_SHARE)
+    # Wide below the others, but thin on top of them, where a wide line would hide the pale ones within 2-3 m.
+    widths = {"true": 2.0 if highlight == "true" else 8, "now": 1.4, "later": 2.8}
+    # Dots at the updates "now"; a single update has no line to draw, so there all three get one, nested.
+    dots = {"true": 0, "now": 3 if updates <= TRACK_DOTS else 0, "later": 0}
+    if updates == 1:
+        dots = {"true": 12, "now": 7, "later": 3}
+    fig = _new_figure(12.6, 7.8)
+    axes = fig.subplots(2, 1, sharex=True)
+    for k, (ax, size) in enumerate(zip(axes, (r.width_m, r.height_m), strict=True)):
+        for level, name in enumerate(TRACK_PATHS, start=2):
+            ax.plot(minutes, positions[name][:, k], color=colours[name], linewidth=widths[name],
+                    marker="o" if dots[name] else "none", markersize=dots[name], label=labels[name],
+                    zorder=5 if name == highlight and updates > 1 else level)
+        ax.set_xlim(0, total_min)
+        ax.set_ylim(*_limits([0.0, size], 0.02))
+        ax.set_ylabel(f"{'xy'[k]} (m)")
+        ax.grid(True, alpha=0.3)
+    axes[1].set_xlabel("time since the start (min)")
+    fig.suptitle(f"Walk {walk + 1} of {walks}, simulated: position over time")
+    fig.legend(handles=axes[0].get_lines(), loc="outside lower center", ncols=3)
     return fig
 
 

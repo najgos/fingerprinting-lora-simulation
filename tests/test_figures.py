@@ -2,14 +2,25 @@
 import subprocess
 import sys
 from pathlib import Path
+from types import SimpleNamespace
 
 import matplotlib.image as mpimg
 import numpy as np
 import pytest
 from matplotlib.backends.backend_agg import FigureCanvasAgg
+from matplotlib.colors import to_rgb
 
 from lorasim import Settings, SweepResult, simulate, sweep
-from lorasim.figures import figure_coverage, figure_errors, figure_map, figure_rssi, figure_sweep, save_figure
+from lorasim.figures import (
+    figure_coverage,
+    figure_errors,
+    figure_map,
+    figure_rssi,
+    figure_sweep,
+    figure_track,
+    figure_track_time,
+    save_figure,
+)
 
 STATIONS = ((5.0, 5.0), (75.0, 0.0), (0.0, 45.0), (80.0, 50.0))
 
@@ -155,3 +166,232 @@ def test_no_pyplot_imported():
     out = subprocess.run([sys.executable, "-c", code], capture_output=True, text=True, check=True,
                          cwd=Path(__file__).resolve().parents[1])
     assert out.stdout.strip() == "False"
+
+
+PATHS = ("true", "now", "later")
+
+
+def tracked(updates, width_m=80.0, height_m=50.0):
+    """Two walks along the x axis, the first to the east; "now" is 3 m and "after 12.5 s" 1 m north of the person."""
+    x = np.stack([np.linspace(10, 70, updates), np.linspace(70, 10, updates)])
+    y = np.full(x.shape, 20.0)
+    corners = ((0.0, 0.0), (width_m, 0.0), (0.0, height_m), (width_m, height_m))
+    return SimpleNamespace(stations=corners, width_m=width_m, height_m=height_m, delay_s=12.5, interval_s=4.0,
+                           time_s=(np.arange(updates) + 0.5) * 4.0, true_x=x, true_y=y, now_x=x, now_y=y + 3,
+                           later_x=x, later_y=y + 1, mean_now_m=3.0, mean_later_m=1.0)
+
+
+def by_gid(fig):
+    ax = fig.axes[0]
+    return {artist.get_gid(): artist for artist in (*ax.collections, *ax.get_lines()) if artist.get_gid()}
+
+
+def arrows(fig):
+    """``[(tail, head)]`` of the arrows on the map, in metres."""
+    return [(np.array(t.xyann), np.array(t.xy)) for t in fig.axes[0].texts]
+
+
+def distance_from_white(colour):
+    return float(np.linalg.norm(1 - np.array(to_rgb(colour))))
+
+
+@pytest.mark.parametrize("updates", [1, 20, 1800])
+def test_track_shows_the_chosen_walk(updates, tmp_path):
+    fig = figure_track(tracked(updates), 1)
+    save_figure(fig, tmp_path / "walk.png")
+    found = by_gid(fig)
+    x = np.linspace(70, 10, updates)
+    for name, y in (("true", 20), ("now", 23), ("later", 21)):
+        assert len(found[name].get_segments()) == updates - 1
+        if updates == 20:
+            joined = np.array(found[name].get_segments())
+            assert np.allclose(joined[:, 0, 0], x[:-1]) and np.allclose(joined[:, 1, 0], x[1:]), name
+            assert np.allclose(joined[..., 1], y), name
+            assert np.allclose(found[name].get_array()[:3], (2 / 60, 6 / 60, 10 / 60)), name  # minutes
+        assert found[name].get_clim() == pytest.approx((0, updates * 4 / 60))
+        assert np.allclose(found[f"start {name}"].get_data(), [[70], [y]])
+        assert np.allclose(found[f"stop {name}"].get_data(), [[70 if updates == 1 else 10], [y]])
+        assert (found[f"start {name}"].get_marker(), found[f"stop {name}"].get_marker()) == ("o", "s")
+    assert np.allclose(found["dots now"].get_offsets(), np.column_stack([x, np.full(updates, 23)]))
+    ax = fig.axes[0]
+    assert ax.get_xlabel() == "x (m)" and ax.get_ylabel() == "y (m)" and ax.get_aspect() == 1.0
+    assert "Walk 2 of 2" in fig.get_suptitle() and "after 12.5 s 1.0 m" in fig.get_suptitle()
+    assert [t.get_text() for t in fig.legends[0].get_texts()] == ["true path", "now", "now, smoothed", "after 12.5 s",
+                                                                  "start", "stop", "stations"]
+    assert all(t.get_text() == "" for t in ax.texts)  # nothing is written on the map
+    assert len(fig.axes) == 4 and "(min)" in fig.axes[-1].get_xlabel()  # the map and three time bars
+
+
+def test_track_paths_darken_with_time():
+    found = by_gid(figure_track(tracked(20)))
+    for name in PATHS:
+        found[name].update_scalarmappable()
+        light = found[name].get_edgecolor()[:, :3].mean(axis=1)
+        assert np.all(np.diff(light) < 0) and light[0] - light[-1] > 0.25, name
+
+
+@pytest.mark.parametrize("highlight, y", [(None, 21), ("true", 20), ("now", 23), ("later", 21)])
+def test_track_arrows_point_along_the_highlighted_path(highlight, y):
+    for walk, east in ((0, 1), (1, -1)):
+        found = arrows(figure_track(tracked(20), walk, highlight))
+        assert len(found) >= 5
+        for tail, head in found:
+            assert tail[1] == pytest.approx(y) and head[1] == pytest.approx(y)
+            assert (head[0] - tail[0]) * east > 0
+        middles = [(tail[0] + head[0]) / 2 for tail, head in found]
+        gaps = np.diff(middles) * east
+        assert np.allclose(gaps, gaps[0]) and gaps[0] > 0  # evenly spread, in the order of the walk
+
+
+def test_track_has_no_arrows_where_the_person_stands_still():
+    # East for 40 m, still for ten updates while the results wander off by 20 m, then north for 20 m.
+    result = tracked(31)
+    x = np.concatenate([np.linspace(10, 50, 11), np.full(20, 50.0)])
+    y = np.concatenate([np.full(21, 20.0), np.linspace(22, 40, 10)])
+    away = np.zeros(31)
+    away[11:20] = 20.0 * (np.arange(9) % 2)
+    for name in PATHS:
+        setattr(result, f"{name}_x", np.stack([x if name == "true" else x + away] * 2))
+        setattr(result, f"{name}_y", np.stack([y, y]))
+    found = arrows(figure_track(result, 0, "later"))
+    assert len(found) >= 5
+    for tail, head in found:
+        assert max(tail[0], head[0]) < 51  # none on the way to x = 70 m and back
+    still = tracked(12)
+    for name in PATHS:
+        setattr(still, f"{name}_x", np.full((2, 12), 30.0))
+    assert arrows(figure_track(still)) == []
+
+
+def test_track_smooths_only_the_drawn_line_now():
+    # One position 24 m off, updates every 4 s, so up to three neighbours to either side. By hand, the weights are
+    # 1 at the ends, (1, 2, 1) / 4 beside them, (1, 3, 4, 3, 1) / 12 one further in and, with r = sqrt(1 / 2),
+    # (1 - r, 1, 1 + r, 2, 1 + r, 1, 1 - r) / 8 from the fourth position on.
+    result = tracked(9)
+    result.now_y = np.zeros((2, 9))
+    result.now_y[0, 2] = 24.0
+    fig = figure_track(result)
+    joined = np.array(by_gid(fig)["now"].get_segments())
+    drawn = np.append(joined[:, 0, 1], joined[-1, 1, 1])
+    r = 0.5 ** 0.5
+    assert np.allclose(drawn, [0, 6, 8, 3 * (1 + r), 3, 3 * (1 - r), 0, 0, 0])
+    assert np.allclose(by_gid(fig)["dots now"].get_offsets()[:, 1], [0, 0, 24, 0, 0, 0, 0, 0, 0])
+    y_axes = figure_track_time(result).axes[1]
+    assert np.allclose(y_axes.get_lines()[1].get_ydata(), [0, 0, 24, 0, 0, 0, 0, 0, 0])
+    result.now_y = np.zeros((2, 9))
+    result.now_y[0, [0, 8]] = 12.0, 24.0  # the ends stay where they are and count alike for their neighbours
+    joined = np.array(by_gid(figure_track(result))["now"].get_segments())
+    assert np.allclose(joined[:3, 0, 1], [12, 3, 1]) and np.allclose(joined[-3:, 1, 1], [2, 6, 24])
+
+
+@pytest.mark.parametrize("highlight", PATHS)
+def test_track_highlight_pales_the_other_paths(highlight):
+    found = by_gid(figure_track(tracked(20), 0, highlight))
+    others = [name for name in PATHS if name != highlight]
+    assert found[highlight].get_zorder() > max(found[name].get_zorder() for name in others)
+    found["dots now"].update_scalarmappable()
+    for artist in (found[name] for name in PATHS):
+        artist.update_scalarmappable()
+    seen = {"path": lambda name: found[name].get_edgecolor()[-1][:3],
+            "start": lambda name: found[f"start {name}"].get_markeredgecolor(),
+            "stop": lambda name: found[f"stop {name}"].get_markerfacecolor()}
+    for what, colour in seen.items():
+        strong = distance_from_white(colour(highlight))
+        for name in others:
+            assert 0.05 < distance_from_white(colour(name)) < 0.4 * strong, (what, name)
+    time_fig = figure_track_time(tracked(20), 0, highlight)
+    for ax in time_fig.axes:
+        strength = dict(zip(PATHS, (distance_from_white(ln.get_color()) for ln in ax.get_lines()), strict=True))
+        assert all(0.05 < strength[name] < 0.4 * strength[highlight] for name in others)
+
+
+def drawn_sizes(fig, width_in, height_in):
+    """Draws ``fig`` at this size, as the window does after resizing its canvas; the height of a time bar in inches and
+    the sizes in points on the map: every mark, every line and the arrows."""
+    fig.set_size_inches(width_in, height_in)
+    FigureCanvasAgg(fig).draw()
+    ax = fig.axes[0]
+    marks = [ln.get_markersize() for ln in ax.get_lines()]
+    lines = [by_gid(fig)[name].get_linewidth()[0] for name in PATHS]
+    arrow = ax.texts[0].arrow_patch.get_mutation_scale()
+    return fig.axes[1].get_window_extent().height / fig.dpi, [*marks, *lines, arrow]
+
+
+def test_track_marks_shrink_with_the_drawn_map_and_grow_back():
+    fig = figure_track(tracked(20, 100.0, 100.0))
+    bar, full = drawn_sizes(fig, *fig.get_size_inches())
+    _, usual = drawn_sizes(fig, 6.11, 7.52)  # the canvas of the window at its default size
+    _, small = drawn_sizes(fig, 5.27, 4.82)  # and at its smallest
+    _, again = drawn_sizes(fig, 6.11, 7.52)
+    assert full == usual == again and max(full) == 24.0
+    assert all(0.4 * a <= b < 0.7 * a for a, b in zip(full, small, strict=True))
+    assert bar == pytest.approx(0.2, abs=0.03)
+
+
+@pytest.mark.parametrize("width, height", [(200.0, 20.0), (20.0, 200.0)])
+def test_track_marks_and_time_bars_of_a_narrow_site(width, height):
+    result = tracked(20, width, height)
+    result.true_y = result.now_y = result.later_y = np.full((2, 20), 10.0)
+    fig = figure_track(result)
+    for size in (tuple(fig.get_size_inches()), (6.11, 7.52), (5.27, 4.82)):
+        bar, sizes = drawn_sizes(fig, *size)
+        assert bar < 0.23 and max(sizes) < 0.7 * 24
+
+
+def test_track_over_time():
+    fig = figure_track_time(tracked(20), 1)
+    assert [ax.get_ylabel() for ax in fig.axes] == ["x (m)", "y (m)"]
+    assert fig.axes[0].get_xlabel() == "" and fig.axes[1].get_xlabel() == "time since the start (min)"
+    for label, y in (("true path", 20), ("now", 23), ("after 12.5 s", 21)):
+        for ax, values in zip(fig.axes, (np.linspace(70, 10, 20), np.full(20, y)), strict=True):
+            line = next(ln for ln in ax.get_lines() if ln.get_label() == label)
+            assert np.allclose(line.get_xdata()[:2], (2 / 60, 6 / 60)) and np.allclose(line.get_ydata(), values)
+    assert [t.get_text() for t in fig.legends[0].get_texts()] == ["true path", "now", "after 12.5 s"]
+    alone = figure_track_time(tracked(1), 0, "true")
+    dots = alone.axes[0].get_lines()  # nested, also with one highlighted: the smaller dots lie on the larger ones
+    assert [ln.get_zorder() for ln in dots] == sorted(ln.get_zorder() for ln in dots)
+    assert [ln.get_markersize() for ln in dots] == sorted((ln.get_markersize() for ln in dots), reverse=True)
+    assert all(ln.get_marker() == "o" and ln.get_markersize() > 0 for ax in alone.axes for ln in ax.get_lines())
+
+
+def test_track_over_time_the_highlighted_true_path_leaves_the_pale_lines_visible():
+    """The delayed path runs 1 m beside the true one: with the true path on top its pale line must still be seen."""
+    fig = figure_track_time(tracked(20, 100.0, 100.0), 0, "true")
+    agg = FigureCanvasAgg(fig)
+    agg.draw()
+    ax = fig.axes[1]
+    later = ax.get_lines()[2]
+    column, row = ax.transData.transform((later.get_xdata()[10], later.get_ydata()[10]))
+    pixels = np.asarray(agg.buffer_rgba())[::-1, :, :3] / 255  # rows from below, as in the figure's coordinates
+    near = pixels[round(row) - 2:round(row) + 3, round(column)]
+    assert np.abs(near - to_rgb(later.get_color())).max(axis=1).min() < 0.02
+
+
+@pytest.mark.parametrize("draw", [figure_track, figure_track_time])
+def test_track_refuses_an_unknown_walk_or_highlight(draw):
+    for walk in (-1, 2, 0.0):
+        with pytest.raises(ValueError, match="walk"):
+            draw(tracked(5), walk)
+    for highlight in ("wknn", "", "Now", 1):
+        with pytest.raises(ValueError, match="highlight"):
+            draw(tracked(5), 0, highlight)
+
+
+@pytest.mark.parametrize("canvas", [None, (470, 740)], ids=["own size", "narrow canvas beside the table"])
+@pytest.mark.parametrize("width, height", [(100.0, 100.0), (300.0, 60.0), (400.0, 20.0), (40.0, 150.0)])
+def test_track_map_nothing_is_cut_off_or_overlaps(width, height, canvas):
+    fig = figure_track(tracked(20, width, height))
+    if canvas is not None:
+        fig.set_size_inches(canvas[0] / 100, canvas[1] / 100)
+    agg = FigureCanvasAgg(fig)
+    agg.draw()
+    renderer = agg.get_renderer()
+    boxes = [fig.legends[0].get_window_extent(), fig._suptitle.get_window_extent(renderer),
+             *(ax.get_tightbbox(renderer) for ax in fig.axes)]
+    for i, box in enumerate(boxes):
+        assert box.x0 >= 0 and box.x1 <= fig.bbox.width and box.y0 >= 0 and box.y1 <= fig.bbox.height, i
+        for k, other in enumerate(boxes[:i]):
+            across = min(box.x1, other.x1) - max(box.x0, other.x0)
+            assert across <= 1 or min(box.y1, other.y1) - max(box.y0, other.y0) <= 1, (k, i)
+    ax = fig.axes[0].get_window_extent()
+    assert max(ax.width, ax.height) > 350  # three quarters of the narrow canvas

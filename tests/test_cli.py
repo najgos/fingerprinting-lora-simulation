@@ -21,10 +21,13 @@ from lorasim import (
     simulate,
     sweep,
     time_on_air_ms,
+    track,
     two_ray_loss_db,
 )
 
 ROOT = Path(__file__).resolve().parent.parent
+TRACK_SMALL = ["--track-walks", "1", "--track-minutes", "1", "--refresh-gap", "0", "--test-points", "10",
+               "--spacing", "20"]
 
 
 def run(*args):
@@ -41,7 +44,7 @@ def link_json(*args):
 def test_help_lists_the_commands():
     result = run("--help")
     assert result.returncode == 0
-    for command in ("link", "evaluate", "sweep", "compare", "window", "defaults"):
+    for command in ("link", "evaluate", "sweep", "compare", "track", "window", "defaults"):
         assert command in result.stdout
 
 
@@ -327,7 +330,8 @@ def run_main(*args):
     return stop.value.code
 
 
-@pytest.mark.parametrize("target", ["makedirs", "save_figure", "save_map_csv", "save_sweep_csv", "save_compare_csv"])
+@pytest.mark.parametrize("target", ["makedirs", "save_figure", "save_map_csv", "save_sweep_csv", "save_compare_csv",
+                                    "save_track_csv"])
 def test_every_write_path_prints_english_os_errors(target, tmp_path, monkeypatch, capsys):
     import lorasim.__main__ as cli
     import lorasim.figures as figures
@@ -337,7 +341,9 @@ def test_every_write_path_prints_english_os_errors(target, tmp_path, monkeypatch
 
     owner = {"makedirs": cli.os, "save_figure": figures}.get(target, cli)
     monkeypatch.setattr(owner, target, fail)
-    if target == "save_compare_csv":
+    if target == "save_track_csv":
+        args = ["track", *TRACK_SMALL, "--csv", str(tmp_path / "t.csv")]
+    elif target == "save_compare_csv":
         args = ["compare", "--body-loss", "5", "--repeats", "1", "--test-points", "10", "--spacing", "20",
                 "--csv", str(tmp_path / "c.csv")]
     elif target == "save_sweep_csv":
@@ -367,7 +373,8 @@ def test_an_os_error_outside_the_write_paths_is_english(monkeypatch, capsys):
 @pytest.mark.parametrize("args", [["evaluate", "--figures", ""], ["evaluate", "--csv", ""],
                                   ["sweep", "--param", "k", "--png", ""], ["sweep", "--param", "k", "--csv", ""],
                                   ["compare", "--body-loss", "5", "--png", ""],
-                                  ["compare", "--body-loss", "5", "--csv", ""]])
+                                  ["compare", "--body-loss", "5", "--csv", ""],
+                                  ["track", "--png", ""], ["track", "--csv", ""]])
 def test_an_empty_output_path_is_refused_in_english(args):
     result = run(*args, "--test-points", "10")
     assert result.returncode == 2 and result.stdout == ""
@@ -673,3 +680,201 @@ def test_window_help_and_terminal_commands_without_qt():
     result = subprocess.run([sys.executable, "-c", code], cwd=ROOT, capture_output=True, text=True, check=False,
                             timeout=60)
     assert result.returncode == 0, result.stderr
+
+
+TRACK_KEYS = ("seed", "interval_s", "delay_s", "offset_db", "body_loss_db", "mean_wknn_m", "p90_wknn_m", "mean_now_m",
+              "p90_now_m", "mean_later_m", "p90_later_m")
+
+
+def test_track_equals_the_model_in_json_csv_png_and_text(tmp_path):
+    from lorasim import save_track_csv
+    from lorasim.figures import figure_track, figure_track_time, save_figure
+
+    args = ["track", "--preset", "realistic", "--track-walks", "2", "--track-minutes", "2", "--refresh-gap", "20",
+            "--track-delay", "12", "--spacing", "10", "--seed", "4"]
+    model = track(dataclasses.replace(preset_settings("realistic"), track_walks=2, track_minutes=2.0,
+                                      refresh_gap_m=20.0, track_delay_s=12.0, spacing_m=10.0, seed=4))
+    csv_path, png_path = tmp_path / "t.csv", tmp_path / "t.png"
+    result = run(*args, "--json", "--csv", str(csv_path), "--png", str(png_path), "--walk", "2",
+                 "--time-png", str(tmp_path / "time.png"), "--highlight", "now")
+    assert result.returncode == 0, result.stderr
+    out = json.loads(result.stdout)
+    assert set(out) == {*TRACK_KEYS, "walks", "updates", "refresh_min"}
+    for key in TRACK_KEYS:
+        assert out[key] == getattr(model, key), key  # not rounded, and not dependent on the number of threads
+    assert (out["walks"], out["updates"]) == (2, 29)  # 120 s / 4.1216 s
+    assert out["refresh_min"] == pytest.approx(580 / 60)  # 5 lines of 100 m and 4 steps of 20 m at 1 m/s
+    save_track_csv(model, tmp_path / "own.csv")
+    save_figure(figure_track(model, 1, "now"), tmp_path / "own.png")
+    save_figure(figure_track_time(model, 1, "now"), tmp_path / "own_time.png")
+    assert csv_path.read_bytes() == (tmp_path / "own.csv").read_bytes()
+    assert png_path.read_bytes() == (tmp_path / "own.png").read_bytes()
+    assert (tmp_path / "time.png").read_bytes() == (tmp_path / "own_time.png").read_bytes()
+
+    text = run(*args).stdout
+    assert "9.7 min" in text and "simulated, not measured" in text and "leave out the first 60 s" in text
+    lines = text.splitlines()
+    header = next(i for i, line in enumerate(lines) if "90th percentile" in line)
+    assert "mean" in lines[header]
+    for line, label, name in zip(lines[header + 2:], ("WkNN", "now", "after 12 s"), ("wknn", "now", "later"),
+                                 strict=False):
+        assert line.startswith(label)
+        assert line[len(label):].split() == [f"{getattr(model, f'mean_{name}_m'):.2f}",
+                                             f"{getattr(model, f'p90_{name}_m'):.2f}"]
+
+
+def test_track_without_a_refresh_walk():
+    result = run("track", *TRACK_SMALL, "--json")
+    out = json.loads(result.stdout)
+    assert out["refresh_min"] == 0 and out["offset_db"] is None and out["body_loss_db"] is None
+    text = run("track", *TRACK_SMALL).stdout
+    assert "Refresh walk:  none" in text and "leave out" not in text  # the last update is before 60 s
+
+
+@pytest.mark.parametrize("args", [
+    ["--track-walks", "0"],
+    ["--track-minutes", "61"],
+    ["--walk", "0"],
+    ["--walk", "9"],
+    ["--walk", "1.5"],
+    ["--csv", "{tmp}/missing/x.csv"],
+    ["--png", "{tmp}/missing/x.png"],
+    ["--png", "{tmp}"],
+    ["--time-png", "{tmp}/missing/x.png"],
+    ["--time-png", "{tmp}"],
+    ["--time-png", ""],
+    ["--highlight", "wknn"],
+])
+def test_bad_track_input_is_refused_before_the_calculation(args, tmp_path, monkeypatch, capsys):
+    import lorasim.__main__ as cli
+
+    def track_must_not_run(settings):
+        raise AssertionError("the calculation started")
+
+    monkeypatch.setattr(cli, "track", track_must_not_run)
+    assert run_main("track", *(arg.replace("{tmp}", str(tmp_path)) for arg in args)) == 2
+    captured = capsys.readouterr()
+    assert captured.err.startswith("error:") and captured.out == ""
+    assert os.listdir(tmp_path) == []
+
+
+def test_a_read_only_output_is_refused_before_the_calculation(tmp_path, monkeypatch, capsys):
+    import lorasim.__main__ as cli
+
+    def track_must_not_run(settings):
+        raise AssertionError("the calculation started")
+
+    monkeypatch.setattr(cli, "track", track_must_not_run)
+    locked = tmp_path / "read-only.csv"
+    locked.write_text("mine", encoding="utf-8")
+    locked.chmod(0o444)
+    if os.access(locked, os.W_OK):
+        pytest.skip("this user may write read-only files")
+    assert run_main("track", "--csv", str(locked)) == 2
+    assert capsys.readouterr().err.startswith("error: cannot write the CSV file")
+    assert locked.read_text(encoding="utf-8") == "mine" and os.listdir(tmp_path) == ["read-only.csv"]
+
+
+@pytest.mark.parametrize("command", [["sweep", "--param", "k"], ["compare", "--body-loss", "5"], ["track"]])
+def test_two_outputs_with_one_path_are_refused_before_the_calculation(command, tmp_path, monkeypatch, capsys):
+    import lorasim.__main__ as cli
+
+    def must_not_run(*args, **kwargs):
+        raise AssertionError("the calculation started")
+
+    monkeypatch.setattr(cli, command[0], must_not_run)
+    monkeypatch.chdir(tmp_path)
+    (tmp_path / "sub").mkdir()
+    same = [str(tmp_path / "x.out"), "x.out", "sub/../x.out"]
+    if os.name == "nt":
+        same.append("X.OUT")
+    pairs = [("--csv", "--png")] + ([("--png", "--time-png"), ("--csv", "--time-png")] if command == ["track"] else [])
+    for first, second in pairs:
+        for path in same:
+            assert run_main(*command, first, "x.out", second, path) == 2
+            err = capsys.readouterr().err
+            assert err.startswith(f"error: {first} and {second} name the same file") and err.count("\n") == 1, err
+    assert os.listdir(tmp_path) == ["sub"]
+
+
+@pytest.mark.parametrize("name", ["map.png", "rssi.png", "errors.png"])
+def test_a_csv_that_is_one_of_the_figures_is_refused_before_the_calculation(name, tmp_path, monkeypatch, capsys):
+    import lorasim.__main__ as cli
+
+    def must_not_run(settings):
+        raise AssertionError("the calculation started")
+
+    monkeypatch.setattr(cli, "simulate", must_not_run)
+    monkeypatch.chdir(tmp_path)
+    (tmp_path / "figs").mkdir()
+    same = [str(tmp_path / "figs" / name), f"figs/{name}", f"figs/../figs/{name}"]
+    if os.name == "nt":
+        same.append(f"FIGS/{name.upper()}")
+    for path in same:
+        assert run_main("evaluate", "--figures", "figs", "--csv", path) == 2
+        err = capsys.readouterr().err
+        assert err.startswith("error: --figures and --csv name the same file") and err.count("\n") == 1, err
+    assert os.listdir(tmp_path) == ["figs"] and os.listdir(tmp_path / "figs") == []
+
+
+@pytest.mark.parametrize("csv, start", [
+    ("new", "--figures and --csv name the same file"),
+    ("sub/../new", "--figures and --csv name the same file"),
+    ("new/map.png", "cannot write the CSV file"),  # its folder does not exist yet
+])
+def test_a_csv_in_the_way_of_a_new_figures_folder_is_refused_before_the_calculation(csv, start, tmp_path, monkeypatch,
+                                                                                    capsys):
+    import lorasim.__main__ as cli
+
+    def must_not_run(settings):
+        raise AssertionError("the calculation started")
+
+    monkeypatch.setattr(cli, "simulate", must_not_run)
+    monkeypatch.chdir(tmp_path)
+    (tmp_path / "sub").mkdir()
+    assert run_main("evaluate", "--figures", "new", "--csv", csv) == 2
+    err = capsys.readouterr().err
+    assert err.startswith(f"error: {start}") and err.count("\n") == 1, err
+    assert os.listdir(tmp_path) == ["sub"]
+
+
+def test_a_csv_beside_the_figures_is_written(tmp_path):
+    csv = tmp_path / "map.csv"
+    run("evaluate", "--test-points", "10", "--spacing", "50", "--figures", str(tmp_path), "--csv", str(csv))
+    assert sorted(os.listdir(tmp_path)) == ["errors.png", "map.csv", "map.png", "rssi.png"]
+
+
+def test_track_report_with_one_update_and_no_delay():
+    text = run("track", "--track-walks", "1", "--track-minutes", "0.1", "--track-delay", "0", "--refresh-gap", "0",
+               "--spacing", "20").stdout
+    assert " 1 update each, " in text  # 6 s hold one update of 4.12 s
+    assert "after 0 s: the same as now" in text
+
+
+@pytest.mark.parametrize("args, start", [
+    (["evaluate", "--spacing", "0"], "--spacing must be greater than 0"),
+    (["evaluate", "--k", "2000"], "--k must not exceed the number of grid nodes"),
+    (["compare", "--body-loss", "-1"], "--body-loss must not be negative"),
+    (["track", "--track-minutes", "61"], "--track-minutes must not exceed 60"),
+    (["sweep", "--param", "k", "--values", "1.5"], "k must be a whole number"),  # as --param names it
+    (["sweep", "--param", "k", "--sigma", "-1"], "--sigma must not be negative"),
+])
+def test_a_refusal_of_the_model_names_the_option(args, start, capsys):
+    assert run_main(*args) == 2
+    assert capsys.readouterr().err.startswith(f"error: {start}")
+
+
+def test_window_screenshot_names_the_option_in_a_refusal(tmp_path):
+    result = run_window("--spacing", "0", "--screenshot", str(tmp_path / "x.png"))
+    assert result.returncode == 2 and result.stderr.startswith("error: --spacing must be greater than 0")
+    assert os.listdir(tmp_path) == []
+
+
+def test_checking_an_output_path_leaves_the_files_as_they_are(tmp_path):
+    from lorasim.__main__ import _check_output_file
+
+    old = tmp_path / "old.csv"
+    old.write_text("mine", encoding="utf-8")
+    _check_output_file(str(old), "CSV file")
+    _check_output_file(str(tmp_path / "new.csv"), "CSV file")
+    assert old.read_text(encoding="utf-8") == "mine" and os.listdir(tmp_path) == ["old.csv"]

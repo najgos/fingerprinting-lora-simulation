@@ -56,10 +56,11 @@ def argument_type(parse):
 
 
 def add_setting_options(parser):
-    """The options of the settings, shared by 'evaluate', 'sweep' and 'window': --preset and one per field."""
+    """The options of the settings, shared by 'evaluate', 'sweep', 'compare', 'track' and 'window':
+    --preset and one per field."""
     parser.add_argument("--preset", choices=tuple(PRESETS), default="open-two-ray",
                         help="starting settings (default: open-two-ray; free-space: log-distance with n = 2, "
-                             "no shadowing, no multipath, no frame noise; realistic: open-two-ray with the five "
+                             "no shadowing, no multipath, no frame noise; realistic: open-two-ray with the "
                              "real-world effects on)")
     defaults = Settings()
     for row in SETTING_OPTIONS:

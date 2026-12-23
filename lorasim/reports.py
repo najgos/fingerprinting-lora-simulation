@@ -100,3 +100,12 @@ def format_evaluate(settings, report):
     ]
     lines += [f"warning: {text}" for text in report["warnings"]]
     return "\n".join(lines)
+
+
+def refresh_text(minutes, offset_db, body_loss_db):
+    """How long the refresh walk of a tracking run took and what it found; the estimates are None without one."""
+    if minutes == 0:
+        return "none"
+    if offset_db is None:
+        return f"{minutes:.1f} min, too little to learn from"
+    return f"{minutes:.1f} min; found receiver offset {offset_db:.1f} dB, body loss {body_loss_db:.1f} dB"

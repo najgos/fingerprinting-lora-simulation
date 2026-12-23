@@ -15,6 +15,7 @@ from lorasim.options import (
     OPTIONS_BY_FIELD,
     SETTING_OPTIONS,
     TEXT,
+    name_settings,
     parse_count,
     parse_k_factor,
     parse_number,
@@ -98,8 +99,26 @@ def test_options_from_the_table_set_every_kind():
                                     pl0_db=40.0, k_factor="rayleigh", seed=7,
                                     stations=((-5.0, 50.0), (100.0, 0.0), (0.0, 100.0), (100.0, 100.0)))
     assert _settings() == Settings()
+    s = _settings("--drift-sigma", "2", "--facing-spread", "15", "--refresh-gap", "0", "--track-walks", "3",
+                  "--track-minutes", "2.5", "--track-delay", "20")
+    assert s == Settings(drift_sigma_db=2.0, facing_spread_deg=15.0, refresh_gap_m=0.0, track_walks=3,
+                         track_minutes=2.5, track_delay_s=20.0)
     with pytest.raises(UsageError, match="--d0, --n apply only to --model log-distance"):
         _settings("--n", "3", "--d0", "2")
+
+
+@pytest.mark.parametrize("message, with_labels, with_options", [
+    ("use a refresh_gap_m of 0.94 m or more", "use a 'Refresh walk line gap (m)' of 0.94 m or more",
+     "use a --refresh-gap of 0.94 m or more"),
+    ("track_minutes must not exceed 60, got 61", "Length of a walk (min) must not exceed 60, got 61",
+     "--track-minutes must not exceed 60, got 61"),
+    ("|tx_dbm| + |gain_dbi| must not exceed 1000 dB", "|Tx power (dBm)| + |Antenna gain (dBi)| must not exceed 1000 dB",
+     "|--tx| + |--gain| must not exceed 1000 dB"),
+])
+def test_a_label_inside_a_sentence_stands_in_quotation_marks(message, with_labels, with_options):
+    assert name_settings(message, {row.field: row.label for row in SETTING_OPTIONS}) == with_labels
+    assert name_settings(message, {row.field: row.option for row in SETTING_OPTIONS}) == with_options
+    assert name_settings(message, {}) == message
 
 
 def test_the_window_does_not_import_the_terminal_module():

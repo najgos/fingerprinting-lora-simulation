@@ -216,7 +216,8 @@ EFFECTS_OFF = {"time_sigma_db": 0.0, "body_loss_db": 0.0, "rssi_offset_db": 0.0,
 def test_effects_are_off_by_default_and_the_realistic_preset_turns_them_on():
     assert all(getattr(Settings(), name) == off for name, off in EFFECTS_OFF.items())
     assert preset_settings("realistic") == settings(time_sigma_db=3.0, body_loss_db=10.0, rssi_offset_db=3.0,
-                                                    walk_speed_mps=1.0, setup_s=10.0, frame_correlation=0.9)
+                                                    walk_speed_mps=1.0, setup_s=10.0, frame_correlation=0.9,
+                                                    drift_sigma_db=1.0, facing_spread_deg=10.0)
     r = simulate(settings(test_points=20, spacing_m=20.0))
     assert r.scan_walk_s == 0 and r.scan_setup_s == 0
 
@@ -354,3 +355,31 @@ def test_scan_time_whose_sum_overflows_is_refused():
     # Walking and set-up are each finite, but their sum with the transmission time is not.
     with pytest.raises(ValueError):
         simulate(settings(test_points=10, spacing_m=20.0, walk_speed_mps=4e-306, setup_s=3e306))
+
+
+TRACKING_DEFAULTS = {"drift_sigma_db": 0.0, "facing_spread_deg": 0.0, "refresh_gap_m": 10.0, "track_walks": 8,
+                     "track_minutes": 10.0, "track_delay_s": 40.0}
+
+
+def test_tracking_settings_have_their_defaults_and_do_not_change_a_simulation():
+    assert {name: getattr(Settings(), name) for name in TRACKING_DEFAULTS} == TRACKING_DEFAULTS
+    real = preset_settings("realistic")
+    assert {name: getattr(real, name) for name in TRACKING_DEFAULTS} == \
+        {**TRACKING_DEFAULTS, "drift_sigma_db": 1.0, "facing_spread_deg": 10.0}
+    base = dataclasses.replace(real, spacing_m=20.0, test_points=30)
+    a = simulate(base)
+    b = simulate(dataclasses.replace(base, drift_sigma_db=5.0, facing_spread_deg=40.0, refresh_gap_m=0.0,
+                                     track_walks=1, track_minutes=60.0, track_delay_s=0.0))
+    for f in dataclasses.fields(a):
+        assert np.array_equal(getattr(a, f.name), getattr(b, f.name)), f.name
+
+
+@pytest.mark.parametrize("name, bad", [
+    *((name, bad) for name in ("drift_sigma_db", "facing_spread_deg", "refresh_gap_m", "track_delay_s")
+      for bad in (-0.5, math.inf, math.nan, "1")),
+    ("track_walks", 0), ("track_walks", 51), ("track_walks", 2.0),
+    ("track_minutes", 0.0), ("track_minutes", 60.5), ("track_minutes", math.nan), ("track_delay_s", 600.5),
+])
+def test_refused_tracking_settings(name, bad):
+    with pytest.raises(ValueError, match=name):
+        simulate(settings(test_points=10, spacing_m=20.0, **{name: bad}))

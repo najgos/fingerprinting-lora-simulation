@@ -257,6 +257,39 @@ SETTING_OPTIONS = _groups(
         _float("frame_correlation", "--frame-correlation", "R", "Frame correlation (0-1)",
                "correlation of the per-frame noise and multipath between consecutive frames, 0-1, 0 = off"),
     )),
+    ("Tracking a walking person", (
+        _float("drift_sigma_db", "--drift-sigma", "DB", "Change after refresh std. dev. (dB)",
+               "tracking only: standard deviation of the change over time after the refresh walk in dB, 0 = off"),
+        _float("facing_spread_deg", "--facing-spread", "DEG", "Body turn std. dev. (degrees)",
+               "tracking only: standard deviation of the constant angle between a walk's direction and the body in "
+               "degrees, 0 = off"),
+        _float("refresh_gap_m", "--refresh-gap", "M", "Refresh walk line gap (m)",
+               "tracking only: largest distance in m between the lines of the refresh walk (before the tracking a "
+               "person walks once along known lines, which corrects the map), 0 = no refresh walk"),
+        _int("track_walks", "--track-walks", "N", "Walks", "tracking only: simulated walks, 1-50"),
+        _float("track_minutes", "--track-minutes", "MIN", "Length of a walk (min)",
+               "tracking only: length of a walk in minutes, at most 60"),
+        _float("track_delay_s", "--track-delay", "S", "Delay of the second result (s)",
+               "tracking only: delay of the second, more accurate position in s, 0-600"),
+    )),
 )
 
 OPTIONS_BY_FIELD = {row.field: row for row in SETTING_OPTIONS}
+
+# A setting named in a message of the model. Names that are also English words ("seed", "model", "n") count only where
+# a refusal starts with them.
+_NAMED_SETTING = re.compile("|".join(
+    rf"\b{row.field}\b" if "_" in row.field else rf"^{row.field}(?= must )" for row in SETTING_OPTIONS))
+
+
+def name_settings(message, names):
+    """``message`` of the model with every ``Settings`` field in it called as the user knows it: ``names`` gives the
+    panel's label or the command-line option by field; a field it lacks keeps its name. A label among the words of a
+    sentence stands in quotation marks, because it has several words itself."""
+    def name(found):
+        field = found.group()
+        text = names.get(field, field)
+        among_words = message[:found.start()].endswith(" ")
+        return f"'{text}'" if among_words and text != field and not text.startswith("--") else text
+
+    return _NAMED_SETTING.sub(name, message)

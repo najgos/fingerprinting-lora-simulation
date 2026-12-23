@@ -21,6 +21,8 @@ EFFECTS = {
     "frame correlation": ("frame_correlation",),
 }
 EFFECT_FIELDS = tuple(name for fields in EFFECTS.values() for name in fields)
+# The real-world effects that act only on the tracking: off in the ideal settings, but no rows of a comparison.
+TRACKING_EFFECT_FIELDS = ("drift_sigma_db", "facing_spread_deg")
 IDEAL_LABEL = "ideal"
 ALL_LABEL = "all effects"
 # Why a comparison with every effect off is refused; it names the effects as the comparison rows do, which reads the
@@ -52,9 +54,9 @@ def _check_type(settings):
 
 
 def ideal_settings(settings):
-    """``settings`` with every real-world effect off (all six effect fields at 0)."""
+    """``settings`` with every real-world effect off (all effect fields at 0, those of the tracking too)."""
     _check_type(settings)
-    return dataclasses.replace(settings, **{name: 0.0 for name in EFFECT_FIELDS})
+    return dataclasses.replace(settings, **{name: 0.0 for name in EFFECT_FIELDS + TRACKING_EFFECT_FIELDS})
 
 
 def _is_on(settings, fields):

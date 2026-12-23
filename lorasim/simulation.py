@@ -31,6 +31,9 @@ the localization. The real-world effects draw from a separate generator, ``numpy
 first the change-over-time fields, then the facing directions φ of the grid nodes in map order, then those of the
 test points (all always drawn, so later draws do not depend on whether an effect is on). The frame correlation
 transforms the draws and adds none, so with every effect off the results are exactly those of the ideal model.
+
+The tracking settings (``drift_sigma_db`` to ``track_delay_s``) are checked here but change nothing in ``simulate``;
+``lorasim.walks`` uses them.
 """
 import dataclasses
 import math
@@ -60,7 +63,12 @@ MAX_NODES = 40_000
 NO_SIGNAL_DBM = -140.0  # stored for a station with no received frame
 MAX_PAYLOAD_BYTES = 255  # LoRa payload length field is one byte
 MAX_FRAME_SAMPLES = 10_000_000  # points x frames (or positions) per station, keeps the memory below ~1 GB
+_SHADOW_POINTS_PER_PART = 8192  # computed between two calls of ``stop``; a field's values do not depend on it
+MAX_TRACK_WALKS = 50
+MAX_TRACK_MINUTES = 60.0
+MAX_TRACK_DELAY_S = 600.0
 MAX_ABS_POWER_DB = 1000.0  # beyond any real power; keeps 10**(dBm / 10) and the RSSI sums finite
+MAX_SPREAD_DB = 100.0  # beyond any real scatter; at 1000 dB a frame 3 standard deviations up overflows 10**(dBm / 10)
 
 
 @dataclass
@@ -113,11 +121,18 @@ class Settings:
     walk_speed_mps: float = 0.0  # walking speed between grid nodes; 0 = walking not counted
     setup_s: float = 0.0  # set-up time per grid node, s
     frame_correlation: float = 0.0  # correlation of the per-frame random parts of consecutive frames, 0-1
+    # tracking a walking person; the first two are real-world effects that act only on the tracking
+    drift_sigma_db: float = 0.0  # change over time after the refresh walk, dB
+    facing_spread_deg: float = 0.0  # std. dev. of a walk's constant angle between walking direction and body
+    refresh_gap_m: float = 10.0  # largest distance between the lines of the refresh walk; 0 = no refresh walk
+    track_walks: int = 8  # simulated walks
+    track_minutes: float = 10.0  # length of a walk
+    track_delay_s: float = 40.0  # delay of the second, more accurate position
 
 
 # The values of the real-world effects in the preset "realistic" (assumptions, see DEFAULT_SOURCES).
 REALISTIC_EFFECTS = {"time_sigma_db": 3.0, "body_loss_db": 10.0, "rssi_offset_db": 3.0, "walk_speed_mps": 1.0,
-                     "setup_s": 10.0, "frame_correlation": 0.9}
+                     "setup_s": 10.0, "frame_correlation": 0.9, "drift_sigma_db": 1.0, "facing_spread_deg": 10.0}
 
 PRESETS = {
     "open-two-ray": Settings(),
@@ -174,6 +189,15 @@ DEFAULT_SOURCES = {
     "setup_s": "assumption: off (no set-up time); the preset realistic uses 10 s per grid node",
     "frame_correlation": "assumption: off (independent frames); the preset realistic uses 0.9 for a receiver "
                          "held still between consecutive frames",
+    "drift_sigma_db": "assumption: off (the ideal model); the preset realistic uses 1 dB for what still changes "
+                      "at the site after the refresh walk",
+    "facing_spread_deg": "assumption: off (the body faces the walking direction); the preset realistic uses 10 "
+                         "degrees for a receiver held a little to the side",
+    "refresh_gap_m": "assumption: lines as far apart as the shadowing correlation distance; about 18 minutes of "
+                     "walking on the default site",
+    "track_walks": "assumption: 8 walks, enough for a stable mean error of one site",
+    "track_minutes": "assumption: 10 minutes, several crossings of the default site",
+    "track_delay_s": "assumption: 40 s, about ten later measurements that correct a position",
 }
 
 
@@ -297,9 +321,14 @@ def _check_settings(s):
                  "correlation_distance_m"):
         _positive(getattr(s, name), name)
     for name in ("gap_ms", "noise_figure_db", "sigma_db", "frame_noise_db", "time_sigma_db", "body_loss_db",
-                 "walk_speed_mps", "setup_s"):
+                 "walk_speed_mps", "setup_s", "drift_sigma_db", "facing_spread_deg", "refresh_gap_m"):
         _not_negative(getattr(s, name), name)
-    _number(s.rssi_offset_db, "rssi_offset_db")
+    for name in ("sigma_db", "frame_noise_db", "time_sigma_db", "drift_sigma_db"):
+        if float(getattr(s, name)) > MAX_SPREAD_DB:
+            raise ValueError(f"{name} must not exceed {MAX_SPREAD_DB:g} dB, got {float(getattr(s, name)):g}")
+    if abs(_number(s.rssi_offset_db, "rssi_offset_db")) > MAX_ABS_POWER_DB:
+        raise ValueError(f"rssi_offset_db must be from {-MAX_ABS_POWER_DB:g} to {MAX_ABS_POWER_DB:g} dB, got "
+                         f"{float(s.rssi_offset_db):g}")
     check_fraction(s.frame_correlation, "frame_correlation")
     for name in ("tx_dbm", "gain_dbi", "n"):
         _number(getattr(s, name), name)
@@ -321,21 +350,30 @@ def _check_settings(s):
     _k_linear(s.k_factor)
     for name in ("scan_frames", "loc_frames", "scan_positions", "loc_positions", "test_points", "k"):
         check_count(getattr(s, name), name, 1)
+    check_count(s.track_walks, "track_walks", 1, MAX_TRACK_WALKS)
+    if _positive(s.track_minutes, "track_minutes") > MAX_TRACK_MINUTES:
+        raise ValueError(f"track_minutes must not exceed {MAX_TRACK_MINUTES:g}, got {s.track_minutes:g}")
+    if _not_negative(s.track_delay_s, "track_delay_s") > MAX_TRACK_DELAY_S:
+        raise ValueError(f"track_delay_s must not exceed {MAX_TRACK_DELAY_S:g}, got {s.track_delay_s:g}")
     _choice(s.method, METHODS, "method")
     check_count(s.seed, "seed", 0)
     _station_positions(s)
 
 
 def _fingerprints(s, px, py, shadows, base_dbm, n_frames, n_positions, noise_dbm, rng, change=None, body=None,
-                  offset=0.0):
+                  offset=0.0, stop=lambda: None):
     """Mean reported RSSI of the received frames and their count per point and station, each (points, 4).
 
     ``change`` and ``body`` (points, 4) are subtracted from the received power (the change over time T and the
     body loss B), or None; ``offset`` is added to every reported value (the receiver offset), without further
     rounding. The frame noise and the per-frame multipath of consecutive frames correlate with
-    ``s.frame_correlation``.
+    ``s.frame_correlation``. ``stop`` is called before every part of the work.
     """
-    shadow = station_values(shadows, px, py)
+    shadow = np.empty((px.size, N_STATIONS))
+    for start in range(0, px.size, _SHADOW_POINTS_PER_PART):
+        stop()
+        part = slice(start, start + _SHADOW_POINTS_PER_PART)
+        shadow[part] = station_values(shadows, px[part], py[part])
     if change is not None:
         shadow = shadow + change
     if body is not None:
@@ -345,6 +383,7 @@ def _fingerprints(s, px, py, shadows, base_dbm, n_frames, n_positions, noise_dbm
     rssi = np.empty((px.size, N_STATIONS))
     frames = np.empty((px.size, N_STATIONS), dtype=int)
     for j in range(N_STATIONS):
+        stop()
         gain = multipath_frames_db(s.k_factor, s.frame_share, int(px.size), int(n_positions), int(n_frames), rng,
                                    frame_correlation=correlation)
         noise = correlate_frames(rng.normal(0.0, float(s.frame_noise_db), (px.size, int(n_frames))), correlation)
@@ -417,11 +456,38 @@ def _check_samples(n_points, n_frames, n_positions, what):
                          f"{MAX_FRAME_SAMPLES}; use fewer frames, positions or points")
 
 
-def _simulate(s):
+@dataclass
+class _Scan:
+    """The scan of a simulation and what the localization after it still needs."""
+
+    stations: list
+    map_x: np.ndarray
+    map_y: np.ndarray
+    map_rssi: np.ndarray
+    map_frames: np.ndarray
+    test_x: np.ndarray
+    test_y: np.ndarray
+    test_facing: np.ndarray
+    shadows: list
+    time_fields: list
+    frequency_mhz: float
+    noise_dbm: float
+    rng: np.random.Generator  # its next draws are those of the localization
+
+
+def scan_map(settings, stop=None):
+    """``(stations, map_x, map_y, map_rssi, map_frames)`` of :func:`simulate`, without its localization.
+
+    ``stop`` (optional) is called without arguments before every part of the work.
+    """
+    with np.errstate(over="ignore", divide="ignore", invalid="ignore", under="ignore"):
+        scan = _scan(settings, stop or (lambda: None))
+    return tuple(scan.stations), scan.map_x, scan.map_y, scan.map_rssi, scan.map_frames
+
+
+def _scan(s, stop=lambda: None):
     _check_settings(s)
-    band = sub_band(s.sub_band)
     frequency = channel_frequency_mhz(s.sub_band, s.bw_khz)
-    nx, ny = _grid_shape(s.width_m, s.height_m, s.spacing_m)
     map_x, map_y = make_grid(s.width_m, s.height_m, s.spacing_m)
     n_nodes = map_x.size
     if s.k > n_nodes:
@@ -445,15 +511,28 @@ def _simulate(s):
     test_facing = effects_rng.uniform(0.0, 2.0 * math.pi, int(s.test_points))
     body_loss = float(s.body_loss_db)
     map_body = _body_loss_db(body_loss, map_x, map_y, stations, map_facing) if body_loss > 0 else None
-    test_body = _body_loss_db(body_loss, test_x, test_y, stations, test_facing) if body_loss > 0 else None
-    change = station_values(time_fields, test_x, test_y) if float(s.time_sigma_db) > 0 else None
-
     map_rssi, map_frames = _fingerprints(s, map_x, map_y, shadows,
                                          _base_power_dbm(s, map_x, map_y, stations, frequency),
-                                         s.scan_frames, s.scan_positions, noise_dbm, rng, body=map_body)
-    test_rssi, test_frames = _fingerprints(s, test_x, test_y, shadows,
-                                           _base_power_dbm(s, test_x, test_y, stations, frequency),
-                                           s.loc_frames, s.loc_positions, noise_dbm, rng,
+                                         s.scan_frames, s.scan_positions, noise_dbm, rng, body=map_body, stop=stop)
+    return _Scan(stations=stations, map_x=map_x, map_y=map_y, map_rssi=map_rssi, map_frames=map_frames,
+                 test_x=test_x, test_y=test_y, test_facing=test_facing, shadows=shadows, time_fields=time_fields,
+                 frequency_mhz=frequency, noise_dbm=noise_dbm, rng=rng)
+
+
+def _simulate(s):
+    scan = _scan(s)
+    band = sub_band(s.sub_band)
+    nx, ny = _grid_shape(s.width_m, s.height_m, s.spacing_m)
+    stations, map_x, map_y, map_rssi, map_frames = (scan.stations, scan.map_x, scan.map_y, scan.map_rssi,
+                                                    scan.map_frames)
+    n_nodes = map_x.size
+    test_x, test_y = scan.test_x, scan.test_y
+    body_loss = float(s.body_loss_db)
+    test_body = _body_loss_db(body_loss, test_x, test_y, stations, scan.test_facing) if body_loss > 0 else None
+    change = station_values(scan.time_fields, test_x, test_y) if float(s.time_sigma_db) > 0 else None
+    test_rssi, test_frames = _fingerprints(s, test_x, test_y, scan.shadows,
+                                           _base_power_dbm(s, test_x, test_y, stations, scan.frequency_mhz),
+                                           s.loc_frames, s.loc_positions, scan.noise_dbm, scan.rng,
                                            change=change, body=test_body, offset=float(s.rssi_offset_db))
 
     est_x, est_y = locate(map_rssi, map_x, map_y, test_rssi, method=s.method, k=int(s.k))

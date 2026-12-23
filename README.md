@@ -2,7 +2,7 @@
 
 [![Tests](https://github.com/najgos/fingerprinting-lora-simulation/actions/workflows/tests.yml/badge.svg)](https://github.com/najgos/fingerprinting-lora-simulation/actions/workflows/tests.yml)
 
-A simulator of RSSI fingerprinting localization with LoRa at 868 MHz: four fixed base stations and one hand-held receiver. For a given site, radio configuration and grid it estimates the localization error and the time the field work takes. It can also add real-world effects that the ideal model leaves out and show how much each of them worsens the result.
+A simulator of RSSI fingerprinting localization with LoRa at 868 MHz: four fixed base stations and one hand-held receiver. For a given site, radio configuration and grid it estimates the localization error and the time the field work takes. It can also add real-world effects that the ideal model leaves out and show how much each of them worsens the result. And it can follow a simulated walking person, which gives a much smaller error than single measurements.
 
 It has a desktop window and terminal commands.
 
@@ -14,6 +14,7 @@ It has a desktop window and terminal commands.
 - **1 receiver** averages the RSSI over N frames from each station.
 - **Scan:** the receiver measures at every node of a grid over the area; the averaged values form the node's fingerprint.
 - **Localization:** a new fingerprint measured at an unknown position is compared with the map. **NN** returns the most similar node, **WkNN** the weighted mean of the k most similar nodes.
+- **Tracking:** the whole series of measurements along a walk is used, see [Tracking a walking person](#tracking-a-walking-person).
 
 ## Model
 
@@ -63,7 +64,8 @@ All parameters are set in the panel of the window, or with the options of the te
 | Multipath and frame noise | Ricean K (or Rayleigh, or none), share of the multipath new in every frame, frame noise σ |
 | Frames and receiver positions | frames per station for the scan and for one localization, receiver positions per grid node and per test point |
 | Evaluation | number of test points, NN or WkNN, k, seed |
-| Real-world effects | the five effects below |
+| Real-world effects | the first five effects below |
+| Tracking a walking person | number and length of the walks, delay, distance between the lines of the refresh walk, and the last two effects below |
 
 The propagation parameters describe a particular site and should be measured there: path loss versus distance gives d0, the loss at d0, n and σ; the spatial correlation of the residuals gives the correlation distance; repeated measurements at one position give the frame noise and the multipath spread. The tooltip of each field describes it, and `python -m lorasim defaults` gives the source of each default or marks it as an assumption.
 
@@ -73,9 +75,9 @@ The preset chooses the starting settings; options given with it override it.
 
 - **Open area, line of sight (two-ray)**, default: two-ray over moist ground (30 % water), shadowing σ 4 dB with correlation distance 10 m, Ricean K 9 dB, frame noise 2 dB, station correlation 0.5.
 - **Free space**: log-distance with n = 2 and the free-space loss at 1 m, with no shadowing, no multipath and no frame noise.
-- **Realistic**: the default with the five real-world effects below turned on.
+- **Realistic**: the default with the real-world effects below turned on.
 
-The ideal model leaves out effects that make real results worse. Five of them can be turned on; all are off by default.
+The ideal model leaves out effects that make real results worse. Seven of them can be turned on; all are off by default.
 
 | Effect | Option | Realistic value |
 |---|---|---|
@@ -84,10 +86,12 @@ The ideal model leaves out effects that make real results worse. Five of them ca
 | A localization receiver with a constant RSSI offset | `--rssi-offset` | 3 dB |
 | Walking between grid nodes and set-up time at each node, added to the scan time | `--walk-speed`, `--setup` | 1 m/s, 10 s |
 | Correlation of the per-frame noise and multipath between consecutive frames | `--frame-correlation` | 0.9 |
+| Tracking only: a further change of the site after the refresh walk | `--drift-sigma` | 1 dB |
+| Tracking only: the body turned away from the walking direction, by an angle that is constant within a walk (standard deviation) | `--facing-spread` | 10 degrees |
 
 These values are assumptions, not measurements.
 
-**Compare** runs the ideal model, each effect that is on by itself, and all of them together, with the same seeds. With the realistic preset and seeds 1–5:
+**Compare** runs the ideal model, each of the first five effects that is on by itself, and all of them together, with the same seeds. With the realistic preset and seeds 1–5:
 
 | Row | Mean error (m) | 90th percentile (m) | Scan time (h) |
 |---|---|---|---|
@@ -103,6 +107,64 @@ The body loss has the largest effect. Together, the effects raise the mean error
 
 ![Compare tab](docs/app_compare.png)
 
+## Tracking a walking person
+
+A single measurement leaves an error of more than 20 m with the realistic preset. Tracking uses the whole series of measurements along a walk: a person can only be near the place where they were a moment ago. It needs only the RSSI, no other sensors. The people, their walks and the RSSI are simulated.
+
+**In the window:** choose the preset Realistic, open the Tracking tab and press Run tracking. Under the table of errors, Walk chooses the walk to draw, Show switches between the map and the position over time, and Highlight makes one path stand out. The settings are in the panel's last group, "Tracking a walking person".
+
+**In the terminal:** the first command prints the errors. The second also draws walk 3 as a map and over time, with the delayed path highlighted, and writes the positions of all walks to a CSV file:
+
+```
+python -m lorasim track --preset realistic
+python -m lorasim track --preset realistic --walk 3 --highlight later --png walk.png --time-png time.png --csv walks.csv
+```
+
+This takes a few seconds; more or longer walks and a larger area take longer. The program measures about every 4 s and gives the errors of three positions for each measurement:
+
+- **WkNN:** each measurement located on its own, for comparison.
+- **now:** the position the program gives at that moment, from the measurements so far.
+- **after 40 s:** the position at the same moment, corrected with the measurements of the next 40 s. It is more accurate, but you wait for it. `--track-delay` changes the delay.
+
+**The refresh walk.** Before the tracking, a person walks once along known lines across the area. From this walk the program learns the receiver offset, the body loss and what has changed since the scan, and corrects the map. It takes about 18 minutes with the default settings (lines 10 m apart, at 1 m/s). `--refresh-gap` sets the distance between the lines, and 0 leaves the walk out.
+
+### Which walks you get
+
+Every walk is a different random route on the same terrain. By default there are 8.
+
+| Setting | What it does |
+|---|---|
+| Seed (`--seed`) | With the same settings, the same seed gives the same walks and results. Another seed gives new walks and a new terrain. |
+| Walks (`--track-walks`) | A higher number adds new routes on the same terrain; the first routes stay, only their measurement noise is new. The average error becomes more reliable, but the tracking does not become more accurate. |
+| Walk (`--walk`) | Only chooses which of the walks is drawn. Nothing is calculated again in the window. |
+
+### Reading the map
+
+![Tracking tab, map](docs/app_tracking_map.png)
+
+Grey is the true path, blue is "now" and orange is "after 40 s". Each path runs from light to dark as time passes, from a ring (start) to a square (stop).
+
+The blue dots are the real result "now". The blue line is smoothed for the drawing only. It also uses positions up to 12 s later, so it looks better than what the program gives at that moment. The table and the CSV file are not smoothed.
+
+The map of a walk of an hour is a tangle. The figure over time is easier to read there.
+
+![Tracking tab, position over time](docs/app_tracking_time.png)
+
+### Results of the simulation
+
+Mean errors with the preset Realistic on 100 m x 100 m, unless the row says otherwise. Every seed is another terrain with 8 walks. The first minute of each walk, while the person is being found, is left out.
+
+| Case | Seeds | WkNN (m) | now (m) | after 40 s (m) |
+|---|---|---|---|---|
+| Realistic | 1-20 | 23.3 | 5.8 | 3.9 |
+| 10 % sub-band (`--sub-band 869.4-869.65`), a measurement every 2 s | 1-10 | 21.8 | 3.9 | 2.5 |
+| No refresh walk (`--refresh-gap 0`) | 1-10 | 23.1 | 8.8 | 7.3 |
+| Change of 3 dB after the refresh walk (`--drift-sigma 3`) | 1-20 | 23.9 | 7.3 | 5.4 |
+| Body turned by about 40 degrees (`--facing-spread 40`) | 1-20 | 23.3 | 6.9 | 4.7 |
+| 400 m x 400 m, grid 10 m, refresh lines 15.5 m apart (a refresh walk of 3 hours) | 1-10 | 83.3 | 14.1 | 9.8 |
+
+These are averages. After 40 s, 2 of the 20 terrains in the first row are above 5 m, the worst at 5.5 m. With the body turned by about 40 degrees it is 4 of 20, the worst at 7.0 m. In three cases the average itself is above 5 m: without a refresh walk (all 10 terrains), with the change of 3 dB (15 of 20 terrains) and on the large area (all 10).
+
 ## Application
 
 | Tab | Content |
@@ -112,8 +174,9 @@ The body loss has the largest effect. Together, the effects raise the mean error
 | **Error** | the error distribution (CDF) with the mean and the 90th percentile, and the report of the run |
 | **Sweeps** | mean and 90th-percentile error versus grid spacing, zone size, scan frames, localization frames, scan positions, station correlation, station height or k |
 | **Compare** | ideal and realistic results side by side |
+| **Tracking** | simulated walks with the true path and the positions found: errors, map and position over time |
 
-The File menu saves the figures as PNG and exports the fingerprint map (`x_m, y_m, rssi_s1..s4, frames_s1..s4`), the sweep and the comparison as CSV.
+The File menu saves the figures as PNG and exports the fingerprint map (`x_m, y_m, rssi_s1..s4, frames_s1..s4`), the sweep, the comparison and the positions of the walks as CSV.
 
 | | |
 |---|---|
@@ -141,6 +204,7 @@ python -m venv .venv
 | `evaluate` | one simulation: errors, frame loss, scan time, localizations per hour | `python -m lorasim evaluate --spacing 10 --figures figures --csv map.csv` |
 | `sweep` | mean and 90th-percentile error over the values of one parameter | `python -m lorasim sweep --param spacing_m --values 2 5 10 --repeats 3` |
 | `compare` | the ideal model, each real-world effect that is on, and all of them together | `python -m lorasim compare --preset realistic` |
+| `track` | follows simulated walking people and reports how far off their positions are | `python -m lorasim track --preset realistic` |
 | `link` | one link: time on air, noise floor, sensitivity, path loss | `python -m lorasim link --distance 10 50 100 200` |
 | `defaults` | every setting with its default and its source | `python -m lorasim defaults` |
 | `window` | the desktop window with the same setting options | `python -m lorasim window --preset realistic` |
@@ -158,8 +222,14 @@ The simulator is a simplified model, even with the realistic preset.
 - **Stations:** always four, with the same antenna height, Tx power and gain. Antennas are omnidirectional; only the body effect depends on direction.
 - **Channel:** one K-factor and one soil type everywhere; frame noise and multipath independent between stations. No interference and no collisions: frames are lost only below the SNR limit.
 - **Receiver:** ideal: a frame is received exactly at the SNR limit, with no gradual packet error rate, saturation or non-linearity.
-- **Map and localization:** the map exists only at grid nodes; one fingerprint match per localization, with no tracking over time; uniform test points.
+- **Map and localization:** the map exists only at grid nodes; except in the tracking, one fingerprint match per localization; uniform test points.
 - **The real-world effects are simple models themselves:** one extra time field, one cosine body pattern, walking at constant speed on a serpentine route, one AR(1) frame correlation.
+- **Tracking:**
+  - The walks are simulated in the way the tracker expects people to walk: straight legs at a normal pace, with short stops. The terrain fits its assumptions too. Real results will be worse.
+  - The person faces roughly the way they walk. A body turned further away makes the error larger.
+  - The refresh walk helps less, the more the site changes after it.
+  - A missing frame is not read as a weak signal, so positions at the edge of reception are not accurate.
+  - The program does not read real measurements and does not run on the radio boards.
 
 In real terrain, especially in built-up areas or indoors, the errors will likely be larger than simulated. The simulator is best for comparing settings with each other (grid spacing, number of frames, station height, ...), not for predicting the absolute error at a real site.
 
@@ -178,6 +248,8 @@ Its random numbers differ, so results are close to version 1, not identical: wit
 - the duty-cycle limit is 3600 s · 1 % / (20 frames · 41.2 ms) ≈ 43.7 localizations per hour, so at most 43, not 44.
 
 Version 1 stays in the repository's history.
+
+Added after version 2: tracking a walking person (Tracking tab, `track`), 663 tests in all.
 
 ## Tests
 
@@ -201,6 +273,9 @@ lorasim/propagation.py     path loss: free space, log-distance, two-ray
 lorasim/shadowing.py       correlated shadowing fields
 lorasim/multipath.py       Ricean and Rayleigh multipath, frame correlation
 lorasim/localization.py    NN and WkNN
+lorasim/walks.py           simulated walks and their measurements
+lorasim/radiomap.py        the map for the tracking and its correction by the refresh walk
+lorasim/tracking.py        position of a walking person, now and after a delay
 lorasim/sweeps.py          error versus one parameter
 lorasim/comparison.py      ideal versus realistic results
 lorasim/figures.py         figures; export.py CSV files; reports.py report texts

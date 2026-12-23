@@ -67,7 +67,7 @@ def test_layout_and_defaults(win):
     assert win.width() >= 1200 and win.height() >= 800
     tabs = find(win, "tabs", QTabWidget)
     assert [tabs.tabText(i) for i in range(tabs.count())] == ["Map", "RSSI / coverage", "Error", "Sweeps",
-                                                                     "Compare"]
+                                                                     "Compare", "Tracking"]
     find(win, "status", QLabel)
     find(win, "run", QPushButton)
     assert win.settings() == Settings()
@@ -120,6 +120,42 @@ def test_preset_fills_in_its_values(win, app):
         assert win.settings() == preset_settings(key)
 
 
+def test_preset_list_follows_the_settings(win, app):
+    from PySide6.QtCore import Qt
+    from PySide6.QtTest import QTest
+    preset = find(win, "preset", QComboBox)
+    assert preset.currentData() == "open-two-ray"
+    for key in ("realistic", "free-space", "open-two-ray"):
+        win.set_settings(preset_settings(key))
+        assert preset.currentData() == key
+    win.set_settings(OTHER)
+    assert preset.currentIndex() == -1 and preset.placeholderText() == "None (own settings)"
+    assert win.settings() == OTHER and preset.count() == 3
+    # The user edits the values of a preset, opens the list and chooses the preset shown there again.
+    win.set_settings(preset_settings("realistic"))
+    find(win, "sigma_db").setValue(7.0)
+    assert preset.currentData() == "realistic" and win.settings() != preset_settings("realistic")
+    preset.showPopup()
+    app.processEvents()
+    QTest.keyClick(preset.view(), Qt.Key.Key_Return)
+    app.processEvents()
+    assert win.settings() == preset_settings("realistic") and preset.currentData() == "realistic"
+
+
+@pytest.mark.parametrize("changed, start", [
+    ({"run": {"spacing_m": 0.0}}, "Grid spacing (m) must be greater than 0"),
+    ({"run_sweep": {"k": 0}}, "Neighbours k (WkNN) must be an integer of at least 1"),
+    ({"run_compare": {"body_loss_db": -1.0}}, "Body loss (dB) must not be negative"),
+    ({"run_track": {"track_minutes": 0.0}}, "Length of a walk (min) must be greater than 0"),
+])
+def test_a_refusal_of_the_model_names_the_label_of_the_panel(win, app, changed, start):
+    (method, fields), = changed.items()
+    win.set_settings(Settings(**fields))
+    getattr(win, method)()
+    wait(win, app)
+    assert find(win, "status").text().startswith(f"error: {start}")
+
+
 def test_model_enables_its_inputs(win):
     win.set_settings(Settings(model="log-distance"))
     assert find(win, "pl0_db").isEnabled() and not find(win, "ground").isEnabled()
@@ -138,7 +174,7 @@ def test_build_window_uses_the_evaluate_options(app):
         expected = dataclasses.replace(preset_settings("free-space"), tx_dbm=14.0,
                                        stations=((-5.0, 50.0), (1.0, 1.0), (2.0, 2.0), (3.0, 3.0)))
         assert window.settings() == expected
-        assert find(window, "preset").currentData() == "free-space"
+        assert find(window, "preset").currentIndex() == -1  # the options changed the preset's values
     finally:
         window.close()
         window.deleteLater()
@@ -348,9 +384,10 @@ def test_sweep_tab_runs_the_model_sweep_and_keeps_it_after_an_error(win, app):
 
 def test_saving_before_a_result_is_an_error_and_the_menu_is_disabled(win, tmp_path):
     from PySide6.QtGui import QAction
-    for name in ("save_figures", "export_csv", "export_sweep_csv", "export_compare_csv"):
+    for name in ("save_figures", "export_csv", "export_sweep_csv", "export_compare_csv", "export_track_csv"):
         assert not find(win, name, QAction).isEnabled()
-    for call in (win.save_figures, win.export_csv, win.export_sweep_csv, win.export_compare_csv):
+    for call in (win.save_figures, win.export_csv, win.export_sweep_csv, win.export_compare_csv,
+                 win.export_track_csv):
         call(tmp_path / "x")
         assert find(win, "status").text().startswith("error:")
     assert list(tmp_path.iterdir()) == []
@@ -693,6 +730,200 @@ def test_closing_during_a_comparison_cancels_it_and_waits(app):
     worker = window._worker
     window.close()
     assert not worker.isRunning() and window.compare_result() is None
+    app.processEvents()
+    assert not window.is_busy()
+    window.deleteLater()
+    app.processEvents()
+
+
+WORK_BUTTONS = ("run", "sweep_run", "compare_run", "track_run")
+QUICK_TRACK = dataclasses.replace(preset_settings("realistic"), seed=6, spacing_m=20.0, test_points=20, track_walks=3,
+                                  track_minutes=1.5, track_delay_s=20.0)
+
+
+def track_table(win):
+    from PySide6.QtWidgets import QTableWidget
+    table = find(win, "track_table", QTableWidget)
+    return [[table.item(r, c).text() for c in range(table.columnCount())] for r in range(table.rowCount())]
+
+
+def track_title(win):
+    (canvas,) = canvases(win, "track_canvas")
+    return canvas.figure.get_suptitle()
+
+
+def test_track_tab_shows_the_tracking_and_redraws_without_calculating(win, app, monkeypatch):
+    from PySide6.QtWidgets import QSpinBox
+
+    from lorasim import track
+    walk = find(win, "track_walk", QSpinBox)
+    view, highlight = find(win, "track_view", QComboBox), find(win, "track_highlight", QComboBox)
+    choices = (walk, view, highlight)
+    assert [view.itemText(i) for i in range(view.count())] == ["Map", "Over time"]
+    assert [highlight.itemText(i) for i in range(4)] == ["All paths", "True path", "Now", "After the delay"]
+    assert win.track_result() is None and not any(field.isEnabled() for field in choices)
+    win.set_settings(QUICK_TRACK)
+    find(win, "track_run", QPushButton).click()
+    assert win.is_busy() and find(win, "cancel").isEnabled()
+    assert not any(find(win, name).isEnabled() for name in WORK_BUTTONS)
+    win.run_track()  # ignored while busy
+    wait(win, app)
+    assert all(find(win, name).isEnabled() for name in WORK_BUTTONS) and not find(win, "cancel").isEnabled()
+    got, expected = win.track_result(), track(QUICK_TRACK)
+    assert np.array_equal(got.later_x, expected.later_x) and win.result() is None
+    assert track_table(win) == [
+        ["WkNN", f"{expected.mean_wknn_m:.2f}", f"{expected.p90_wknn_m:.2f}"],
+        ["now", f"{expected.mean_now_m:.2f}", f"{expected.p90_now_m:.2f}"],
+        ["after 20 s", f"{expected.mean_later_m:.2f}", f"{expected.p90_later_m:.2f}"]]
+    assert (walk.minimum(), walk.maximum(), walk.value()) == (1, 3, 1) and all(field.isEnabled() for field in choices)
+    assert track_title(win).startswith("Walk 1 of 3, simulated, ")
+    note = find(win, "track_note", QPlainTextEdit).toPlainText()
+    assert "after 20 s: " in note and "Refresh walk" in note and "18.2 min" in note  # 10 x 100 m + 90 m
+
+    def never(*args, **kwargs):
+        raise AssertionError("a choice must not start a calculation")
+
+    monkeypatch.setattr(win, "_start", never)
+    status = find(win, "status").text()
+    walk.setValue(3)
+    assert track_title(win).startswith("Walk 3 of 3, simulated, ")
+    highlight.setCurrentText("Now")
+    lines = {ln.get_gid(): ln for ln in canvases(win, "track_canvas")[0].figure.axes[0].get_lines()}
+    assert lines["stop now"].get_markerfacecolor() != lines["stop later"].get_markerfacecolor()
+    pale = lines["stop later"].get_markerfacecolor()
+    view.setCurrentText("Over time")
+    assert track_title(win) == "Walk 3 of 3, simulated: position over time"
+    line = canvases(win, "track_canvas")[0].figure.axes[0].get_lines()[2]
+    assert line.get_color() == pale and np.array_equal(line.get_ydata(), expected.later_x[2])
+    highlight.setCurrentText("After the delay")
+    line = canvases(win, "track_canvas")[0].figure.axes[1].get_lines()[2]
+    assert line.get_color() != pale and np.array_equal(line.get_ydata(), expected.later_y[2])
+    assert not win.is_busy() and win.track_result() is got and find(win, "status").text() == status
+
+
+def test_a_second_tracking_with_fewer_walks_and_a_refused_and_a_cancelled_one(win, app):
+    walk = find(win, "track_walk")
+    win.set_settings(QUICK_TRACK)
+    win.run_track()
+    wait(win, app)
+    walk.setValue(3)
+    find(win, "track_highlight", QComboBox).setCurrentText("True path")
+    find(win, "track_view", QComboBox).setCurrentText("Over time")
+    win.set_settings(dataclasses.replace(QUICK_TRACK, track_walks=2, track_delay_s=0.0))
+    win.run_track()
+    wait(win, app)
+    got = win.track_result()
+    assert got.true_x.shape[0] == 2 and (walk.maximum(), walk.value(), walk.text()) == (2, 2, "2 of 2")
+    assert track_title(win).startswith("Walk 2 of 2, ")  # the view and the highlight stay, too
+    assert find(win, "track_highlight").currentText() == "True path"
+    table, figure = track_table(win), find(win, "track_canvas").figure
+    assert table[2][0] == "after 0 s" and "the same as now" in find(win, "track_note").toPlainText()
+
+    def check_kept():
+        assert win.track_result() is got and track_table(win) == table
+        assert find(win, "track_canvas").figure is figure and walk.maximum() == 2
+        assert all(find(win, name).isEnabled() for name in WORK_BUTTONS) and not find(win, "cancel").isEnabled()
+
+    win.set_settings(dataclasses.replace(QUICK_TRACK, track_minutes=61.0))  # refused by the model
+    win.run_track()
+    wait(win, app)
+    text = find(win, "status").text()
+    assert text.startswith("error: Length of a walk (min) must not exceed 60") and "\n" not in text, text
+    check_kept()
+    win.set_settings(QUICK_TRACK)
+    type_into(win, "track_delay_s", "4x")  # refused before any work starts
+    win.run_track()
+    assert not win.is_busy() and find(win, "status").text().startswith("error: Delay of the second result (s)")
+    check_kept()
+
+    win.set_settings(dataclasses.replace(QUICK_TRACK, track_walks=50, track_minutes=60.0))  # takes minutes
+    win.run_track()
+    walk.setValue(1)  # the previous tracking can still be looked at
+    assert track_title(win).startswith("Walk 1 of 2, ") and win.is_busy()
+    figure = find(win, "track_canvas").figure
+    find(win, "cancel", QPushButton).click()
+    assert not find(win, "cancel").isEnabled()
+    wait(win, app, timeout=15)
+    text = find(win, "status").text()
+    assert "cancel" in text.lower() and "previous tracking" in text and not text.startswith("error:"), text
+    check_kept()
+
+
+def test_a_typed_walk_is_drawn_once_complete(win, app, monkeypatch):
+    from PySide6.QtCore import Qt
+    from PySide6.QtTest import QTest
+    win.set_settings(dataclasses.replace(QUICK_TRACK, track_walks=12, track_minutes=0.5))
+    win.run_track()
+    wait(win, app)
+    walk = find(win, "track_walk")
+    drawn, make = [], win._track_figure
+    monkeypatch.setattr(win, "_track_figure", lambda result, n: drawn.append(n) or make(result, n))
+    find(win, "tabs", QTabWidget).setCurrentIndex(5)
+    walk.selectAll()
+    QTest.keyClicks(walk, "12")
+    assert drawn == []
+    QTest.keyClick(walk, Qt.Key.Key_Return)
+    assert drawn == [12] and track_title(win).startswith("Walk 12 of 12, ")
+    QTest.keyClick(walk, Qt.Key.Key_Down)
+    assert drawn == [12, 11]
+
+
+def test_saving_a_tracking_alone(win, app, tmp_path):
+    from PIL import Image
+    from PySide6.QtGui import QAction
+
+    from lorasim import figures, save_track_csv
+    win.set_settings(QUICK_TRACK)
+    win.run_track()
+    assert not find(win, "export_track_csv", QAction).isEnabled()  # disabled while work runs
+    wait(win, app)
+    assert find(win, "export_track_csv", QAction).isEnabled() and find(win, "save_figures", QAction).isEnabled()
+    find(win, "track_walk").setValue(2)
+    find(win, "track_highlight", QComboBox).setCurrentText("After the delay")
+    out, result = tmp_path / "figs", win.track_result()
+    win.save_figures(out)
+    status = find(win, "status").text()
+    assert status.startswith("Saved track.png and track_time.png") and "no comparison yet" in status, status
+    assert sorted(p.name for p in out.iterdir()) == ["track.png", "track_time.png"]
+    for name, draw in (("track.png", figures.figure_track), ("track_time.png", figures.figure_track_time)):
+        figures.save_figure(draw(result, 1, "later"), tmp_path / name)
+        assert np.array_equal(np.asarray(Image.open(out / name)), np.asarray(Image.open(tmp_path / name)))
+    win.export_track_csv(tmp_path / "t.csv")
+    save_track_csv(result, tmp_path / "api.csv")
+    assert (tmp_path / "t.csv").read_bytes() == (tmp_path / "api.csv").read_bytes()
+    win.export_track_csv(tmp_path / "missing" / "t.csv")
+    assert find(win, "status").text().startswith("error:")
+
+
+def test_track_canvas_keeps_its_height_in_a_small_window(win, app):
+    tabs = find(win, "tabs", QTabWidget)
+    tabs.setCurrentIndex(5)
+    win.set_settings(dataclasses.replace(QUICK_TRACK, track_walks=1, track_delay_s=600.0))
+    win.run_track()
+    wait(win, app)
+    table = find(win, "track_table")
+    for size in ((1360, 880), (100, 100)):
+        win.resize(*size)
+        app.processEvents()
+        canvas = find(win, "track_canvas")
+        assert canvas.height() >= 480 and canvas.width() >= 480
+        assert win.height() <= 880
+        # The whole table is visible without a scroll bar.
+        assert not table.horizontalScrollBar().isVisible() and not table.verticalScrollBar().isVisible()
+    # The tab does not make the smallest window wider than the Compare tab already does.
+    assert tabs.widget(5).minimumSizeHint().width() <= tabs.widget(4).minimumSizeHint().width()
+
+
+def test_closing_during_a_tracking_cancels_it_and_waits(app):
+    import time
+    window = MainWindow(dataclasses.replace(QUICK_TRACK, track_walks=50, track_minutes=60.0))
+    window.show()
+    window.run_track()
+    worker = window._worker
+    start = time.perf_counter()
+    window.close()
+    assert time.perf_counter() - start < 10
+    assert not worker.isRunning() and window.track_result() is None
     app.processEvents()
     assert not window.is_busy()
     window.deleteLater()

@@ -6,6 +6,8 @@ MAP_HEADER = ("x_m", "y_m", "rssi_s1", "rssi_s2", "rssi_s3", "rssi_s4",
 SWEEP_HEADER = ("value", "mean_error_m", "p90_error_m")
 COMPARE_HEADER = ("label", "mean_error_m", "median_error_m", "p90_error_m", "frame_loss_percent", "scan_time_h",
                   "localizations_per_hour")
+TRACK_HEADER = ("walk", "time_s", "true_x_m", "true_y_m", "now_x_m", "now_y_m", "later_x_m", "later_y_m",
+                "wknn_x_m", "wknn_y_m")
 
 
 def _write_lines(path, lines):
@@ -68,4 +70,20 @@ def save_compare_csv(compare_result, path):
         label, mean, median, p90, loss, scan_s, per_hour = row
         numbers = (mean, median, p90, loss, float(scan_s) / 3600.0, per_hour)
         lines.append(",".join((str(label), *(repr(float(v)) for v in numbers))))
+    _write_lines(path, lines)
+
+
+def save_track_csv(track_result, path):
+    """Write a :class:`~lorasim.tracking.TrackResult` to ``path``, one row per walk (from 1) and update.
+
+    Header ``walk,time_s,true_x_m,true_y_m,now_x_m,now_y_m,later_x_m,later_y_m,wknn_x_m,wknn_y_m``: the middle of the
+    update, the true position then, and the positions found at once, after the delay and by WkNN. Floats are written
+    with ``repr`` so they read back exactly. An existing file is overwritten; a missing folder raises ``OSError``.
+    """
+    r = track_result
+    positions = np.stack([r.true_x, r.true_y, r.now_x, r.now_y, r.later_x, r.later_y, r.wknn_x, r.wknn_y], axis=-1)
+    lines = [",".join(TRACK_HEADER)]
+    for walk, updates in enumerate(positions, start=1):
+        for time_s, row in zip(r.time_s, updates, strict=True):
+            lines.append(",".join((str(walk), repr(float(time_s)), *(repr(float(v)) for v in row))))
     _write_lines(path, lines)

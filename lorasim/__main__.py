@@ -8,6 +8,9 @@
 - ``python -m lorasim compare`` runs ``compare``: the ideal model, each real-world effect that is on alone and all
   of them together, and prints a table of the errors and times; ``--csv PATH`` and ``--png PATH`` also write the
   table and the figure.
+- ``python -m lorasim track`` runs ``track``: simulated walks located from their RSSI, and prints the errors of WkNN,
+  of the position now and of the position after the delay; ``--csv PATH`` also writes every position, ``--png PATH``
+  the map of the walk ``--walk N`` and ``--time-png PATH`` its x and y over time, with the path ``--highlight``.
 - ``python -m lorasim defaults`` lists every setting with its default and its source.
 - ``python -m lorasim window`` opens the desktop window with the settings of the same options as ``evaluate``;
   ``--screenshot PATH`` runs once, saves a picture of the window and exits. Only this command loads Qt.
@@ -15,6 +18,7 @@
 Bad input prints a message starting with ``error:`` on stderr and exits with code 2.
 """
 import argparse
+import contextlib
 import dataclasses
 import json
 import os
@@ -27,19 +31,23 @@ from lorasim import (
     save_compare_csv,
     save_map_csv,
     save_sweep_csv,
+    save_track_csv,
     sensitivity_dbm,
     simulate,
     sweep,
     time_on_air_ms,
+    track,
 )
 from lorasim.arguments import Parser, UsageError, add_setting_options, argument_type, evaluate_settings, fail
 from lorasim.comparison import EFFECTS
-from lorasim.options import parse_count, parse_number, parse_payload
+from lorasim.options import SETTING_OPTIONS, name_settings, parse_count, parse_number, parse_payload
 from lorasim.propagation import GROUND_WATER, MODELS, path_loss_db
 from lorasim.radio import BANDWIDTHS_KHZ, SPREADING_FACTORS, SUB_BANDS, channel_frequency_mhz
-from lorasim.reports import MODEL_ERRORS, evaluate_report, format_evaluate, os_error_text
+from lorasim.reports import MODEL_ERRORS, evaluate_report, format_evaluate, os_error_text, refresh_text
 from lorasim.simulation import DEFAULT_SOURCES, Settings
 from lorasim.sweeps import DEFAULT_REPEATS, SWEEP_PARAMETERS
+from lorasim.tracking import SKIPPED_S, TRACK_PATHS
+from lorasim.walks import check_walks
 
 # Files written by 'evaluate --figures DIR': name -> name of the figure function in lorasim.figures.
 FIGURE_FILES = (("map.png", "figure_map"), ("rssi.png", "figure_rssi"), ("errors.png", "figure_errors"))
@@ -98,6 +106,7 @@ def build_parser():
     _add_evaluate_parser(commands)
     _add_sweep_parser(commands)
     _add_compare_parser(commands)
+    _add_track_parser(commands)
     _add_window_parser(commands)
     defaults = commands.add_parser(
         "defaults", allow_abbrev=False, help="list every setting with its default and its source",
@@ -170,12 +179,39 @@ def _add_compare_parser(commands):
     compare_parser.add_argument("--json", action="store_true", help="print one JSON object instead of the table")
 
 
+def _add_track_parser(commands):
+    track_parser = commands.add_parser(
+        "track", allow_abbrev=False, help="follow simulated walking people by their RSSI",
+        description="Simulate people walking about the area, locate them from the RSSI of consecutive updates, and "
+                    "report the mean and the 90th percentile of the errors: of every update located alone (WkNN), of "
+                    "the position known at once (now), and of the position corrected with the measurements of the "
+                    "following seconds (after the delay, --track-delay). The setting options and --preset give the "
+                    "settings, as for 'evaluate'. A longer or a more frequent recording (--track-walks, "
+                    "--track-minutes, sub-band 869.4-869.65) takes longer.")
+    add_setting_options(track_parser)
+    track_parser.add_argument("--csv", metavar="PATH",
+                              help="also write every position to this CSV file (walk, time_s, and x and y of the true "
+                                   "position, now, later and wknn; an existing file is overwritten)")
+    track_parser.add_argument("--png", metavar="PATH",
+                              help="also write the map of one walk to this PNG file: the true path and both results, "
+                                   "each from its start to its stop (an existing file is overwritten)")
+    track_parser.add_argument("--time-png", metavar="PATH",
+                              help="also write x and y of the same walk over time to this PNG file (an existing file "
+                                   "is overwritten)")
+    track_parser.add_argument("--walk", type=_integer, default=1, metavar="N",
+                              help="the walk drawn in both figures, from 1 (default: 1)")
+    track_parser.add_argument("--highlight", choices=TRACK_PATHS,
+                              help="the path that stands out in both figures: the true path, the position now or the "
+                                   "one after the delay (later); the others are drawn pale (default: all alike)")
+    track_parser.add_argument("--json", action="store_true", help="print one JSON object instead of the table")
+
+
 def _add_window_parser(commands):
     window = commands.add_parser(
         "window", allow_abbrev=False, help="open the desktop window, with the setting options of evaluate",
-        description="Open the simulator's window (parameter panel, tabs Map, RSSI / coverage, Error, Sweeps and "
-                    "Compare) with the settings of the options, as for 'evaluate'. The command ends when the window "
-                    "is closed. Start: .venv/Scripts/python -m lorasim window")
+        description="Open the simulator's window (parameter panel, tabs Map, RSSI / coverage, Error, Sweeps, "
+                    "Compare and Tracking) with the settings of the options, as for 'evaluate'. The command ends when "
+                    "the window is closed. Start: .venv/Scripts/python -m lorasim window")
     add_setting_options(window)
     window.add_argument("--screenshot", metavar="PATH",
                         help="run the simulation once, save a PNG picture of the window (Map tab) to this file and "
@@ -252,7 +288,8 @@ def format_text(args, result):
 
 
 def _check_output_file(path, what):
-    """Refuse, before a long run, an empty file path, one that names a folder or lies in a missing folder."""
+    """Refuse, before a long run, a file that cannot be written: an empty path, a folder, a file in a missing folder,
+    or one the system does not let the program open for writing. An existing file keeps its content."""
     if not path:
         raise UsageError(f"cannot write the {what} {path!r}: the path is empty")
     folder = os.path.dirname(os.path.abspath(path))
@@ -260,6 +297,11 @@ def _check_output_file(path, what):
         raise UsageError(f"cannot write the {what} {path!r}: it is a folder")
     if not os.path.isdir(folder):
         raise UsageError(f"cannot write the {what} {path!r}: the folder '{folder}' does not exist")
+    existed = os.path.exists(path)
+    _write(path, what, lambda: open(path, "ab").close())
+    if not existed:
+        with contextlib.suppress(OSError):
+            os.remove(path)
 
 
 def _check_output_folder(path, what):
@@ -292,12 +334,66 @@ def _save_figures(result, folder):
         _write(path, "figure", lambda figure=figure, path=path: figures.save_figure(figure, path))
 
 
+def _real_path(path):
+    """One text for every way to write the path of a file."""
+    return os.path.normcase(os.path.realpath(path))
+
+
+def _refuse_same_file(first, second, path):
+    raise UsageError(f"{first} and {second} name the same file {path!r}; give each its own")
+
+
+def _check_table_outputs(args):
+    """The checks of --csv, --png and --time-png before a long run, shared by 'sweep', 'compare' and 'track': every
+    file can be written, and no two are the same one, however their paths are written."""
+    options = {}  # the real path of an output -> its option
+    for option, what in (("--csv", "CSV file"), ("--png", "PNG file"), ("--time-png", "PNG file")):
+        path = getattr(args, option[2:].replace("-", "_"), None)  # only 'track' has --time-png
+        if path is None:
+            continue
+        _check_output_file(path, what)
+        first = options.setdefault(_real_path(path), option)
+        if first != option:
+            _refuse_same_file(first, option, path)
+
+
+def _save_table_outputs(args, save_csv, make_figure):
+    """Write the files of --csv, with ``save_csv(path)``, and --png, with the figure ``make_figure(figures)``."""
+    if args.csv is not None:
+        _write(args.csv, "CSV file", lambda: save_csv(args.csv))
+    if args.png is not None:
+        _save_png(args.png, make_figure)
+
+
+def _save_png(path, make_figure):
+    """Write the figure ``make_figure(figures)`` to ``path``."""
+    # Imported here so that the commands without figures do not load matplotlib.
+    from lorasim import figures
+
+    _write(path, "PNG file", lambda: figures.save_figure(make_figure(figures), path))
+
+
+def _table_lines(headers, rows, first="<"):
+    """The lines of a text table: header, rule and rows; numbers right-aligned, the first column by ``first``."""
+    widths = [max(len(text) for text in column) for column in zip(headers, *rows, strict=True)]
+
+    def line(texts):
+        return "  ".join(f"{text:{first if i == 0 else '>'}{width}}"
+                         for i, (text, width) in enumerate(zip(texts, widths, strict=True)))
+
+    return [line(headers), "  ".join("-" * width for width in widths), *(line(row) for row in rows)]
+
+
 def _run_evaluate(args):
     settings = evaluate_settings(args)
     if args.csv is not None:
         _check_output_file(args.csv, "CSV file")
     if args.figures is not None:
         _check_output_folder(args.figures, "figures folder")
+        # The folder itself too: where it does not exist yet, the CSV file would take its place.
+        taken = {_real_path(os.path.join(args.figures, name)) for name in ("", *(name for name, _ in FIGURE_FILES))}
+        if args.csv is not None and _real_path(args.csv) in taken:
+            _refuse_same_file("--figures", "--csv", args.csv)
     result = simulate(settings)
     if args.csv is not None:
         _write(args.csv, "CSV file", lambda: save_map_csv(result, args.csv))
@@ -326,35 +422,22 @@ def format_sweep(report):
     rows = [(f"{value:g}", f"{mean:.2f}", f"{p90:.2f}")
             for value, mean, p90 in zip(report["values"], report["mean_error_m"], report["p90_error_m"],
                                         strict=True)]
-    widths = [max(len(headers[i]), *(len(row[i]) for row in rows)) for i in range(3)]
-    lines = [f"Sweep of {report['parameter']}: each row is the mean over {seed_text}",
-             "  ".join(f"{text:>{width}}" for text, width in zip(headers, widths, strict=True)),
-             "  ".join("-" * width for width in widths)]
-    lines += ["  ".join(f"{text:>{width}}" for text, width in zip(row, widths, strict=True)) for row in rows]
-    return "\n".join(lines)
+    return "\n".join([f"Sweep of {report['parameter']}: each row is the mean over {seed_text}",
+                      *_table_lines(headers, rows, first=">")])
 
 
 def _run_sweep(args):
     settings = evaluate_settings(args)
     if args.repeats < 1:
         raise UsageError(f"--repeats must be at least 1, got {args.repeats}")
-    if args.csv is not None:
-        _check_output_file(args.csv, "CSV file")
-    if args.png is not None:
-        _check_output_file(args.png, "PNG file")
+    _check_table_outputs(args)
     if isinstance(settings.seed, bool) or not isinstance(settings.seed, int):
         raise UsageError(f"the seed must be a whole number, got {settings.seed!r}")
     seeds = [settings.seed + i for i in range(args.repeats)]
     # Always lists: sweep() refuses a single number for values or seeds.
     values = None if args.values is None else list(args.values)
     result = sweep(settings, args.param, values=values, seeds=seeds)
-    if args.csv is not None:
-        _write(args.csv, "CSV file", lambda: save_sweep_csv(result, args.csv))
-    if args.png is not None:
-        # Imported here so that the commands without figures do not load matplotlib.
-        from lorasim import figures
-
-        _write(args.png, "PNG file", lambda: figures.save_figure(figures.figure_sweep(result), args.png))
+    _save_table_outputs(args, lambda path: save_sweep_csv(result, path), lambda figures: figures.figure_sweep(result))
     report = sweep_report(result)
     return json.dumps(report, allow_nan=False) if args.json else format_sweep(report)
 
@@ -384,39 +467,84 @@ def format_compare(report):
                 report["labels"], report["mean_error_m"], report["median_error_m"], report["p90_error_m"],
                 report["frame_loss_percent"], report["scan_time_h"], report["localizations_per_hour"],
                 strict=True)]
-    widths = [max(len(headers[i]), *(len(row[i]) for row in rows)) for i in range(len(headers))]
-
-    def line(texts):
-        # The label left-aligned, the numbers right-aligned.
-        return "  ".join(f"{text:<{width}}" if i == 0 else f"{text:>{width}}"
-                         for i, (text, width) in enumerate(zip(texts, widths, strict=True)))
-
-    lines = [f"Comparison of the real-world effects: each row is the mean over {seed_text}",
-             line(headers), "  ".join("-" * width for width in widths)]
-    lines += [line(row) for row in rows]
-    return "\n".join(lines)
+    return "\n".join([f"Comparison of the real-world effects: each row is the mean over {seed_text}",
+                      *_table_lines(headers, rows)])
 
 
 def _run_compare(args):
     settings = evaluate_settings(args)
     if args.repeats < 1:
         raise UsageError(f"--repeats must be at least 1, got {args.repeats}")
-    if args.csv is not None:
-        _check_output_file(args.csv, "CSV file")
-    if args.png is not None:
-        _check_output_file(args.png, "PNG file")
+    _check_table_outputs(args)
     if isinstance(settings.seed, bool) or not isinstance(settings.seed, int):
         raise UsageError(f"the seed must be a whole number, got {settings.seed!r}")
     result = compare(settings, seeds=[settings.seed + i for i in range(args.repeats)])
-    if args.csv is not None:
-        _write(args.csv, "CSV file", lambda: save_compare_csv(result, args.csv))
-    if args.png is not None:
-        # Imported here so that the commands without figures do not load matplotlib.
-        from lorasim import figures
-
-        _write(args.png, "PNG file", lambda: figures.save_figure(figures.figure_compare(result), args.png))
+    _save_table_outputs(args, lambda path: save_compare_csv(result, path),
+                        lambda figures: figures.figure_compare(result))
     report = compare_report(result)
     return json.dumps(report, allow_nan=False) if args.json else format_compare(report)
+
+
+def track_report(result):
+    """Values of a tracking run as a dict with the JSON keys of ``track``, not rounded."""
+    walks, updates = result.true_x.shape
+    return {
+        "seed": result.seed,
+        "walks": walks,
+        "updates": updates,
+        "interval_s": result.interval_s,
+        "delay_s": result.delay_s,
+        "refresh_min": result.refresh_time_s / 60.0,
+        "offset_db": result.offset_db,
+        "body_loss_db": result.body_loss_db,
+        "mean_wknn_m": result.mean_wknn_m,
+        "p90_wknn_m": result.p90_wknn_m,
+        "mean_now_m": result.mean_now_m,
+        "p90_now_m": result.p90_now_m,
+        "mean_later_m": result.mean_later_m,
+        "p90_later_m": result.p90_later_m,
+    }
+
+
+def format_track(report):
+    """The tracking run as text: the walks, the refresh walk, a table of the errors in m and what its rows mean."""
+    walks, updates, interval_s, delay = (report[key] for key in ("walks", "updates", "interval_s", "delay_s"))
+    after = f"after {delay:g} s"
+    refresh = refresh_text(report["refresh_min"], report["offset_db"], report["body_loss_db"])
+    rows = [(label, f"{report[f'mean_{name}_m']:.2f}", f"{report[f'p90_{name}_m']:.2f}")
+            for label, name in (("WkNN", "wknn"), ("now", "now"), (after, "later"))]
+    lines = ["Tracking of simulated walks: the terrain, the walks and the RSSI are simulated, not measured",
+             f"Walks:         {walks} of {updates * interval_s / 60:.1f} min, "
+             f"{updates} update{'s' if updates != 1 else ''} each, one every {interval_s:.2f} s, seed {report['seed']}",
+             f"Refresh walk:  {refresh}",
+             "",
+             *_table_lines(("position", "mean error (m)", "90th percentile (m)"), rows),
+             "",
+             "WkNN: every update located alone.",
+             "now: the position at the moment of the update, from the measurements up to then."]
+    if delay > 0:
+        lines.append(f"{after}: the position at the same moment, corrected with the measurements of the next "
+                     f"{delay:g} s.")
+    else:
+        lines.append(f"{after}: the same as now, because the delay is 0.")
+    if (updates - 0.5) * interval_s >= SKIPPED_S:
+        lines.append(f"The errors leave out the first {SKIPPED_S:g} s of every walk, while the person is being found.")
+    return "\n".join(lines)
+
+
+def _run_track(args):
+    settings = evaluate_settings(args)
+    check_walks(settings)  # before --walk, which depends on the number of walks
+    if not 1 <= args.walk <= settings.track_walks:
+        raise UsageError(f"--walk must be from 1 to the number of walks ({settings.track_walks}), got {args.walk}")
+    _check_table_outputs(args)
+    result = track(settings)
+    _save_table_outputs(args, lambda path: save_track_csv(result, path),
+                        lambda figures: figures.figure_track(result, args.walk - 1, args.highlight))
+    if args.time_png is not None:
+        _save_png(args.time_png, lambda figures: figures.figure_track_time(result, args.walk - 1, args.highlight))
+    report = track_report(result)
+    return json.dumps(report, allow_nan=False) if args.json else format_track(report)
 
 
 def _run_window(args):
@@ -442,13 +570,15 @@ def _run_defaults(args):
 def main(argv=None):
     args = build_parser().parse_args(argv)
     run = {"link": _run_link, "evaluate": _run_evaluate, "sweep": _run_sweep,
-           "compare": _run_compare, "defaults": _run_defaults, "window": _run_window}[args.command]
+           "compare": _run_compare, "track": _run_track, "defaults": _run_defaults, "window": _run_window}[args.command]
     try:
         output = run(args)
     except UsageError as exc:
         fail(str(exc))
     except MODEL_ERRORS as exc:
-        fail(str(exc) or type(exc).__name__)
+        # The parameter of a sweep keeps its name: that is what --param was given.
+        names = {row.field: row.option for row in SETTING_OPTIONS if row.field != getattr(args, "param", None)}
+        fail(name_settings(str(exc), names) or type(exc).__name__)
     except OSError as exc:
         # Any other OSError (the write paths go through _write), still without the system's localized text.
         fail(os_error_text(exc))

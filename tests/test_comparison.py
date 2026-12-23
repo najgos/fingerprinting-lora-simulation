@@ -20,6 +20,13 @@ def test_effects_and_ideal_settings():
     assert s == small()
 
 
+def test_the_effects_of_the_tracking_are_off_in_the_ideal_settings_but_no_rows():
+    tracking = small(drift_sigma_db=1.0, facing_spread_deg=10.0, refresh_gap_m=5.0)
+    assert ideal_settings(tracking) == small(refresh_gap_m=5.0)
+    with pytest.raises(ValueError):
+        compare(tracking, seeds=[1])
+
+
 def test_rows_are_the_mean_of_separate_simulations_on_the_same_seeds():
     cfg = small(body_loss_db=6.0, walk_speed_mps=1.0)
     got = compare(cfg, seeds=[3, 7])
