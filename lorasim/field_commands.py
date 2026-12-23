@@ -12,8 +12,8 @@ routes, the walks and the live position.
 - ``field map`` reads a scan in the same way and writes the map file for the receiver, corrected by a refresh walk with
   ``--refresh PATH``; ``--figures DIR`` also writes the figures map_rssi.png and map_uncertainty.png.
 - ``field walk`` reads the recording of a walk and reports how far the live route and the route corrected afterwards
-  are from the known one; ``--csv PATH`` also writes the three routes, ``--figures DIR`` the figures walk.png and
-  errors.png.
+  are from the known one; ``--csv PATH`` also writes the three routes, ``--figures DIR`` the figures walk.png,
+  walk_time.png and errors.png.
 - ``field simulate-live`` lets the virtual receiver follow simulated walks with nothing but the map file and reports the
   errors of its live position; ``--csv PATH`` also writes the positions.
 
@@ -194,8 +194,9 @@ def add_field_parser(commands):
                                "known_y_m, live_x_m, live_y_m, corrected_x_m, corrected_y_m; "
                                f"{EXISTING_FILE})")
     recorded.add_argument("--figures", metavar="DIR",
-                          help="also write the figures walk.png, the three routes on the map, and errors.png, the "
-                               "errors over time, into this folder (created with any missing parent folders; "
+                          help="also write the figures walk.png, the three routes on the map, walk_time.png, their "
+                               "positions over time, and errors.png, the errors over time, into this folder "
+                               "(created with any missing parent folders; "
                                f"{EXISTING_FILES})")
     live = parts.add_parser(
         "simulate-live", allow_abbrev=False,

@@ -85,7 +85,12 @@ def test_a_whole_walk(tmp_path):
     assert walk.points_pressed == [1, 2, 4, 5] and walk.presses[2] == (12000, 2, 16.0, 0.0)
     assert walk.warnings == [NOT_PRESSED] and walk.points_missing == [3]
     # The way from checkpoint 2 to 4 is not known, and at 2 the person stands.
-    assert walk.known_lines.tolist() == [[[0, 0], [16, 0]], [[16, 10], [0, 10]]]
+    # In steps of an update.
+    times, places = walk.known_path
+    gap = [math.nan] * 2
+    assert times.tolist() == pytest.approx([0, 2, 4, 6, 8, 10, 12, math.nan, 16, 18, 20, 22, 24], nan_ok=True)
+    assert np.array_equal(places, [(0, 0), (4, 0), (8, 0), (12, 0), (16, 0), (16, 0), (16, 0), gap, (16, 10), (12, 10),
+                                   (8, 10), (4, 10), (0, 10)], equal_nan=True)
 
 
 def test_the_order_of_the_rows_and_the_line_ends_do_not_matter(tmp_path):
@@ -106,6 +111,7 @@ def test_without_enough_presses_nothing_is_known(tmp_path):
     for presses in ([], PRESSES[:1], [PRESSES[0], PRESSES[3]]):
         walk = read(tmp_path, [*presses, *FRAMES, END])
         assert np.isnan(walk.known).all() and np.isnan(walk.facing).all() and len(walk.presses) == len(presses)
+        assert walk.known_path[0].size == 0 and walk.known_path[1].shape == (0, 2)
 
 
 # (rows added below the presses, frames and live rows; the lines named; the presses that count as (time in s, number)).

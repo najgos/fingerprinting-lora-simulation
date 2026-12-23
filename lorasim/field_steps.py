@@ -36,10 +36,11 @@ from lorasim.sites import read_site
 from lorasim.virtual_receiver import RecordedWalk, live_positions, simulate_walk
 from lorasim.walk_recordings import read_walk
 
-# The pictures of a scan, a map and a walk: name of the file -> name of the function in lorasim.figures.
+# The pictures of a scan, a map and a walk: name of the file -> name of the function in lorasim.site_figures.
 SCAN_FIGURES = (("rssi.png", "figure_scan_rssi"), ("coverage.png", "figure_scan_coverage"))
 MAP_FIGURES = (("map_rssi.png", "figure_device_map_rssi"), ("map_uncertainty.png", "figure_device_map_uncertainty"))
-WALK_FIGURES = (("walk.png", "figure_walk"), ("errors.png", "figure_walk_errors"))
+WALK_FIGURES = (("walk.png", "figure_walk"), ("walk_time.png", "figure_walk_time"),
+                ("errors.png", "figure_walk_errors"))
 
 
 class MadeMap(NamedTuple):
@@ -217,10 +218,11 @@ def check_figures(folder, files, inputs):
 def save_figures(folder, files, *shown):
     """Draw the figures ``files``, one of the lists above, of what is ``shown`` and write them into the ``folder``."""
     # Imported here so that the commands without figures do not load matplotlib.
-    from lorasim import figures
+    from lorasim import site_figures
+    from lorasim.figures import save_figure
 
-    made = {name: getattr(figures, function)(*shown) for name, function in files}
+    made = {name: getattr(site_figures, function)(*shown) for name, function in files}
     write_output(folder, "figures folder", lambda: os.makedirs(folder, exist_ok=True))
     for name, figure in made.items():
         path = os.path.join(folder, name)
-        write_output(path, "figure", lambda figure=figure, path=path: figures.save_figure(figure, path))
+        write_output(path, "figure", lambda figure=figure, path=path: save_figure(figure, path))

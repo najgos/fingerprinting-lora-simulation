@@ -613,7 +613,8 @@ def test_walk(site, small_map, tmp_path, capsys):
                     for r, y in zip(rows[16:], (9, 9, 9, 7, 3), strict=True))
     assert corrected["mean_corrected_m"] == pytest.approx(sum(errors) / 5)
     assert corrected["p90_corrected_m"] == pytest.approx(errors[3] + 0.6 * (errors[4] - errors[3]))
-    for name in ("walk.png", "errors.png"):
+    assert sorted(os.listdir(folder)) == ["errors.png", "walk.png", "walk_time.png"]
+    for name in os.listdir(folder):
         assert (folder / name).read_bytes().startswith(b"\x89PNG")
     before = out.read_bytes()
     text = good(capsys, *command, "--csv", out)  # an earlier result may be replaced

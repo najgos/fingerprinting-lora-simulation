@@ -14,7 +14,7 @@ Lint command:
   Linux: .venv/bin/python -m ruff check
 Test command: `.venv/bin/python -m pytest -q` (Windows: .venv/Scripts/python) with QT_QPA_PLATFORM=offscreen, about 100 s.
   Under a minute as four processes at once, over tests/test_window.py; tests/test_tracking.py tests/test_walks.py;
-  tests/test_cli.py; all others. Then also set OPENBLAS_NUM_THREADS=1, or they take several minutes and time out.
+  tests/test_cli.py tests/test_site_figures.py; all others. Then also set OPENBLAS_NUM_THREADS=1, or they take several minutes and time out.
 
 ## Lasting decisions
 - Python, numpy, matplotlib and PySide6 as before; no new library.
@@ -117,6 +117,16 @@ Measured in the 12 worlds of E2.K5, several random streams each; the existing tr
 - Refusals are `UsageError`, whose text must not go through `name_settings`; settings not allowed stay `ValueError`.
 - `Scan` and `Walk` keep their paths, and names in warnings are chosen when the report is made, so files read one by one give the
   warnings of the terminal.
+
+## Pictures of a real site (stage 4)
+- All in `lorasim/site_figures.py`, arranged for a canvas by `figure_layout.py` before every drawing. `size_px=(w, h)` gives the version for the
+  window, without it the one for the file. `figure_walk`, `figure_walk_time(site, device_map, result, highlight=None, size_px=None)` with
+  highlight "true"/"now"/"later"; `figure_site(site, refresh_route=None, route=None, size_px=None)`; map figures take `scan=None` for an opened map.
+- The walk shares the drawing code of `figure_track` / `figure_track_time`. Legend and time bars beside or below the map, whichever leaves the
+  larger map; beside it the names stand above the bars. Known route from press to press (`Walk.known_path`), so corners are not cut.
+  A route the walk does not have gets no bar and no legend entry; highlighting it shows all routes.
+- A title in the window is one line: smaller first, then the site name is cut. Numbers without room are left out.
+- More than 3000 updates are drawn in fewer shades, for speed.
 
 ## Interface
 

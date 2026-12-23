@@ -22,8 +22,8 @@ Modules:
 - virtual_receiver: simulated scans and walks at a real site in the form the receiver writes, and its live position on
   simulated walks, for trials (not re-exported)
 - export: the fingerprint map, a sweep, a comparison, tracked walks and live positions as CSV files
-- figures: matplotlib figures of a result, a sweep, a comparison, a tracked walk, a real scan and its map, saved as PNG
-  (``lorasim.figures``, not re-exported)
+- figures: matplotlib figures of a result, a sweep, a comparison and a tracked walk, saved as PNG (``lorasim.figures``),
+  and of a real site, its scan, its map and a recorded walk (``lorasim.site_figures``); not re-exported
 - options: the table of the settings (option, kind, panel label and group) and the shared text parsers
 - reports: the report of a run and English error texts, shown by the terminal and the window
 - arguments: the command-line options of the settings, built from the table (terminal and window command)

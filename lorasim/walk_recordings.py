@@ -100,11 +100,19 @@ class Walk:
         return sorted(set(range(pressed[0], pressed[-1])) - set(pressed)) if pressed else []
 
     @property
-    def known_lines(self):
-        """The known route as straight lines ``(x, y)`` to ``(x, y)`` in m from one checkpoint to the next, in the order
-        they were walked: an array (lines, 2, 2)."""
-        return np.reshape([((a.x, a.y), (b.x, b.y)) for a, b in _stretches(self.presses) if a.number != b.number],
-                          (-1, 2, 2))
+    def known_path(self):
+        """The known route as ``(time in s (m,), position in m (m, 2))``, from press to press in steps no longer than an
+        update. A row of nan stands between two parts where the position is unknown."""
+        rows, before = [], None
+        for a, b in _stretches(self.presses):
+            steps = max(1, math.ceil((b.time_ms - a.time_ms) / (self.frames * self.period_ms)))
+            part = np.linspace((a.time_ms / 1000, a.x, a.y), (b.time_ms / 1000, b.x, b.y), steps + 1)
+            if before is not None:
+                part = part[1:] if a is before else np.vstack([np.full((1, 3), np.nan), part])
+            rows.append(part)
+            before = b
+        path = np.concatenate(rows) if rows else np.empty((0, 3))
+        return path[:, 0], path[:, 1:]
 
 
 class _Row(NamedTuple):

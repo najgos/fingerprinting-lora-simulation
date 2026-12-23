@@ -30,7 +30,6 @@
 - Stage 3: a 24 h recording took 418 s and 0.69 GB in `field walk` (300 x 300 m, 870,000 rows); reading now needs 0.49 GB, the time is as before.
 - Stage 3: `field route`, `simulate-walk` and `simulate-live` print long durations in minutes only.
 - Stage 3: `simulate-walk` for hours on fast radio settings still takes noticeable time without a progress message (3.3 h: 36 s).
-- Stage 3: walk.png: a label with several checkpoint numbers ("1, 5, 9, 13") can still cover a station's name (7 of 144 placements).
 - Stage 3, stage review: on areas of 300 x 300 m and more the corrected route can be worse than the live one (as with the existing tracking):
   one sentence in the README.
 - Stage 4: `field simulate-live` still shows no progress; a virtual walk of 23.5 h took 108 s.
@@ -39,3 +38,7 @@
 - Stage 4: `field_steps.save_figures` has no `stop` and `progress` yet (task 3).
 - Stage 4, for the reviews: E4.K5 does not measure the look of the files of `field walk --figures`, the size of the map without its legend,
   text over text, other site shapes, or `site_highlight` on "Walk: over time": project tests and screenshots have to.
+- Stage 4: on maps of 300 x 30 m, and on all shapes at 400 x 300 pixels, the station marks at the corners are hardly visible (site_figures `on_panel`).
+- Stage 4: `figure_site` with both routes: node numbers, checkpoint numbers and station names can crowd ("11s1" on 300 x 30 m).
+- Stage 4: small white notches at right-angled corners of the known route, as in Tracking. Cosmetic.
+- Stage 4: the one-line title of a walk does not say that the known route has a gap: the tab has to show the report beside the picture.

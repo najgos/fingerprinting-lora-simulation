@@ -253,7 +253,7 @@ The first three steps are the **refresh walk**. It is optional, but it makes the
    python -m lorasim field walk garden.json map.bin walk-002.csv --csv routes.csv --figures figures
    ```
 
-   The command compares two routes with the known one from your button presses: the **live** route, which the receiver showed, and the **corrected** route, which the program works out afterwards from the frames of the whole walk. It reports the mean error of both and the error that 9 of 10 positions stay below, without the first minute. `walk.png` shows the routes on the map, `errors.png` the errors over time, and `--csv` writes all positions.
+   The command compares two routes with the known one from your button presses: the **live** route, which the receiver showed, and the **corrected** route, which the program works out afterwards from the frames of the whole walk. It reports the mean error of both and the error that 9 of 10 positions stay below, without the first minute. `walk.png` shows the routes on the map in shades that darken with time, `walk_time.png` the positions over time, `errors.png` the errors over time, and `--csv` writes all positions.
 
 Where a checkpoint was not pressed, the true position is unknown, and nothing is compared there. A power cut ends a walk: what was recorded until then can be read, and the receiver begins a new recording. Everything left out of a recording is reported with its line and the reason. No command writes over a recording.
 
@@ -414,7 +414,8 @@ lorasim/virtual_receiver.py  simulated scans and walks of a real site, for pract
 lorasim/field_commands.py  the terminal commands "field ..."; outputs.py checks of the files to write
 lorasim/sweeps.py          error versus one parameter
 lorasim/comparison.py      ideal versus realistic results
-lorasim/figures.py         figures; export.py CSV files; reports.py report texts
+lorasim/figures.py         figures of the simulator; site_figures.py of a real site, figure_layout.py their layout
+lorasim/export.py          CSV files; reports.py report texts
 lorasim/options.py         the settings table; arguments.py command-line options; _checks.py input checks
 tests/                     tests (pytest)
 .github/workflows/         CI: lint and tests on Windows and Linux
