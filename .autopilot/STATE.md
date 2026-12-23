@@ -4,24 +4,25 @@ Program folder: the repository root (cloud session)
 Branch: claude/eager-bell-tli4ux
 Push: yes
 Conversation language: Polish
-Phase: contract
-Stage: 0 and 1 / 4, one contract for both (stage 0 has no building)
-Iteration: 0 / 8
+Phase: loop
+Stage: 1 / 4, contract 1 approved (holds stages 0 and 1)
+Iteration: 1 / 8
 No progress: 0 / 2
-Passing: none
-Running: none
+Passing: E0.K1, E0.K2, E0.K3, E0.K4
+Running: builder, iteration 1
 Lock: none
-Waiting for: Approve the plan and contract 1 (stages 0 and 1)
+Waiting for: none
 
 ## Now
-Plan and check reviews passed. Waiting for the user's approval of the plan and of contract 1 (stages 0 and 1). After it:
-write the tasks of stage 1, run `contract --number 1`, then the first builder.
+Iteration 1: builder on the first task.
 
-## Tasks (planned for stage 1)
+## Tasks
 - [ ] site file, plan, reading a scan, report, CSV map (E1.K1, K3, K4, K5)
 - [ ] virtual receiver, pictures, speed (E1.K2, K6)
 - [ ] docs/device-files.md, README (E1.K7)
 - [ ] cleanup
+
+## What failed
 
 ## Remember
 - The platform allows pushing only to claude/eager-bell-tli4ux, so there is no autopilot/... branch. A new session may
