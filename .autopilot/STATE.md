@@ -10,12 +10,13 @@ Iteration: 0 / 8
 No progress: 0 / 2
 Passing: all of E0 to E3
 Running: none
-Lock: cse_01YBX8EenNXh2GxAu7rfpej2, since 2026-12-23 18:49
-Waiting for: none
+Lock: none
+Waiting for: accept stage 3 and approve contract 4 (window tab Real site)
 
 ## Now
-Stage 3 closed, stage review OK. Writing the contract of stage 4 (PLAN, Interface, verify.py), then its check review, then the user's
-approval of stage 3 and contract 4 together. Only `strays` and `wait` before the approval, no `check-contract`.
+Contract 4 is written and reviewed (3 rounds; the last finding, a stale picture after a step, fixed with the line the reviewer tried; then
+"pictures fit the tab" added to E4.K5 by the manager and tried on the throwaway tab, not reviewed). It waits for the user's approval,
+together with the result of stage 3. Until then only `strays` and `wait`, no `check-contract`. After it: `contract --number 4`.
 
 ## Tasks
 First tasks of stage 4: the entries of NOTES.md "Stage 3, stage review" and "first task of stage 4".

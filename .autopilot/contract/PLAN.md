@@ -5,7 +5,8 @@ Criteria marked (slow) run only in the full check.
 ## Stage 0: safety net
 Checks only, no change to the program. All of them pass from the start: they guard today's behaviour.
 - E0.K1 (slow) The tests of the version before this project (commit a7eb699) pass against the current program. Not
-  counted: two tests that already fail on the cloud machine (root account, fonts).
+  counted: two tests that already fail on the cloud machine (root account, fonts), and since stage 4 the one that
+  expects exactly six tabs (`test_layout_and_defaults`); E4.K5 checks that the six are still there.
 - E0.K2 `evaluate`, `sweep`, `compare`, `track`, `link` and `defaults` give the recorded numbers.
 - E0.K3 The CSV files of `evaluate` and `track` keep their columns, rows and numbers.
 - E0.K4 The window starts and saves its screenshot.
@@ -76,9 +77,22 @@ For the user to check: whether a route with a button press at every checkpoint i
 route (known, live, corrected) is readable.
 
 ## Stage 4: window
-A tab with the whole path: site, plan, scan, map, refresh walk, walk, with the reports and pictures. README with the
-instructions for the field, and without the sentence that the program reads no real measurements. Practice from the first
-to the last step with the virtual receiver. After the user accepts the result, `.autopilot/` is removed.
+A tab "Real site" with the whole path, step by step: site, plan, scan, map, refresh walk, walk, with the reports and pictures, and the
+virtual receiver for practice. README with the instructions for the field, and without the sentence that the program reads no
+real measurements. After the user accepts the result, `.autopilot/` is removed.
+- E4.K1 The files saved by stages 1 to 3 give the same results in the window and in the terminal.
+- E4.K2 The whole path, from a new site to a recorded walk with the virtual receiver, can be done in the tab alone. It writes the same
+  files, byte for byte, and shows the same reports as the terminal commands, with a picture for every step.
+- E4.K3 The tab offers only the steps that are possible. A wrong file, a wrong value or a cancelled dialog changes nothing: a clear message
+  in the status line, earlier results stay, no file of the user is overwritten. Another site clears the results of the former.
+- E4.K4 (slow) A long calculation shows its progress, the window keeps reacting, and Cancel really stops it within 5 s.
+- E4.K5 At the usual and at the smallest window size no button is cut and the picture chosen is large enough to see. At the usual
+  size every picture fits: nothing is cut off, and the plot itself takes most of it. The six old tabs are unchanged; the window still fits a screen of 1280 x 800.
+- E4.K6 `field route --lines` warns when the route is too short to correct a map; no CSV file replaces a device map.
+- E4.K7 (slow) The README leads through the tab, naming every button, and through the work in the field; its practice commands work.
+
+For the user to check: whether the tab can be used without the README; whether the instructions for the field are understandable
+and practical.
 
 ## Open questions
 none

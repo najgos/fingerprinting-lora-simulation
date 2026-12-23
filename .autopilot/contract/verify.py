@@ -13,6 +13,7 @@ import math
 import os
 import random
 import re
+import shlex
 import shutil
 import struct
 import subprocess
@@ -28,7 +29,9 @@ ROOT = Path(__file__).resolve().parents[2]
 BASELINE = Path(__file__).resolve().parent / "baseline"
 OLD_COMMIT = "a7eb699d31b29ecbd1aaded5b3bcfa023d15158b"
 KNOWN_FAILURES = ("test_track_map_nothing_is_cut_off_or_overlaps[40.0-150.0-narrow canvas beside the table]",
-                  "test_save_figures_checks_every_target_before_writing_any")
+                  "test_save_figures_checks_every_target_before_writing_any",
+                  # Expects exactly six tabs; the rest of the test is in E4.K5.
+                  "test_window.py::test_layout_and_defaults")
 CRITERIA = []
 
 
@@ -1478,6 +1481,320 @@ def documented_walk(tmp):
     words = " ".join(text.split())
     for word in ("refresh walk", "time_ms", "even pace", "undo", "power cut"):
         need(word in words, f"the document does not say anything about: {word}")
+
+
+# ----- stage 4 -----
+
+PANEL = ("--preset", "realistic", "--seed", "3")
+SITE_NUMBERS = {"site_name": "Garden", "site_width_m": 60, "site_height_m": 40, "site_spacing_m": 10,
+                "site_stations": "1,2 60,0 0,40 58.5,40", "site_frames_per_direction": 3}
+SITE_OPTIONS = ("--name", "Garden", "--width", "60", "--height", "40", "--spacing", "10", "--stations", "1,2", "60,0",
+                "0,40", "58.5,40", "--frames-per-direction", "3")
+POINTS = "5,5 55,5 55,20 5,20 5,35 55,35 5,5"
+
+
+def window(tmp, *steps, options=PANEL, limit=110, longest_gap=2.0):
+    """What the tab "Real site" shows after every step; see window_driver.py."""
+    plan = tmp / f"steps{len(list(tmp.glob('steps*')))}.json"
+    plan.write_text(json.dumps(steps, default=str), encoding="utf-8")
+    env = dict(os.environ, QT_QPA_PLATFORM="offscreen", PYTHONUTF8="1")
+    r = subprocess.run([sys.executable, str(Path(__file__).with_name("window_driver.py")), str(plan), *options],
+                       cwd=ROOT, env=env, timeout=limit, capture_output=True, encoding="utf-8", errors="replace")
+    need(r.returncode == 0, f"the window: {r.stderr.strip()[-300:]}")
+    shown = json.loads(r.stdout.strip().splitlines()[-1])
+    for step, after in zip(steps, shown, strict=True):
+        need(after["unexpected"] == [], f"{step}: another dialog opened: {after['unexpected']}")
+        need(after["clicked"] is not False, f"{step}: the button is disabled")
+        need(after["gap_s"] <= longest_gap, f"{step}: the window did not react for {after['gap_s']:.1f} s")
+        need("'field " not in after["status"] + after["report"], f"{step}: names a terminal command: {after['status']}")
+        need(not after["views"] or after["canvas"] is not None, f"{step}: no picture is shown")
+    need("Traceback" not in r.stderr, f"an error in the window: {r.stderr.strip()[-300:]}")
+    return shown
+
+
+def click(name, file=None, **more):
+    return {"click": name, **({} if file is None else {"file": file}), **more}
+
+
+def went_well(steps, shown):
+    for step, after in zip(steps, shown, strict=True):
+        need(not after["status"].startswith("error"), f"{step}: {after['status']}")
+
+
+@criterion("E4.K1", "the files saved by stages 1 to 3 give the same results in the window and in the terminal")
+def files_in_window(tmp):
+    folder = shutil.copytree(ROOT / "tests" / "old-data" / "stage-3", tmp / "data")
+    expected = json.loads((folder / "expected-walk.txt").read_text(encoding="utf-8").partition("\n")[2])
+    rows = expected["field walk ... --csv"]
+    old_map = MapFile(folder / "corrected-map.bin")
+
+    def same_walk(path):
+        found = [r for r in table(path)[1:]]
+        need(len(found) == len(rows) - 1, f"{path.name}: {len(found)} updates")
+        for old, now in zip(rows[1:], found, strict=True):
+            same([float(v) if v else None for v in old[:5]], [float(v) if v else None for v in now[:5]], path.name)
+            need(math.dist(map(float, old[5:]), map(float, now[5:])) <= 2, f"{path.name}: corrected {now[5:]}")
+
+    def same_map(path):
+        m = MapFile(path)
+        need(m.flags == 1 and all(close(a, b, 0.01) for a, b in zip(old_map.numbers, m.numbers, strict=True))
+             and all(abs(a - b) < 0.05 for s in range(4) for a, b in zip(old_map.rssi[s], m.rssi[s], strict=True)),
+             f"{path.name} is not the map of stage 3")
+
+    site, scan, refresh, walk = (folder / f"{n}" for n in ("site.json", "scan.csv", "refresh.csv", "walk.csv"))
+    report = data("field", "map", site, scan, "--refresh", refresh, "--out", tmp / "terminal.bin")
+    same(expected["field map site.json scan.csv --refresh refresh.csv --json"]["refresh"], report["refresh"], "refresh",
+         1e-3)
+    same_map(tmp / "terminal.bin")
+    good("field", "walk", site, folder / "corrected-map.bin", walk, "--csv", tmp / "terminal.csv")
+    same_walk(tmp / "terminal.csv")
+    steps = [click("site_open", site), click("scan_read", [scan]), click("scan_csv_save", tmp / "scan_map.csv"),
+             click("refresh_read", refresh), click("map_save", tmp / "window.bin"),
+             click("map_open", folder / "corrected-map.bin"), click("walk_read", walk),
+             click("walk_csv_save", tmp / "window.csv")]
+    for number in (1, 2):
+        old = shutil.copytree(ROOT / "tests" / "old-data" / f"stage-{number}", tmp / f"data-{number}")
+        steps += [click("site_open", old / "site.json"), click("scan_read", [old / "scan.csv"]),
+                  click("scan_csv_save", tmp / f"scan_map-{number}.csv")]
+    went_well(steps, window(tmp, *steps))
+    same_walk(tmp / "window.csv")
+    same_map(tmp / "window.bin")
+    for name, stage in (("scan_map.csv", 3), ("scan_map-1.csv", 1), ("scan_map-2.csv", 2)):
+        text = (ROOT / "tests" / "old-data" / f"stage-{stage}" / "expected.txt").read_text(encoding="utf-8")
+        old = [line.split(",") for line in text.partition("scan.csv --csv\n")[2].splitlines()[1:]]
+        same([[float(v) for v in r] for r in old], [[float(v) for v in r] for r in table(tmp / name)[1:]], name)
+
+
+@criterion("E4.K2", "the whole path in the window writes the same files and reports as the terminal commands")
+def whole_path(tmp):
+    w, t = tmp / "window", tmp / "terminal"
+    w.mkdir()
+    t.mkdir()
+    steps = [
+        click("site_new", w / "site.json", site=SITE_NUMBERS), click("plan_save", w / "plan.csv", set={"seed": 3}),
+        click("virtual_scan", w / "scan.csv"), click("scan_read", [w / "scan.csv"]),
+        click("scan_csv_save", w / "nodes.csv"), click("map_save", w / "first.bin"),
+        click("refresh_route_save", w / "lines.csv", set={"refresh_lines": 10}),
+        click("virtual_refresh", w / "refresh.csv"), click("refresh_read", w / "refresh.csv"),
+        click("map_save", w / "map.bin"), click("route_save", w / "route.csv", set={"route_points": POINTS}),
+        click("virtual_walk", w / "walk.csv"), click("walk_read", w / "walk.csv"),
+        click("walk_csv_save", w / "routes.csv"), click("pictures_save", w / "pictures"),
+        click("map_open", w / "first.bin"), click("walk_read", w / "walk.csv"),
+        click("walk_csv_save", w / "other-map.csv"), click("refresh_forget"), click("map_save", w / "without.bin")]
+    world = PANEL
+    commands = [
+        ("new", t / "site.json", *SITE_OPTIONS), ("plan", t / "site.json", "--out", t / "plan.csv"),
+        ("simulate-scan", t / "site.json", "--out", t / "scan.csv", *world), ("scan", t / "site.json", t / "scan.csv"),
+        ("scan", t / "site.json", t / "scan.csv", "--csv", t / "nodes.csv"),
+        ("map", t / "site.json", t / "scan.csv", "--out", t / "first.bin"),
+        ("route", t / "site.json", "--out", t / "lines.csv", "--lines", "10"),
+        ("simulate-walk", t / "site.json", t / "lines.csv", "--out", t / "refresh.csv", *world, "--drift-sigma", "0"),
+        None,
+        ("map", t / "site.json", t / "scan.csv", "--refresh", t / "refresh.csv", "--out", t / "map.bin"),
+        ("route", t / "site.json", "--out", t / "route.csv", "--points", *POINTS.split()),
+        ("simulate-walk", t / "site.json", t / "route.csv", "--map", t / "map.bin", "--out", t / "walk.csv", *world,
+         "--walk", "2"),
+        ("walk", t / "site.json", t / "map.bin", t / "walk.csv"),
+        ("walk", t / "site.json", t / "map.bin", t / "walk.csv", "--csv", t / "routes.csv"),
+        None, None, ("walk", t / "site.json", t / "first.bin", t / "walk.csv", "--csv", t / "other-map.csv")]
+    with ThreadPoolExecutor(1) as pool:
+        running = pool.submit(window, tmp, *steps, options=PANEL[:2])
+        said = [good("field", *c) if c else "" for c in commands]
+        shown = running.result()
+    went_well(steps, shown)
+    for path in sorted(t.iterdir()):
+        need((w / path.name).is_file() and (w / path.name).read_bytes() == path.read_bytes(),
+             f"{path.name} of the window is not that of the terminal")
+    need((w / "without.bin").read_bytes() == (t / "first.bin").read_bytes(), "the refresh walk is not forgotten")
+    # Every line of the terminal's report is in the window's.
+    for i in (0, 3, 5, 9, 12, 17):
+        lines = [line.strip() for line in said[i if i != 17 else -1].splitlines() if line.strip()]
+        need(lines and all(line in shown[i]["report"] for line in lines),
+             f"{steps[i]['click']}: {shown[i]['report']!r}")
+    for i, views in ((0, ["Site"]), (3, ["Site", "Scan: RSSI", "Scan: coverage"]),
+                     (5, ["Site", "Scan: RSSI", "Scan: coverage", "Map: RSSI", "Map: uncertainty"]),
+                     (12, ["Site", "Scan: RSSI", "Scan: coverage", "Map: RSSI", "Map: uncertainty", "Walk: routes",
+                           "Walk: errors"]),
+                     (15, ["Site", "Scan: RSSI", "Scan: coverage", "Map: RSSI", "Map: uncertainty"])):
+        need(shown[i]["views"] == views, f"after {steps[i]['click']} the pictures are {shown[i]['views']}")
+    pictures = {p.name for p in (w / "pictures").iterdir()}
+    need(pictures == {"site.png", "rssi.png", "coverage.png", "map_rssi.png", "map_uncertainty.png", "walk.png",
+                      "errors.png"} and all(is_png(w / "pictures" / p) for p in pictures), f"pictures {pictures}")
+
+
+@criterion("E4.K3", "the tab offers only what is possible, and a refused or cancelled step changes nothing")
+def guarded_tab(tmp):
+    first, scan1 = simulated(tmp, "--width", "40", "--height", "20", name="first")
+    second, scan2 = simulated(tmp, "--name", "Other", "--width", "40", "--height", "20", name="second")
+    good("field", "map", first, scan1, "--out", tmp / "map.bin")
+    good("field", "map", second, scan2, "--out", tmp / "other.bin")
+    route = route_file(tmp, first, "route", *((0, 0), (40, 0), (40, 20), (0, 20)) * 3)
+    good("field", "simulate-walk", first, route, "--map", tmp / "map.bin", "--out", tmp / "walk.csv")
+    good("field", "simulate-walk", first, route, "--out", tmp / "refresh.csv")
+    kept = {p: p.read_bytes() for p in tmp.iterdir()}
+    (tmp / "new").mkdir()
+    site = {"site_new", "site_open", "plan_save", "scan_read", "map_open", "refresh_route_save", "route_save",
+            "pictures_save", "virtual_scan"}
+    scan = site | {"scan_csv_save", "map_save", "refresh_read"}
+    walk = scan | {"walk_read", "walk_csv_save"}
+    routes = walk | {"refresh_forget", "virtual_refresh", "virtual_walk"}
+    points = "route_points"
+    # Every step with what it does: the name of a file refused, None for a dialog that was cancelled, or the buttons
+    # that work afterwards.
+    plan = [
+        ({}, {"site_new", "site_open"}),
+        (click("site_open", scan1), "first.csv"), (click("site_open"), None),
+        (click("site_new", tmp / "no.json", site={"site_name": "bad/name"}), None),
+        (click("site_new", first, site={"site_name": "Third"}), "first.json"),
+        (click("site_new", site={}), None),
+        (click("site_open", first), site),
+        (click("scan_read", [scan2]), "second.csv"), (click("scan_read"), None), (click("scan_read", [scan1]), scan),
+        (click("scan_read", [tmp / "walk.csv"]), "walk.csv"), (click("map_save", scan1), "first.csv"),
+        (click("map_open", tmp / "other.bin"), "other.bin"),
+        (click("map_open", tmp / "map.bin"), scan | {"walk_read"}),
+        (click("walk_read", scan1), "first.csv"), (click("walk_read", tmp / "walk.csv"), walk),
+        (click("walk_read", tmp / "second.csv"), "second.csv"), (click("walk_csv_save", scan1), "first.csv"),
+        (click("walk_csv_save", tmp / "map.bin"), "map.bin"), (click("virtual_scan", scan1), "first.csv"),
+        (click("plan_save", tmp / "walk.csv"), "walk.csv"),
+        (click("route_save", tmp / "bad.csv", set={points: "0,0 90,0"}), ""),
+        (click("route_save", tmp / "bad.csv", set={points: "0,0 here"}), ""),
+        (click("refresh_read", scan1), "first.csv"),
+        (click("refresh_read", tmp / "refresh.csv"), walk | {"refresh_forget"}),
+        (click("scan_read", [scan1]), walk | {"refresh_forget"}),
+        (click("refresh_route_save", tmp / "new" / "lines.csv"), walk | {"refresh_forget", "virtual_refresh"}),
+        (click("route_save", tmp / "new" / "route.csv", set={points: "0,0 40,0 40,20"}), routes),
+        (click("virtual_walk", tmp / "walk.csv"), "walk.csv"),
+        (click("site_open", second), site)]
+    steps = [step for step, _ in plan]
+    shown = window(tmp, *steps)
+    need({p: p.read_bytes() for p in kept} == kept, "a file of the user was changed")
+    left = {p.name for p in tmp.iterdir()} - {p.name for p in kept} - {"new"}
+    need(all(name.startswith("steps") for name in left), f"a refused step wrote {left}")
+    before = None
+    for (step, outcome), after in zip(plan, shown, strict=True):
+        if isinstance(outcome, set):
+            need(not after["status"].startswith("error"), f"{step}: {after['status']}")
+            need(set(after["enabled"]) == outcome, f"{step}: the buttons that work differ in "
+                 f"{sorted(set(after['enabled']) ^ outcome)}")
+        else:
+            need(all(after[k] == before[k] for k in ("enabled", "views", "view", "report")), f"{step} changed the tab")
+        if isinstance(outcome, str):
+            need(after["status"].startswith("error: ") and outcome in after["status"], f"{step}: {after['status']!r}")
+        before = after
+    need(shown[3]["site_error"] and shown[3]["asked"] == [], f"a wrong name in the dialog: {shown[3]['site_error']!r}")
+    need(shown[5]["site_start"] == "Third", "the values of a site that could not be saved are lost")
+    need("Walk: routes" in shown[25]["views"], "a new scan removes the results of the map and the walk")
+    need(shown[-1]["views"] == ["Site"], f"another site keeps the pictures {shown[-1]['views']}")
+
+
+@criterion("E4.K4", "a long calculation shows its progress, keeps the window alive and can be cancelled", slow=True)
+def long_walk(tmp):
+    site, scan = simulated(tmp, "--spacing", "20")
+    good("field", "map", site, scan, "--out", tmp / "map.bin")
+    route = route_file(tmp, site, "route", *((0, 0) if i % 2 else (100, 100) for i in range(80)))
+    good("field", "simulate-walk", site, route, "--map", tmp / "map.bin", "--out", tmp / "long.csv")
+    route = route_file(tmp, site, "route2", (0, 0), (100, 0), (100, 100))
+    good("field", "simulate-walk", site, route, "--map", tmp / "map.bin", "--out", tmp / "short.csv")
+    steps = [click("site_open", site), click("map_open", tmp / "map.bin"), click("walk_read", tmp / "short.csv"),
+             click("walk_read", tmp / "long.csv", cancel_after=6), click("walk_read", tmp / "short.csv"),
+             click("route_save", tmp / "again.csv", set={"route_points": " ".join(["0,0 100,100"] * 140)}),
+             click("virtual_walk", tmp / "virtual.csv", cancel_after=1)]
+    shown = window(tmp, *steps, longest_gap=1.5)
+    went_well(steps, shown)
+    cut = shown[3]
+    need(cut["stopped_s"] is not None, "the long walk was over before it could be cancelled")
+    need(cut["stopped_s"] <= 5, f"Cancel took {cut['stopped_s']:.1f} s")
+    need(cut["still_works_s"] <= 0.4, "the cancelled calculation goes on")
+    need(len({s for s in cut["statuses"][:-1] if re.search(r"\d", s)}) >= 2, f"no progress: {cut['statuses']}")
+    need("cancelled" in cut["status"] and all(cut[k] == shown[2][k] for k in ("enabled", "views", "view", "report")),
+         f"after Cancel: {cut['status']!r}")
+    need(shown[4]["report"] == shown[2]["report"], "the window does not work after Cancel")
+    virtual = shown[6]
+    need(virtual["stopped_s"] is not None, "the virtual walk was over before it could be cancelled")
+    need(virtual["stopped_s"] <= 2.5 and virtual["still_works_s"] <= 0.4,
+         f"Cancel took {virtual['stopped_s']:.1f} s for the virtual walk, or it goes on")
+    need("cancelled" in virtual["status"] and not (tmp / "virtual.csv").exists(), f"after it: {virtual['status']!r}")
+
+
+@criterion("E4.K5", "at the usual and at the smallest size no button is cut and the picture chosen is shown")
+def sizes(tmp):
+    site, scan = simulated(tmp, "--spacing", "20")
+    good("field", "map", site, scan, "--out", tmp / "map.bin")
+    steps = [{}, click("site_open", site, screenshot=tmp / "usual.png"), click("scan_read", [scan]),
+             click("map_open", tmp / "map.bin"), {"set": {"site_view": "Site"}}, {"set": {"site_view": "Scan: RSSI"}},
+             {"set": {"site_view": "Map: uncertainty"}},
+             {"set": {"site_view": "Site"}}, {"size": [10, 10], "screenshot": tmp / "smallest.png"}]
+    shown = window(tmp, *steps)
+    went_well(steps, shown)
+    need(shown[0]["tabs"] == ["Map", "RSSI / coverage", "Error", "Sweeps", "Compare", "Tracking", "Real site"]
+         and shown[0]["first_status"] == "Ready.", f"at the start: {shown[0]['tabs']}, {shown[0]['first_status']}")
+    seen = [after["canvas"]["picture"] for after in shown[4:8]]
+    need(seen[0] == seen[3] and len({*seen}) == 3, "site_view does not choose the picture")
+    need([after["view"] for after in shown[1:4]] == ["Site", "Scan: RSSI", "Map: RSSI"], "not the picture of the step")
+    need(len({after["canvas"]["picture"] for after in shown[1:4]}) == 3,
+         "a step chooses a picture but does not show it")
+    for after, least in [*((after, (500, 400)) for after in shown[1:8]), (shown[8], (400, 300))]:
+        size = after["canvas"]["size"]
+        need(size[0] >= least[0] and size[1] >= least[1], f"only {size} pixels of the picture are seen")
+    for after in shown:
+        need(after["cut"] == [], f"cut buttons: {after['cut']}")
+        need(after["smallest"][0] <= 1270 and after["smallest"][1] <= 720, f"the window needs {after['smallest']}")
+    need(is_png(tmp / "usual.png") and is_png(tmp / "smallest.png"), "no screenshots")
+    # Every picture of a site like the one in the README, drawn for the size it has in the tab.
+    world, recorded = simulated(tmp, "--width", "60", "--height", "40", name="garden")
+    good("field", "map", world, recorded, "--out", tmp / "garden.bin")
+    route = route_file(tmp, world, "route", *(tuple(map(float, p.split(","))) for p in POINTS.split()))
+    good("field", "simulate-walk", world, route, "--map", tmp / "garden.bin", "--out", tmp / "walk.csv")
+    steps = [click("site_open", world), click("scan_read", [recorded]), click("map_open", tmp / "garden.bin"),
+             click("walk_read", tmp / "walk.csv"),
+             *({"set": {"site_view": view}} for view in ("Scan: coverage", "Map: uncertainty", "Walk: errors"))]
+    for after in window(tmp, *steps):
+        canvas, least = after["canvas"], 0.22 if after["view"].startswith(("Scan", "Map")) else 0.45
+        need(canvas["cut_off"] <= 2, f"{after['view']}: {canvas['cut_off']:.0f} pixels of the picture are cut off")
+        need(canvas["plot"] >= least, f"{after['view']}: the plot takes only {canvas['plot']:.0%} of the picture")
+
+
+@criterion("E4.K6", "a refresh route that is too short is announced, and no CSV file replaces a map")
+def leftovers(tmp):
+    site, scan = simulated(tmp, "--sf", "12", "--spacing", "50")
+    report = data("field", "route", site, "--out", tmp / "short.csv", "--lines", "30")
+    need(any("20" in w and "refresh" in w for w in report["warnings"]), f"no warning: {report}")
+    report = data("field", "route", site, "--out", tmp / "long.csv", "--lines", "3")
+    need(report["warnings"] == [], f"{report}")
+    good("field", "new", tmp / "usual.json", "--name", "Usual")
+    report = data("field", "route", tmp / "usual.json", "--out", tmp / "usual.csv", "--lines", "30")
+    need(report["warnings"] == [], f"a warning about a route long enough: {report}")
+    good("field", "map", site, scan, "--out", tmp / "map.bin")
+    before = (tmp / "map.bin").read_bytes()
+    (tmp / "pictures").mkdir()
+    (tmp / "pictures" / "rssi.png").write_bytes(before)
+    r = program("field", "scan", site, scan, "--figures", tmp / "pictures")
+    need(r.returncode == 2 and [p.read_bytes() for p in (tmp / "pictures").iterdir()] == [before], f"{r.stderr!r}")
+    r = program("field", "scan", site, scan, "--csv", tmp / "map.bin")
+    need(r.returncode == 2 and "map.bin" in r.stderr and (tmp / "map.bin").read_bytes() == before, f"{r.stderr!r}")
+
+
+@criterion("E4.K7", "the README leads through the window and the field, and its practice commands work", slow=True)
+def readme(tmp):
+    text = (ROOT / "README.md").read_text(encoding="utf-8")
+    words = " ".join(text.split())
+    for old in ("not yet in the window", "does not read real measurements"):
+        need(old not in words, f"the README still says: {old}")
+    parts = dict(re.findall(r"^### (.+?)\n(.*?)(?=^#{2,3} |\Z)", text, re.M | re.S))
+    need({"In the window", "In the field"} <= set(parts), f"the README has the parts {sorted(parts)}")
+    texts = window(tmp, {})[0]["texts"]
+    missing = [t for t in texts.values() if t.rstrip(". …") not in " ".join(parts["In the window"].split())]
+    need(missing == [], f"'In the window' does not name the buttons {missing}")
+    field = " ".join(parts["In the field"].split())
+    absent = [w for w in ("height", "button", "checkpoint", "power cut", "refresh walk") if w not in field.lower()]
+    need(absent == [] and len(field.split()) >= 300, f"'In the field' says nothing of {absent}, or is a stub")
+    lines = [line for line in text.splitlines() if line.startswith("python -m lorasim field") and "practice" in line]
+    need(len(lines) >= 12, f"{len(lines)} practice commands")
+    env = dict(os.environ, PYTHONPATH=str(ROOT), PYTHONUTF8="1", QT_QPA_PLATFORM="offscreen")
+    for line in lines:
+        r = subprocess.run([sys.executable, *shlex.split(line)[1:]], cwd=tmp, env=env, capture_output=True, timeout=60,
+                           encoding="utf-8", errors="replace")
+        need(r.returncode == 0, f"{line}: {r.stderr.strip()[-200:]}")
 
 
 def record():

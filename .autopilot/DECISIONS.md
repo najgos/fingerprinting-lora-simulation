@@ -394,4 +394,69 @@ example site with `--points 0,0 20,0 20,10`, and one block "```csv walk", a comp
 without a warning about a line, with all events but `undo`. The words "refresh walk", "time_ms", "even pace", "undo" and "power cut". A reader who knows only the document can write a working receiver.
 
 ### Window
-`python -m lorasim window --screenshot PATH` with QT_QPA_PLATFORM=offscreen.
+`python -m lorasim window --screenshot PATH` with QT_QPA_PLATFORM=offscreen: the Map tab. The tab "Real site":
+`.venv/bin/python -X utf8 .autopilot/contract/window_driver.py STEPS.json [setting options]`; its head says what a step is, "size" and
+"screenshot" give pictures at any size and step.
+
+The tab is the seventh and last, text `Real site`. The check finds everything by object name; the texts may be changed, except those of the views:
+
+| Object name | Text, in the order of the steps | Works when there is |
+|---|---|---|
+| `site_new` | New site... | always |
+| `site_open` | Open site... | always |
+| `plan_save` | Save plan for the receiver... | a site |
+| `scan_read` | Read scan... (several files at once) | a site |
+| `scan_csv_save` | Save RSSI map as CSV... | a scan |
+| `map_save` | Make map for the receiver... | a scan |
+| `map_open` | Open map... | a site |
+| `refresh_route_save` | Save refresh route... | a site |
+| `refresh_read` | Read refresh walk... | a scan |
+| `refresh_forget` | Forget refresh walk | a refresh walk read |
+| `route_save` | Save route... | a site |
+| `walk_read` | Read walk... | a map |
+| `walk_csv_save` | Save routes as CSV... | a walk |
+| `pictures_save` | Save pictures... | a site |
+| `virtual_scan` | Record virtual scan... | a site |
+| `virtual_refresh` | Record virtual refresh walk... | a refresh route saved for this site since it was opened |
+| `virtual_walk` | Record virtual walk... | a route saved for this site since it was opened, and a map |
+
+- The picture is the canvas `site_canvas`, only one at a time (`_set_view` removes the old one with `setParent(None)`), at least 500 x 400 pixels at the usual size of the window and 400 x 300 at the smallest (give it a minimum size). The window may need at
+  most 1270 x 720; it already needs 1212 x 606, which leaves the tab about 900 pixels of width.
+- The pictures of a file (`figure_walk` and others) do not fit the tab as they are: small plots, legends cut off. At the usual size nothing of a picture
+  may stick out of the canvas, and the largest plot takes at least 45 % of its width or height (22 % in a picture with four maps). The files keep
+  their present look.
+- Inputs: `refresh_lines` (spin box, m, default 10: `--lines`), `route_points` (line of text, `5,5 55,5 ...`: `--points`). `site_view` (choice
+  of the picture): `Site`, `Scan: RSSI`, `Scan: coverage`, `Map: RSSI`, `Map: uncertainty`, `Walk: routes`, `Walk: errors`, only those there are, in this
+  order; after a step the first picture of that step is chosen. `site_report` (QPlainTextEdit, read-only): the readable report of the last step, the
+  text of the terminal command. A map opened from a file has pictures too, always without nodes; one made in the tab shows the nodes
+  of its scan. Steps without a terminal command: `refresh_read` reports the updates that can be used and the warnings, and refuses a walk with too few
+  at once; `map_open` the id of the map, whether it is corrected, and the warnings; the other steps leave the report and say in the status line
+  what was written or forgotten.
+- `site_new` opens a modal dialog `site_dialog` (QDialog) with the inputs `site_name`, `site_width_m`, `site_height_m`, `site_spacing_m`, `site_stations`,
+  `site_h_station_m`, `site_h_receiver_m`, `site_sub_band`, `site_sf`, `site_bw_khz`, `site_tx_dbm`, `site_gain_dbi`, `site_payload_bytes`, `site_gap_ms`,
+  `site_noise_figure_db`, `site_frames_per_direction`, with the defaults of `field new`, and shows the number of nodes and the measuring time while
+  typing. The button `site_create` checks the values: a refusal stands in the label `site_error` and the dialog stays; otherwise it closes, and
+  the window asks where to save the site file. `site_cancel` closes it. Values whose site was not saved (dialog cancelled, file name
+  cancelled or refused) stand there again at the next `site_new`.
+- Files are asked for with the static functions of `QFileDialog`; no other dialogs, no message boxes. For files the program never replaces (site,
+  virtual recordings) the system does not ask "Replace?" (`DontConfirmOverwrite`). No text in the window names a terminal command (`'field map'`).
+- The tooltip of a button that does not work says what is missing. The tab says that area, stations and radio come from the site and not from the panel. Refusals: `error: ...` in the status line
+  with the name of the file. The same rules against overwriting as in the terminal.
+- The map made or opened last is the one for `walk_read` and `virtual_walk`. A refresh walk read is used by every map made until it is forgotten.
+  A new scan or refresh walk does not change a map already made, nor the walk read with it. Another map removes the results of the walk, which
+  belong to the former; the walk can be read again.
+- The virtual receiver takes the world (preset, seed, path loss, shadowing, effects) from the panel on the left, and area, stations and radio from
+  the site: `simulate-scan`; `simulate-walk --drift-sigma 0` without a map for the refresh walk; `simulate-walk --map ... --walk 2` for the walk.
+- `pictures_save` writes all pictures there are into a folder: site.png, rssi.png, coverage.png, map_rssi.png, map_uncertainty.png, walk.png, errors.png. `Site`
+  shows the area, the stations, the nodes in walking order and the routes saved, with their checkpoints.
+- Everything longer than a moment, `pictures_save` and the virtual recordings included, runs in the worker of the window with `Cancel`; the window never
+  stops reacting for more than a second. Long calculations show a number in the status line at least once a second. After Cancel the
+  calculation really ends (within 2.5 s for a virtual recording, 5 s for the others), the status says `cancelled` and nothing has changed.
+- One module without user interface does the steps "make the map" and "read the walk" for the window and the terminal, with `stop` and `progress`.
+
+`field route --lines`: a warning with the words "refresh" and "20" when the route, at 1 m/s without pauses, gives fewer than 20 updates.
+No CSV file or picture replaces a device map (`LMAP`).
+
+README: `### In the window` (the steps of the tab, with the text of every button) and `### In the field` (equipment, placing and measuring the stations,
+the scan, both walks, what to do when something goes wrong; at least 300 words, among them height, button, checkpoint, power cut and
+refresh walk; `####` for its parts), both under "Real measurements"; the practice commands stay, each on one line. The sentence that the commands do not work in the window yet goes.
