@@ -32,8 +32,11 @@ of a scan is understandable; whether the RSSI pictures are readable.
 ## Stage 2: device map
 From a scan the program computes everything the receiver needs for the live position and writes one compact file with a
 checksum: expected RSSI and uncertainty of every station over the area, and the parameters of the tracking. A virtual
-receiver that knows only this file follows simulated walks about as well as the existing tracking does. The document
-describes the file and the live calculation, so that the firmware can be written from it.
+receiver that knows only this file follows simulated walks, with a mean live error at most 10 % above that of the
+existing tracking on the same scans and walks without a refresh walk (about 8.6 m with the preset realistic). The noise of
+one update comes from the raw frames of the scan, because the existing guess assumes a scan in random directions. Partial
+nodes count with a larger uncertainty. First task: the open question about the particles. The document describes the
+file and the live calculation, so that the firmware can be written from it.
 
 ## Stage 3: walks
 Routes with checkpoints. The program reads the recording of a refresh walk and writes a corrected device map; it reads
@@ -42,7 +45,8 @@ CSV file. The virtual receiver records both kinds of walks.
 
 ## Stage 4: window
 A tab with the whole path: site, plan, scan, map, refresh walk, walk, with the reports and pictures. README with the
-instructions for the field. Practice from the first to the last step with the virtual receiver.
+instructions for the field, and without the sentence that the program reads no real measurements. Practice from the first
+to the last step with the virtual receiver. After the user accepts the result, `.autopilot/` is removed.
 
 ## Open questions
-- How many particles does the live position need, and can the receiver afford them in memory? | before stage 3 | stage 2 measures the error with fewer particles and counts the memory
+- How many particles does the live position need, and can the receiver afford them in memory and in computing time per update (2 to 4 s)? | before the live calculation of stage 2 is fixed | first task of stage 2: measures the error with 500 to 5000 particles and counts memory and operations; the check of stage 2 assumes no number

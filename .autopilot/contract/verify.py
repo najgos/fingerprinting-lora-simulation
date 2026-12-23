@@ -264,9 +264,11 @@ def site_and_plan(tmp):
     need("#period,413" in other, "wrong #period for the 10 % sub-band")  # 41.216 ms / 10 % = 412.16 ms
     need(other_id != site_id, "two different sites have the same id")
     changed = [new_site(tmp, *o, name=f"v{i}")[2] for i, o in enumerate(
-        [("--spacing", "9"), ("--sf", "8"), ("--frames-per-direction", "4"), ("--stations", "0,0", "100,0", "0,100",
-                                                                             "99,100")])]
-    need(len({site_id, *changed}) == 5, "a changed setting keeps the site id")
+        [("--spacing", "9"), ("--sf", "8"), ("--width", "110"), ("--sub-band", "869.4-869.65")])]
+    need(len({site_id, *changed}) == 5, "another grid, area or radio keeps the site id")
+    kept = [new_site(tmp, *o, name=f"k{i}")[2] for i, o in enumerate(
+        [("--frames-per-direction", "4"), ("--stations", "0,0", "100,0", "0,100", "99,100")])]
+    need(kept == [site_id] * 2, "a corrected station or another number of frames changes the site id")
     before = site.read_bytes()
     r = program("field", "new", site)
     need(r.returncode == 2 and r.stderr.startswith("error: ") and site.read_bytes() == before,
@@ -382,8 +384,9 @@ def damaged_scan(tmp):
         2,1,3,1,-71,8.5
         2,1,4,1,-71,8.5
         2,1,0,2,,
-        2,3,0,0,,               < power loss between two lines, node 2, 3 lines
+        2,3,0,0,,               < power loss between two lines, node 2, 4 lines
         2,3,1,1,-30,8.5
+
         2,3,0,0,,
         2,3,1,2,-71,8.5
         2,3,0,2,,

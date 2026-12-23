@@ -70,9 +70,11 @@ node,x_m,y_m
 1,0.0,0.0
 ...
 ```
-- `#site`: 8 lowercase hex digits computed from everything else in the plan: the same settings give the same id, any
-  other plan another one. `#radio`: frequency Hz, spreading factor, bandwidth Hz, Tx power dBm, payload bytes.
-  `#period`: ms between two frames of one station, rounded up. `#frames`: frames per station and direction.
+- `#site`: 8 lowercase hex digits computed from the area, the `#radio` line and the nodes: what a scan depends on. The
+  station positions, the period and the frames do not count, so that a corrected typing error or another number of
+  frames does not throw away hours of scanning. A station that really moved needs a new scan; the document says so.
+- `#radio`: frequency Hz, spreading factor, bandwidth Hz, Tx power dBm, payload bytes. `#period`: ms between two frames
+  of one station, rounded up. `#frames`: frames per station and direction.
 - Coordinates in m, rounded to 0.001.
 - Nodes are numbered from 1 in walking order: line by line, every other line backwards. They are the points of
   `lorasim.simulation.make_grid`.
@@ -90,6 +92,13 @@ node,direction,station,seq,rssi_dbm,snr_db
 - A measurement is one node in one direction. Station 0 marks its start (`seq` 0) and its end (`seq` = the number of
   frames every station has sent, 1 to 1000). Between them one row per received frame: station 1-4, `seq` 1 to the number
   sent, each at most once per station; RSSI -200 to 20 dBm, SNR -50 to 50 dB. A frame not received has no row.
+- One file has one header. After every power-up the receiver, when it goes on with a file, first writes a line end: the
+  cut may have come in the middle of a line, and the next start must not be glued to it. Then it repeats the
+  interrupted measurement from its start. Or it begins a new file. The document states this as a duty of the firmware.
+- The radio frame, for the firmware (docs/device-files.md, short section): 10 bytes: site id (4), station number (1),
+  cycle counter (4), battery in 20 mV steps (1). In one cycle every station sends once. `seq` = cycle - first cycle of
+  the measurement + 1; the measurement ends after the planned number of cycles, by the clock when nothing is heard, and
+  that number is the `seq` of its end. How the stations keep their turns is left to the firmware.
 - Direction: 1 = facing along +x, 2 = +y, 3 = -x, 4 = -y.
 - Only a measurement with both its start and its end counts. A new start before the end leaves out the unfinished one,
   all its frames included (the battery was cut), and begins anew.
