@@ -10,7 +10,7 @@ Iteration: 0 / 8
 No progress: 0 / 2
 Passing: all of E0 and E1
 Running: none
-Lock: none
+Lock: cse_01YBX8EenNXh2GxAu7rfpej2, since 2026-12-23 15:11
 Waiting for: Approve the result of stage 1 and the contract of stage 2 (QUESTIONS.md)
 
 ## Now
