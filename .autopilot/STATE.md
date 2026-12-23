@@ -10,12 +10,12 @@ Iteration: 0 / 8
 No progress: 0 / 2
 Passing: all of E0 and E1
 Running: none
-Lock: cse_01YBX8EenNXh2GxAu7rfpej2, since 2026-12-23 13:11
-Waiting for: none
+Lock: none
+Waiting for: Approve the result of stage 1 and the contract of stage 2 (QUESTIONS.md)
 
 ## Now
-Stage 1 closed, stage review OK. Writing the contract of stage 2 (PLAN, Interface, verify.py), then its check review, then
-the user's approval of stage 1 and contract 2 together.
+Contract 2 written. Three check reviews; the findings of the third (oblong sites, ranges, equal variance, report numbers) are
+fixed and tried on its trial receivers, but not reviewed again. Waiting for the approval, see QUESTIONS.md.
 
 ## Tasks
 Minor findings of the stage review, first tasks of stage 2:

@@ -140,22 +140,89 @@ node,direction,station,seq,rssi_dbm,snr_db
   opens a spoilt stretch in the same way, up to the next good start. A line with station 0 and `seq` 0 that is faulty
   otherwise, e.g. an unknown node, always opens a new spoilt stretch. Blank lines are ignored everywhere.
 - The same node and direction measured again, later in the file or in a later file, replaces the earlier one. Only a
-  complete measurement replaces anything.
+  complete measurement replaces anything, and one in which no station was heard never replaces one with frames.
 - Warnings: one for every unfinished measurement and every spoilt stretch, with the file name, the number of a line of
   it (from 1, as `line 12`; for a faulty line its own number), the node where the start named one (as `node 2`), and the
   reason. One for all missing nodes and one for all partial ones, with their numbers as `nodes 3, 4, 5` (`node 2` for
-  one; after 20 numbers `and 7 more`). One for every station that was never received (`station 3`).
+  one; after 20 numbers `and 7 more`). One for every station that was never received (`station 3`). One
+  for all nodes where no station was heard in any direction, `no station heard: nodes 3, 4`; they count as measured.
+  One when the same file is given twice, `NAME: given twice`; it is read once.
+- A UTF-8 byte order mark at the start of a recording or a site file is ignored.
 - Fingerprint of a node and station: the mean over the directions with a received frame of the mean RSSI (dB) in that
   direction; frames = all received frames of the directions used. No frame at all: -140 dBm and 0 frames.
 - Refused as a whole: a missing or unreadable file, first line other than `#lorasim-scan,1` (another kind and another
   version get different messages), another site id, no complete measurement in all files together. The message names the
   file.
 
+### map.bin
+Little-endian. Header of 128 bytes, then the grids, then the checksum:
+
+| Offset | Type | Content |
+|---|---|---|
+| 0 | char[4] | `LMAP` |
+| 4 | u16 | version, 1 |
+| 6 | u16 | size of the header, 128 |
+| 8 | u32 | size of the whole file in bytes |
+| 12 | u32 | site id |
+| 16 | f32 x 2 | width and height of the area, m |
+| 24 | f32 x 8 | x and y of stations 1 to 4, m |
+| 56 | u16 x 2 | columns nx and rows ny of the grids, at least 2 each |
+| 60 | u8 | usable stations, bit 0 = station 1 |
+| 61 | u8 | bit 0 = corrected by a refresh walk (stage 3), else 0 |
+| 62 | u16 | particles |
+| 64 | u32 | frequency, Hz |
+| 68 | u32 | bandwidth, Hz |
+| 72 | u8 | spreading factor |
+| 73 | u8 | payload, bytes |
+| 74 | u16 | frames of a station averaged in one update |
+| 76 | u32 | period between two frames of one station, ms |
+| 80 | f32 | correlation distance of the map errors, m |
+| 84 | f32 | noise variance of one update for a particle, dB2, with everything added that the calculation needs |
+| 88 | f32 x 2 | receiver offset: mean and standard deviation, dB |
+| 96 | f32 x 2 | body loss, dB: lowest and highest value (uniform) without a refresh walk; mean and standard deviation with one |
+| 104 | f32 | mean duration of a straight leg of a walk, s |
+| 108 | 20 bytes | zero |
+| 128 | i16 x 4 nx ny | expected RSSI without offset and body cosine, 0.01 dBm: station 1, then 2, 3, 4 |
+| then | u16 x 4 nx ny | its variance, 0.01 dB2, cut at 65535, with the part for later changes of the site added |
+| last 4 | u32 | CRC-32 (as zlib.crc32) of all bytes before it |
+
+- A grid runs row by row from y = 0, in a row from x = 0; cell (i, j) lies at x = i width / (nx - 1), y = j height / (ny - 1).
+  2,500 to 10,000 cells. An unusable station has 0 in all its cells.
+- In the default site with the preset realistic the check expects: correlation distance 2 to 150 m, noise variance 1 to 60 dB2,
+  median variance of the cells 4 to 40 dB2, offset -10 to 10 with a deviation of 2 to 10 dB, body loss from 0 to 15 at least
+  to 8 to 30 dB at most, leg 10 to 120 s.
+- The map id is the checksum as 8 lowercase hex digits. The walk recordings of stage 3 name it.
+- The receiver computes nothing that the program could have computed: it draws the particles, moves and weighs them.
+
+`field map SITE.json SCAN.csv [SCAN.csv ...] --out map.bin [--figures DIR]`: reads the scan like `field scan`. JSON: `site`, `map`
+(id), `bytes`, `cells` [nx, ny], `particles`, `usable_stations` (list of numbers), `nodes_measured`, `warnings` (those of the
+scan, and one for every station the map cannot use). Pictures `map_rssi.png` and `map_uncertainty.png`. No usable station:
+refused. `--out` may overwrite any file that starts with `LMAP`, also a damaged map or that of another site; any other existing
+file is refused. A site of 441 nodes takes at most 20 s, 100 to 10,000 particles are allowed. The noise variance is worked out
+from the scatter of the raw frames within a direction. Partial nodes count with a larger variance than whole ones:
+with 1 direction of 4, along a whole row of nodes of the default site, at least 1.08 times that of a whole row.
+
+`field simulate-live SITE.json MAP.bin [options] [--csv FILE]`: simulated walks and the live position of the virtual receiver,
+which gets nothing but the map file and the RSSI. Options: those of `simulate-scan` (`--preset`, `--seed`, ...), the group
+"Real-world effects" and `--drift-sigma`, `--facing-spread`, `--track-walks`, `--track-minutes`. The walks are those of
+`lorasim.walks.simulate_walks` with the settings of the site and these options, so they lie in the world of the scan with the
+same seed. No refresh walk. JSON: `site`, `map`, `walks`, `updates` (per walk), `interval_s`, `mean_live_m`, `p90_live_m` (from
+60 s on, as in `track`). CSV: `walk,time_s,true_x_m,true_y_m,live_x_m,live_y_m`, floats as in `lorasim.export`.
+The virtual receiver takes every number it needs from the map file (area, stations, usable stations, period, frames per
+update, particles, noise, correlation, offset, body loss, leg, both grids), and compares only the site id with the site: a file with other numbers and
+a right checksum is followed. The same command gives the same positions.
+`simulate-live` refuses a map that is damaged (checksum or size), of another version, no map at all, or of another site, each
+with its own message that names the file.
+
 ### docs/device-files.md
 Holds the plan of the site `--name example --width 20 --height 10 --spacing 10 --frames-per-direction 2`, complete, in a fenced block that
 starts with "```csv plan", and a recording for it in a block "```csv scan", which loads without a warning except for
 missing or partial nodes. Both as the program writes and accepts them. The duty after a power cut uses the words
 "line end", the section on the radio frame "cycle counter", the note about a station that moved "moved".
+From stage 2 also map.bin: the table above with every offset, and a section "Live position" with every step of the
+calculation, all its constants, and the memory it needs in kB. The section names every number it uses as the table does:
+particles, period, noise variance, correlation distance, receiver offset, body loss, straight leg, variance. The document says
+"CRC-32" and "map id". A reader who knows only the document can write a working receiver.
 
 ### Window
 `python -m lorasim window --screenshot PATH` with QT_QPA_PLATFORM=offscreen.

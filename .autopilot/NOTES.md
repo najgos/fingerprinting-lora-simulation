@@ -6,6 +6,7 @@
 - Scan time: the default grid of 5 m takes about 10 h at 1 % duty cycle; the real procedure needs a coarser grid.
 - From the plan review, simulated live error with a 4-direction scan, 12 seeds x 4 walks, without / with refresh walk:
   5000 particles 7.9 / 5.4 m, 2000 8.4 / 5.7, 1000 8.8 / 6.2, 500 9.8 / 7.0; 5000 need about 340 kB as 32-bit floats.
+- Stage 2: E2.K7 can only look for words. The reviewer of the document must write a receiver from "Live position" alone.
 - For the final report: three SX1262 facts in the document are from memory, to be compared with the datasheet.
 - Stage 1: no project test covers the resume rule (prose for firmware that does not exist); the review simulated 400 scans
   with 1138 power cuts instead, none lost a measurement.
@@ -13,3 +14,4 @@
 - Stage 1: `_check_output_file` stays in `__main__` as an alias only for the tests of a7eb699 (E0.K1).
 - Older code, for the final report: `evaluate --csv q --figures q/fig` with `q` missing writes the CSV and then fails.
 - Stage 1: `field scan --csv a --figures a/../b/fig` does the same; contrived.
+- Manager: `check-contract` also undoes a new contract that is not approved yet; before the approval run only `strays`.

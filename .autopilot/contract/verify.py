@@ -12,11 +12,13 @@ import math
 import os
 import re
 import shutil
+import struct
 import subprocess
 import sys
 import tarfile
 import tempfile
 import time
+import zlib
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
@@ -566,6 +568,385 @@ def documented(tmp):
     (tmp / "doc.csv").write_text(blocks["scan"][0], encoding="ascii", newline="\n")
     report = data("field", "scan", site, tmp / "doc.csv")
     need(report["nodes_measured"] >= 1 and not re.search(r"\bline \d", " ".join(report["warnings"])), f"{report}")
+
+
+# ----- stage 2 -----
+
+def simulated(tmp, *options, seed=1, name="world", world=("--preset", "realistic")):
+    """A site and a simulated scan of it."""
+    site, scan = tmp / f"{name}.json", tmp / f"{name}.csv"
+    good("field", "new", site, *(() if "--name" in options else ("--name", "Test site")), *options)
+    good("field", "simulate-scan", site, "--out", scan, "--seed", seed, *world)
+    return site, scan
+
+
+class MapFile:
+    """map.bin read by the table in DECISIONS.md."""
+
+    def __init__(self, path):
+        raw = self.raw = path.read_bytes()
+        need(raw[:4] == b"LMAP", f"the map starts with {raw[:4]!r}")
+        self.version, header, size, site = struct.unpack_from("<HHII", raw, 4)
+        need((self.version, header, size) == (1, 128, len(raw)), f"version, header, size: {self.version, header, size}")
+        self.site = f"{site:08x}"
+        self.area, self.stations = struct.unpack_from("<2f", raw, 16), struct.unpack_from("<8f", raw, 24)
+        self.nx, self.ny, self.usable, self.flags, self.particles = struct.unpack_from("<HHBBH", raw, 56)
+        self.radio = struct.unpack_from("<IIBBHI", raw, 64)
+        self.numbers = struct.unpack_from("<7f", raw, 80)
+        need(raw[108:128] == bytes(20), "bytes 108 to 127 are not zero")
+        n = self.nx * self.ny
+        need(min(self.nx, self.ny) >= 2 and 2500 <= n <= 10_000, f"{self.nx} x {self.ny} cells")
+        need(len(raw) == 128 + 16 * n + 4, f"{len(raw)} bytes for {self.nx} x {self.ny} cells")
+        need(struct.unpack_from("<I", raw, len(raw) - 4)[0] == zlib.crc32(raw[:-4]), "wrong checksum")
+        self.id = f"{zlib.crc32(raw[:-4]):08x}"
+        rssi, variance = struct.unpack_from(f"<{4 * n}h", raw, 128), struct.unpack_from(f"<{4 * n}H", raw, 128 + 8 * n)
+        self.rssi = [[v / 100 for v in rssi[s * n:(s + 1) * n]] for s in range(4)]
+        self.variance = [[v / 100 for v in variance[s * n:(s + 1) * n]] for s in range(4)]
+
+    def cells(self):
+        return [(i * self.area[0] / (self.nx - 1), j * self.area[1] / (self.ny - 1))
+                for j in range(self.ny) for i in range(self.nx)]
+
+    def mean_variance(self, station, inside):
+        found = [v for v, place in zip(self.variance[station], self.cells(), strict=True) if inside(*place)]
+        return sum(found) / len(found)
+
+
+def signed(raw):
+    """A map with changed bytes and a right checksum."""
+    return raw[:-4] + struct.pack("<I", zlib.crc32(raw[:-4]))
+
+
+WORLD_WALKS = ("--preset", "realistic", "--track-walks", "4", "--track-minutes", "10")
+
+
+def live_errors(path):
+    """The errors of the live position from 60 s on, sorted, from the CSV file of simulate-live."""
+    rows = table(path)
+    need(rows[0] == ["walk", "time_s", "true_x_m", "true_y_m", "live_x_m", "live_y_m"], f"columns {rows[0]}")
+    late = [[float(v) for v in r[2:]] for r in rows[1:] if float(r[1]) >= 60]
+    return sorted(math.dist(r[:2], r[2:]) for r in late)
+
+
+def live_error(path):
+    errors = live_errors(path)
+    return sum(errors) / len(errors)
+
+
+REFERENCE = """
+import csv, dataclasses, sys
+import numpy as np
+from lorasim.simulation import preset_settings
+from lorasim.tracking import Tracker
+from lorasim.walks import simulate_walks
+seed, width, height = int(sys.argv[2]), float(sys.argv[3]), float(sys.argv[4])
+a = np.array([[float(v) for v in row] for row in list(csv.reader(open(sys.argv[1])))[1:]])
+s = dataclasses.replace(preset_settings("realistic"), seed=seed, width_m=width, height_m=height, spacing_m=10.0,
+                        track_walks=4, track_minutes=10.0, refresh_gap_m=0.0)
+w = simulate_walks(s)
+corners = [(0, 0), (width, 0), (0, height), (width, height)]
+tracker = Tracker(corners, width, height, a[:, 0], a[:, 1], a[:, 2:6], a[:, 6:10])
+now, _ = tracker.locate(w.rssi, w.interval_s, 40.0, seed)
+late = w.time_s >= 60
+print(repr(float(np.hypot(now[..., 0] - w.true_x, now[..., 1] - w.true_y)[:, late].mean())))
+print(repr(float(w.true_x[0, 0])), repr(float(w.true_x[3, -1])), w.true_x.shape[1])
+"""
+
+
+def compared(tmp, seed, width, height):
+    """(error of the virtual receiver, error of the existing tracking) on the same scan and walks."""
+    corners = ("0,0", f"{width},0", f"0,{height}", f"{width},{height}")
+    options = ("--width", width, "--height", height, "--stations", *corners)
+    site, scan = simulated(tmp, *options, seed=seed, name=f"w{seed}")
+    good("field", "scan", site, scan, "--csv", tmp / f"w{seed}_nodes.csv")
+    good("field", "map", site, scan, "--out", tmp / f"w{seed}.bin")
+    scan.unlink()  # the virtual receiver has the map only
+    out = tmp / f"w{seed}_live.csv"
+    report = data("field", "simulate-live", site, tmp / f"w{seed}.bin", "--seed", seed, *WORLD_WALKS, "--csv", out)
+    live = live_error(out)
+    need(close(report["mean_live_m"], live, 1e-6), f"mean_live_m {report['mean_live_m']}, from the file {live}")
+    command = [sys.executable, "-c", REFERENCE, tmp / f"w{seed}_nodes.csv", seed, width, height]
+    r = subprocess.run([str(c) for c in command], cwd=ROOT, timeout=60, capture_output=True, encoding="utf-8",
+                       env=dict(os.environ, OPENBLAS_NUM_THREADS="1"))
+    need(r.returncode == 0, f"the existing tracking failed: {r.stderr[-300:]}")
+    lines = r.stdout.split()
+    rows = table(out)[1:]
+    need(len(rows) == 4 * int(lines[3]) and close(float(rows[0][2]), float(lines[1]), 1e-6)
+         and close(float(rows[-1][2]), float(lines[2]), 1e-6), "the walks are not those of simulate_walks")
+    # The 90th percentile, linear between the two nearest errors, and the other numbers of the report.
+    errors = live_errors(out)
+    place = 0.9 * (len(errors) - 1)
+    low = int(place)
+    p90 = errors[low] + (place - low) * (errors[min(low + 1, len(errors) - 1)] - errors[low])
+    need(close(report["p90_live_m"], p90, 1e-6) and report["walks"] == 4 and report["updates"] == int(lines[3])
+         and close(report["interval_s"], float(rows[1][1]) - float(rows[0][1]), 1e-6), f"{report}, p90 in CSV {p90}")
+    return live, float(lines[0])
+
+
+def compare_worlds(tmp, seeds, margin, width=100, height=100):
+    tmp.mkdir(exist_ok=True)
+    with ThreadPoolExecutor(4) as pool:
+        pairs = list(pool.map(lambda seed: compared(tmp, seed, width, height), seeds))
+    live, reference = (sum(p[i] for p in pairs) / len(pairs) for i in (0, 1))
+    need(live <= margin * reference,
+         f"{width} m x {height} m: mean live error {live:.2f} m, the existing tracking {reference:.2f} m")
+
+
+@criterion("E2.K1", "the site and the scan saved by stage 1 are read with the same result")
+def old_data(tmp):
+    for folder in sorted((ROOT / "tests" / "old-data").glob("stage-*")):
+        copy = shutil.copytree(folder, tmp / folder.name)
+        expected = (copy / "expected.txt").read_text(encoding="utf-8")
+        head, _, rest = expected.partition("field scan site.json scan.csv --json\n")
+        report, _, rows = rest.partition("\n\nfield scan site.json scan.csv --csv\n")
+        need(head and rows, f"{folder.name}/expected.txt was changed")
+        same(json.loads(report), data("field", "scan", copy / "site.json", copy / "scan.csv", "--csv", tmp / "map.csv"))
+        new = table(tmp / "map.csv")
+        old = [line.split(",") for line in rows.splitlines()]
+        need(new[0] == old[0] and len(new) == 14, f"{len(new) - 1} nodes, columns {new[0]}")
+        same([[float(v) for v in r] for r in old[1:]], [[float(v) for v in r] for r in new[1:]], "map")
+    need((tmp / "stage-1").is_dir(), "tests/old-data/stage-1 is missing")
+
+
+@criterion("E2.K2", "field map writes the documented file, and in a world without noise its RSSI is right")
+def map_file(tmp):
+    options = ("--width", "120", "--height", "60", "--stations", "0,0", "120,5", "0,60", "115,60", "--sf", "8")
+    site, scan = simulated(tmp, *options, world=("--preset", "free-space"))
+    out = tmp / "map.bin"
+    report = data("field", "map", site, scan, "--out", out)
+    m = MapFile(out)
+    need(report["map"] == m.id and report["site"] == m.site and report["bytes"] == len(m.raw)
+         and report["cells"] == [m.nx, m.ny] and report["particles"] == m.particles, f"{report}")
+    need(report["usable_stations"] == [1, 2, 3, 4] and m.usable == 15 and m.flags == 0, f"{report}, bits {m.usable}")
+    need(f"#site,{m.site}" in scan.read_text(encoding="ascii").splitlines(), "map and scan differ in the site id")
+    same([120.0, 60.0, 0.0, 0.0, 120.0, 5.0, 0.0, 60.0, 115.0, 60.0], [*m.area, *m.stations], "area and stations")
+    # SF8, 125 kHz, 10 bytes: 8 + ceil((80 - 32 + 28 + 16) / 32) x 5 = 23 symbols, with the preamble 35.25 symbols of
+    # 2.048 ms = 72.192 ms; at 1 % one frame every 7219.2 ms, rounded up, so one frame makes an update.
+    need(m.radio == (868100000, 125000, 8, 10, 1, 7220), f"radio {m.radio}")
+    need(100 <= m.particles <= 10_000, f"{m.particles} particles")
+    need(all(math.isfinite(v) and v >= 0 for v in m.numbers) and m.numbers[0] > 0 and m.numbers[1] > 0, f"{m.numbers}")
+    # Free space at 868.1 MHz: 20 log10(d) + 31.22 dB, d with 0.8 m between the antenna heights; 13 dBm + 6 dBi.
+    for s in range(4):
+        x, y = m.stations[2 * s:2 * s + 2]
+        wrong = [abs(rssi - (19 - 31.22 - 10 * math.log10((cx - x) ** 2 + (cy - y) ** 2 + 0.64)))
+                 for rssi, (cx, cy) in zip(m.rssi[s], m.cells(), strict=True) if math.dist((cx, cy), (x, y)) >= 10]
+        need(sum(wrong) / len(wrong) <= 1.0 and max(wrong) <= 3.0,
+             f"station {s + 1}: RSSI wrong by {sum(wrong) / len(wrong):.2f} dB on average, {max(wrong):.2f} dB at most")
+    good("field", "map", site, scan, "--out", tmp / "again.bin")
+    need((tmp / "again.bin").read_bytes() == m.raw, "the same scan gives another map")
+    good("field", "map", site, scan, "--out", out, "--figures", tmp / "figures")
+    need(is_png(tmp / "figures" / "map_rssi.png") and is_png(tmp / "figures" / "map_uncertainty.png"), "no pictures")
+    # Every frame 3 dB up or down in turn: the means stay, one frame then scatters by 9 dB2 (12 with n - 1) more.
+    even, even_scan = simulated(tmp, "--frames-per-direction", "4", name="even", world=("--preset", "free-space"))
+    lines = []
+    for line in even_scan.read_text(encoding="ascii").splitlines():
+        cells = line.split(",")
+        if len(cells) == 6 and cells[4] and cells[0].isdigit():
+            cells[4] = str(float(cells[4]) + (3 if int(cells[3]) % 2 else -3))
+        lines.append(",".join(cells))
+    loud = tmp / "loud.csv"
+    loud.write_text("\n".join(lines) + "\n", encoding="ascii", newline="\n")
+    noise = []
+    for path in (even_scan, loud):
+        good("field", "map", even, path, "--out", tmp / "noise.bin")
+        noise.append(MapFile(tmp / "noise.bin").numbers[1])
+    need(5 <= noise[1] - noise[0] <= 25, f"noise {noise[0]:.2f} dB2, with 9 dB2 more scatter {noise[1]:.2f} dB2")
+    # The largest grid in time: 441 nodes.
+    big, big_scan = simulated(tmp, "--spacing", "5", name="big")
+    begin = time.monotonic()
+    good("field", "map", big, big_scan, "--out", tmp / "big.bin")
+    need(time.monotonic() - begin <= 20, f"the map of 441 nodes took {time.monotonic() - begin:.0f} s")
+    MapFile(tmp / "big.bin")
+
+
+@criterion("E2.K3", "the map is honest about missing, partial and silent data")
+def doubtful_data(tmp):
+    site, scan = simulated(tmp)
+    lines = scan.read_text(encoding="ascii").splitlines()
+    nodes = {str(n) for n in range(56, 67)}  # the line y = 50 of the 10 m grid, 11 nodes
+
+    def variant(name, keep):
+        path = tmp / f"{name}.csv"
+        rows = [line for line in lines if line.startswith(("#", "node")) or keep(*line.split(",")[:3])]
+        path.write_text("\n".join(rows) + "\n", encoding="ascii", newline="\n")
+        report = data("field", "map", site, path, "--out", tmp / f"{name}.bin")
+        return report, MapFile(tmp / f"{name}.bin")
+
+    def near(x, y):
+        return abs(y - 50) <= 2
+
+    _, whole = variant("whole", lambda n, d, s: True)
+    report, missing = variant("missing", lambda n, d, s: n not in nodes)
+    need(any("nodes 56, 57" in w for w in report["warnings"]), f"missing nodes not named: {report['warnings']}")
+    _, partial = variant("partial", lambda n, d, s: n not in nodes or d == "1")
+    # Within one map: the variance near the line y = 50 divided by that near the whole line y = 20.
+    def ratio(m):
+        beside = sum(m.mean_variance(s, lambda x, y: abs(y - 20) <= 2) for s in range(4))
+        return sum(m.mean_variance(s, near) for s in range(4)) / beside
+
+    ratios = [ratio(m) for m in (whole, partial, missing)]
+    need(ratios[0] <= 1.05 and ratios[1] >= 1.08 and ratios[2] >= 1.15, f"variance whole, partial, missing: {ratios}")
+    report, dead = variant("dead", lambda n, d, s: s != "3")
+    need(dead.usable == 0b1011 and report["usable_stations"] == [1, 2, 4], f"station 3 is dead: bits {dead.usable}")
+    need(set(dead.rssi[2]) == {0} and set(dead.variance[2]) == {0}, "an unusable station has numbers in its cells")
+    need(any("station 3" in w for w in report["warnings"]), f"no warning about station 3: {report['warnings']}")
+    # Silence: stations off at nodes 3 and 4, and a silent repeat of node 1, direction 1.
+    small, _, small_id = new_site(tmp, *SMALL_SITE, name="small")
+    silent = [(n, d, 2, {}) for n in (3, 4) for d in range(1, 5)]
+    path = write_scan(tmp / "silent.csv", small_id, *full_node(1), *full_node(2), *silent, *full_node(5), *full_node(6),
+                      (1, 1, 2, {}))
+    report = data("field", "scan", small, path, "--csv", tmp / "silent_map.csv")
+    found = scan_map(tmp / "silent_map.csv")
+    node_row(found, (0.0, 0.0), [-70] * 4, [8] * 4)
+    node_row(found, (20.0, 0.0), [-140] * 4, [0] * 4)
+    need(report["warnings"] and any("no station heard: nodes 3, 4" in w for w in report["warnings"])
+         and report["nodes_measured"] == 6, f"{report}")
+    good("field", "map", small, path, "--out", tmp / "silent.bin")
+    m = MapFile(tmp / "silent.bin")
+    need(all(-75 <= v <= -65 for grid in m.rssi for v in grid), "a silent node pulls the expected RSSI down")
+    # The same file twice, and a byte order mark in the scan and in the site file.
+    twice = data("field", "scan", small, path, path)
+    need(any("silent.csv: given twice" in w for w in twice["warnings"]), f"a file twice: {twice['warnings']}")
+    need(twice["frames_received"] == report["frames_received"], f"a file given twice counts twice: {twice}")
+    marked, marked_site = tmp / "marked.csv", tmp / "marked.json"
+    marked.write_bytes(b"\xef\xbb\xbf" + path.read_bytes())
+    marked_site.write_bytes(b"\xef\xbb\xbf" + small.read_bytes())
+    same({**report, "warnings": 0}, {**data("field", "scan", marked_site, marked), "warnings": 0}, "byte order mark")
+    nothing = write_scan(tmp / "nothing.csv", small_id, (1, 1, 2, {}))
+    r = program("field", "map", small, nothing, "--out", tmp / "nothing.bin")
+    need(r.returncode == 2 and r.stderr.startswith("error: ") and not (tmp / "nothing.bin").exists(),
+         f"a scan without any frame: {r.returncode}, {r.stderr!r}")
+
+
+@criterion("E2.K4", "the virtual receiver follows walks from the map file alone")
+def follows_walks(tmp):
+    compare_worlds(tmp, (1, 2, 3), 1.25)
+    compare_worlds(tmp / "wide", (1, 2, 3), 1.25, width=120, height=60)
+    m = MapFile(tmp / "w1.bin")
+    n = 2 * m.nx * m.ny
+    grids = [m.raw[128 + i * n:128 + (i + 1) * n] for i in range(8)]
+    correlation, noise, offset, spread, low, high, leg = m.numbers
+    # Plausible values in the units of the table: a map and a receiver with the same wrong unit agree with each other.
+    middle = sorted(v for grid in m.variance for v in grid)[2 * m.nx * m.ny]
+    for name, value, least, most in (
+            ("correlation distance, m", correlation, 2, 150), ("noise variance, dB2", noise, 1, 60),
+            ("median variance of a cell, dB2", middle, 4, 40), ("receiver offset, dB", offset, -10, 10),
+            ("its deviation, dB", spread, 2, 10), ("least body loss, dB", low, 0, 15),
+            ("largest body loss, dB", high, 8, 30), ("leg, s", leg, 10, 120)):
+        need(least <= value <= most, f"{name}: {value:.4g} in the file, plausible {least} to {most}")
+    variances = struct.unpack(f"<{2 * n}H", b"".join(grids[4:]))
+    more = struct.pack(f"<{2 * n}H", *(min(65535, 10 * v) for v in variances))
+    turned = [v for s in (3, 2, 1, 0) for v in m.stations[2 * s:2 * s + 2]]
+    # What is wrong in the file: (offset, bytes, how many times the error has to grow; None: any change).
+    wrong = {
+        "RSSI of stations 1 and 4 exchanged": (128, grids[3] + grids[1] + grids[2] + grids[0], 1.5),
+        "variances x 10": (128 + 4 * n, more, 1.1),
+        "variance the same in all cells": (128 + 4 * n, struct.pack("<H", round(100 * middle)) * 2 * n, None),
+        "station positions reversed": (24, struct.pack("<8f", *turned), 1.2),
+        "period / 10": (76, struct.pack("<I", m.radio[5] // 10), 1.5),
+        "noise x 100": (84, struct.pack("<f", 100 * noise), 1.1),
+        "receiver offset 15 dB": (88, struct.pack("<2f", 15, 1), 1.5),
+        "body loss 40 dB": (96, struct.pack("<2f", 40, 40), 1.5),
+        "half the width": (16, struct.pack("<f", m.area[0] / 2), 1.5),
+        "frames per update x 10": (74, struct.pack("<H", 10 * m.radio[4]), 1.3),
+        "station 4 not usable": (60, bytes([0b0111]), None),
+        "correlation x 100": (80, struct.pack("<f", 100 * correlation), None),
+        "leg 1 s": (104, struct.pack("<f", 1), None),
+        "100 particles": (62, struct.pack("<H", 100), None),
+    }
+    right = live_error(tmp / "w1_live.csv")
+
+    def led_astray(item):
+        name, (offset, new, times) = item
+        stem = re.sub(r"\W+", "_", name)
+        path, out = tmp / f"{stem}.bin", tmp / f"{stem}.csv"
+        path.write_bytes(signed(m.raw[:offset] + new + m.raw[offset + len(new):]))
+        good("field", "simulate-live", tmp / "w1.json", path, "--seed", 1, *WORLD_WALKS, "--csv", out)
+        need(out.read_bytes() != (tmp / "w1_live.csv").read_bytes(), f"{name}: the same positions")
+        error = live_error(out)
+        need(times is None or error >= times * right, f"{name}: error {error:.1f} m, right {right:.1f} m")
+
+    with ThreadPoolExecutor(4) as pool:
+        list(pool.map(led_astray, wrong.items()))
+    again = tmp / "again.csv"
+    good("field", "simulate-live", tmp / "w1.json", tmp / "w1.bin", "--seed", 1, *WORLD_WALKS, "--csv", again)
+    need(again.read_bytes() == (tmp / "w1_live.csv").read_bytes(), "the same command gives other positions")
+
+
+@criterion("E2.K5", "in 12 worlds the live error is at most 10 % above the existing tracking", slow=True)
+def as_good_as_before(tmp):
+    compare_worlds(tmp, range(1, 13), 1.10)
+
+
+@criterion("E2.K6", "wrong maps are refused, inputs are not overwritten, corrected stations give another map id")
+def refused_map(tmp):
+    site, scan = simulated(tmp, "--spacing", "20")
+    path = tmp / "map.bin"
+    report = data("field", "map", site, scan, "--out", path)
+    raw = path.read_bytes()
+    middle = len(raw) // 2
+    other_site, other_scan = simulated(tmp, "--spacing", "20", "--name", "Other", name="other")
+    good("field", "map", other_site, other_scan, "--out", tmp / "foreign.bin")
+    cases = {"damaged": raw[:middle] + bytes([raw[middle] ^ 1]) + raw[middle + 1:], "cut": raw[:-100], "empty": b"",
+             "longer": raw + b"\0", "version": signed(raw[:4] + b"\2\0" + raw[6:]), "text": scan.read_bytes(),
+             "foreign": (tmp / "foreign.bin").read_bytes()}
+    messages = {}
+    for name, content in cases.items():
+        bad, out = tmp / f"bad_{name}.bin", tmp / f"{name}_out.csv"
+        bad.write_bytes(content)
+        r = program("field", "simulate-live", site, bad, "--csv", out, "--track-walks", "1")
+        need(r.returncode == 2 and r.stderr.startswith("error: ") and "Traceback" not in r.stderr
+             and bad.name in r.stderr,
+             f"{name}: exit code {r.returncode}, {r.stderr.strip()[-200:]!r}")
+        need(not out.exists(), f"{name}: something was written")
+        messages[name] = r.stderr.replace(bad.name, "")
+    need("version" in messages["version"].lower() and "site" in messages["foreign"].lower(), f"unclear: {messages}")
+    need(len({messages[k] for k in ("damaged", "version", "text", "foreign")}) == 4, f"a message twice: {messages}")
+    kept = {p: p.read_bytes() for p in (site, scan, path)}
+    commands = [("map", site, scan, "--out", site), ("map", site, scan, "--out", scan),
+                ("simulate-live", site, path, "--csv", path), ("simulate-live", site, path, "--csv", site)]
+    foreign_file = tmp / "letter.txt"
+    foreign_file.write_text("Dear diary")
+    kept[foreign_file] = foreign_file.read_bytes()
+    commands.append(("map", site, scan, "--out", foreign_file))
+    for command in commands:
+        r = program("field", *command)
+        need(r.returncode == 2 and all(p.read_bytes() == b for p, b in kept.items()),
+             f"'field {command[0]} {command[-2]}' may overwrite {Path(command[-1]).name}")
+    good("field", "map", site, scan, "--out", path)  # an old map may be replaced
+    fixed = tmp / "fixed.json"
+    good("field", "new", fixed, "--name", "Test site", "--spacing", "20",
+         "--stations", "0,0", "100,0", "0,100", "95,100")
+    corrected = data("field", "map", fixed, scan, "--out", tmp / "fixed.bin")
+    need(corrected["site"] == report["site"] and corrected["map"] != report["map"],
+         "a corrected station must change the map id")
+    same([95.0, 100.0], list(MapFile(tmp / "fixed.bin").stations[6:8]), "corrected station")
+
+
+@criterion("E2.K7", "docs/device-files.md describes the map and the live calculation")
+def documented_map(tmp):
+    text = (ROOT / "docs" / "device-files.md").read_text(encoding="utf-8")
+    tables = [t for t in re.findall(r"(?:^\|.*\n)+", text, re.M) if re.search(r"^\| *0 *\|.*LMAP", t, re.M)]
+    need(len(tables) == 1, f"{len(tables)} tables with a row at offset 0 that says LMAP")
+    rows = {int(offset): kind for offset, kind in re.findall(r"^\| *(\d+) *\| *([^|]+?) *\|", tables[0], re.M)}
+    expected = {0: "char", 4: "u16", 6: "u16", 8: "u32", 12: "u32", 16: "f32", 24: "f32", 56: "u16", 60: "u8", 61: "u8",
+                62: "u16", 64: "u32", 68: "u32", 72: "u8", 73: "u8", 74: "u16", 76: "u32", 80: "f32", 84: "f32",
+                88: "f32", 96: "f32", 104: "f32", 128: "i16"}
+    wrong = [offset for offset, kind in expected.items() if not rows.get(offset, "").startswith(kind)]
+    need(not wrong, f"the table of map.bin has no or another type at offset {wrong}")
+    for word in ("CRC-32", "map id"):
+        need(word in text, f"the document does not say anything about: {word}")
+    start = re.search(r"^(#+) Live position.*\n", text, re.M)
+    need(start, "no section 'Live position'")
+    rest = text[start.end():]
+    # The end of the section: the next heading of its level, but not a comment in a fenced block.
+    hidden = re.sub(r"^```.*?^```", lambda block: re.sub(r"[^\n]", " ", block[0]), rest, flags=re.M | re.S)
+    end = re.search(rf"^#{{1,{len(start[1])}}} ", hidden, re.M)
+    section = " ".join(rest[:end.start() if end else None].split())
+    need(re.search(r"\d\s*[kK]B", section), "'Live position' does not give the memory in kB")
+    for word in ("particles", "period", "noise variance", "correlation distance", "receiver offset", "body loss",
+                 "straight leg", "variance"):
+        need(word in section, f"'Live position' does not say anything about: {word}")
 
 
 def record():
