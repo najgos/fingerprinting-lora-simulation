@@ -52,9 +52,28 @@ scan, because the existing guess assumes a scan in random directions. First task
 For the user to check: whether the pictures of the map and its uncertainty are readable.
 
 ## Stage 3: walks
-Routes with checkpoints. The program reads the recording of a refresh walk and writes a corrected device map; it reads
-the recording of the actual walk, which names the map id it was made with, and gives the route live and corrected
-afterwards, the errors in metres, pictures and a CSV file. The virtual receiver records both kinds of walks.
+The program writes routes with numbered checkpoints for the receiver. The person walks a route and presses the button at every
+checkpoint; the receiver records the raw frames, the presses and its live positions. The program reads the recording and
+gives the route live and corrected afterwards, with the errors in metres, pictures and a CSV file. The recording of a walk along
+known lines before the actual walk (refresh walk) corrects the device map. The virtual receiver records both.
+- E3.K1 The files saved by stages 1 and 2 are read with the same result, the device map included.
+- E3.K2 `field route` writes the checkpoints given, or the lines of a refresh walk. `field simulate-walk` records a walk along
+  a route in the documented form: frames, button presses at the checkpoints, live positions when a map is given, an end.
+- E3.K3 `field walk` gives, for a hand-written recording, the known positions and the live errors worked out by hand. A
+  checkpoint not pressed, a press taken back, a pause, a cut last line and faulty rows are handled as documented and named; nothing
+  is guessed. The corrected route uses neither the presses nor the live positions.
+- E3.K4 `field map --refresh` finds the offset of the receiver and the body loss, and corrects the map where the site has
+  changed. The corrected map is marked as such and has another map id.
+- E3.K5 (slow) In 12 worlds with 2 walks each: with a refresh walk the mean live error and the mean error corrected
+  afterwards are at most 10 % above those of the existing tracking on the same recordings (about 7 and 5 m with the preset
+  realistic), and the corrected route is at least 10 % better than the live one.
+- E3.K6 Recordings of another site or kind, without any usable data, and maps with another timing are refused with a clear message; a
+  recording made with another map is read with a warning. No command overwrites its inputs or any recording.
+- E3.K7 `docs/device-files.md` describes route.csv and walk.csv with the duties of the receiver; its examples are what
+  the program writes and accepts.
+
+For the user to check: whether a route with a button press at every checkpoint is practical; whether the picture of the
+route (known, live, corrected) is readable.
 
 ## Stage 4: window
 A tab with the whole path: site, plan, scan, map, refresh walk, walk, with the reports and pictures. README with the
@@ -62,7 +81,4 @@ instructions for the field, and without the sentence that the program reads no r
 to the last step with the virtual receiver. After the user accepts the result, `.autopilot/` is removed.
 
 ## Open questions
-- How many particles does the live position need, and can the receiver afford them in memory and in computing time per
-  update (2 to 4 s)? | before the live calculation of stage 2 is fixed | first task of stage 2: measures the error with
-  500 to 5000 particles and counts memory and operations; the check of stage 2 assumes no number. The computing time on
-  the chip itself can only be measured with the firmware
+none

@@ -7,9 +7,11 @@
 """
 import argparse
 import csv
+import itertools
 import json
 import math
 import os
+import random
 import re
 import shutil
 import struct
@@ -836,12 +838,14 @@ def follows_walks(tmp):
         need(least <= value <= most, f"{name}: {value:.4g} in the file, plausible {least} to {most}")
     variances = struct.unpack(f"<{2 * n}H", b"".join(grids[4:]))
     more = struct.pack(f"<{2 * n}H", *(min(65535, 10 * v) for v in variances))
+    half = n // 2  # cells
+    in_order = [v for s in range(4) for v in sorted(variances[s * half:(s + 1) * half])]
     turned = [v for s in (3, 2, 1, 0) for v in m.stations[2 * s:2 * s + 2]]
     # What is wrong in the file: (offset, bytes, how many times the error has to grow; None: any change).
     wrong = {
         "RSSI of stations 1 and 4 exchanged": (128, grids[3] + grids[1] + grids[2] + grids[0], 1.5),
         "variances x 10": (128 + 4 * n, more, 1.1),
-        "variance the same in all cells": (128 + 4 * n, struct.pack("<H", round(100 * middle)) * 2 * n, None),
+        "variances of every station sorted": (128 + 4 * n, struct.pack(f"<{2 * n}H", *in_order), None),
         "station positions reversed": (24, struct.pack("<8f", *turned), 1.2),
         "period / 10": (76, struct.pack("<I", m.radio[5] // 10), 1.5),
         "noise x 100": (84, struct.pack("<f", 100 * noise), 1.1),
@@ -947,6 +951,533 @@ def documented_map(tmp):
     for word in ("particles", "period", "noise variance", "correlation distance", "receiver offset", "body loss",
                  "straight leg", "variance"):
         need(word in section, f"'Live position' does not say anything about: {word}")
+
+
+# ----- stage 3 -----
+
+WALK_COLUMNS = "time_ms,event,number,x_m,y_m,rssi_dbm,snr_db"
+
+
+class WalkFile:
+    """walk.csv read by its description in DECISIONS.md; only for files without faults."""
+
+    def __init__(self, path):
+        raw = path.read_bytes()
+        need(b"\r" not in raw and raw.endswith(b"\n"), f"{path.name}: CRLF, or no line end at the end")
+        lines = raw.decode("ascii").splitlines()
+        need(lines[0] == "#lorasim-walk,1" and lines[5] == WALK_COLUMNS, f"{path.name} begins with {lines[:6]}")
+        head = dict(line[1:].split(",") for line in lines[1:5])
+        need(list(head) == ["site", "map", "period", "update"], f"{path.name}: the header names {list(head)}")
+        self.site, self.map, self.period, self.per_update = head["site"], head["map"], int(head["period"]), int(
+            head["update"])
+        rows = [line.split(",") for line in lines[6:]]
+        need(all(len(r) == 7 for r in rows) and rows[-1][1:] == ["end", "", "", "", "", ""], f"{path.name}: rows")
+        self.end_ms = int(rows[-1][0])
+        kinds = {kind: [r for r in rows[:-1] if r[1] == kind] for kind in ("frame", "point", "live")}
+        need(sum(map(len, kinds.values())) == len(rows) - 1, f"{path.name}: unknown events")
+        need(all(r[5] == r[6] == "" for r in kinds["point"] + kinds["live"])
+             and all(r[3] == r[4] == "" for r in kinds["frame"]), f"{path.name}: cells that must be empty are not")
+        self.frames = [(int(r[0]), int(r[2]), float(r[5])) for r in kinds["frame"]]
+        self.presses = sorted((int(r[0]), int(r[2]), float(r[3]), float(r[4])) for r in kinds["point"])
+        self.update_ms = self.period * self.per_update
+        self.live = {}
+        for r in kinds["live"]:
+            need(int(r[0]) % self.update_ms == 0, f"{path.name}: a live row at {r[0]} ms")
+            self.live[int(r[0]) // self.update_ms - 1] = float(r[3]), float(r[4])
+        need(len(self.live) == len(kinds["live"]), f"{path.name}: two live rows of one update")
+        cells = {(ms // self.period, station) for ms, station, _ in self.frames}
+        need(len(cells) == len(self.frames) and {s for _, s in cells} <= {1, 2, 3, 4}, f"{path.name}: frames twice")
+        self.updates = self.end_ms // self.update_ms
+
+    def rssi(self):
+        """Per update and station the mean RSSI, None for no frame."""
+        found = [[[] for _ in range(4)] for _ in range(self.updates)]
+        for ms, station, rssi in self.frames:
+            if ms // self.update_ms < self.updates:
+                found[ms // self.update_ms][station - 1].append(rssi)
+        return [[sum(v) / len(v) if v else None for v in update] for update in found]
+
+    def known(self, ms):
+        """(x, y, direction or None while standing), or None."""
+        for (t1, n1, x1, y1), (t2, n2, x2, y2) in itertools.pairwise(self.presses):
+            if t1 <= ms <= t2 and t1 < t2:
+                if n1 == n2:
+                    return x1, y1, None
+                share = (ms - t1) / (t2 - t1)
+                return (x1 + share * (x2 - x1), y1 + share * (y2 - y1), math.atan2(y2 - y1, x2 - x1)
+                        ) if n2 == n1 + 1 else None
+        return None
+
+    def middles(self):
+        return [(k + 0.5) * self.update_ms for k in range(self.updates)]
+
+
+def route_file(tmp, site, name, *points):
+    path = tmp / f"{name}.csv"
+    good("field", "route", site, "--out", path, "--points", *(f"{x},{y}" for x, y in points))
+    return path
+
+
+def mean(values):
+    values = list(values)
+    return sum(values) / len(values)
+
+
+def percentile_90(values):
+    values = sorted(values)
+    place = 0.9 * (len(values) - 1)
+    low = int(place)
+    return values[low] + (place - low) * (values[min(low + 1, len(values) - 1)] - values[low])
+
+
+def walk_table(path):
+    """Rows of the CSV of field walk: numbers, None for an empty cell."""
+    rows = table(path)
+    need(rows[0] == ["time_s", "known_x_m", "known_y_m", "live_x_m", "live_y_m", "corrected_x_m", "corrected_y_m"],
+         f"columns {rows[0]}")
+    return [[float(v) if v else None for v in r] for r in rows[1:]]
+
+
+@criterion("E3.K1", "the files saved by stages 1 and 2 are read with the same result, the map included")
+def earlier_files(tmp):
+    old_data(tmp)
+    folder = shutil.copytree(ROOT / "tests" / "old-data" / "stage-2", tmp / "map-2")
+    site, old_map = folder / "site.json", folder / "map.bin"
+    expected = json.loads((folder / "expected-map.txt").read_text(encoding="utf-8").partition("\n")[2])
+    m = MapFile(old_map)
+    need(m.id == expected["field map --json"]["map"] == "dd70c903", f"the old map was changed: {m.id}")
+    need(data("field", "simulate-live", site, old_map, "--track-walks", "1", "--track-minutes", "2")["map"] == m.id,
+         "simulate-live names another map")
+    route, walk = route_file(tmp, site, "route", (0, 0), (40, 0), (40, 20), (0, 20)), tmp / "walk.csv"
+    good("field", "simulate-walk", site, route, "--map", old_map, "--out", walk, "--preset", "realistic")
+    report = data("field", "walk", site, old_map, walk)
+    need(report["map"] == report["recorded_with"] == m.id and report["mean_corrected_m"] < 20, f"{report}")
+
+
+@criterion("E3.K2", "routes and the recordings of the virtual receiver have the documented form")
+def routes(tmp):
+    site, scan = simulated(tmp)
+    route = tmp / "route.csv"
+    places = [(0, 0), (60.5, 0), (60.5, 80), (10, 40), (50, 40), (50, 90), (5, 90), (5, 50), (55, 50), (90, 20),
+              (40, 20), (90, 90)]
+    report = data("field", "route", site, "--out", route, "--points", *(f"{x},{y}" for x, y in places))
+    kind = ("--preset", "realistic")
+    site_line = scan.read_text(encoding="ascii").splitlines()[1]
+    need(route.read_bytes().decode("ascii").split("\n") == [
+        "#lorasim-route,1", site_line, "point,x_m,y_m",
+        *(f"{n},{x:.1f},{y:.1f}" for n, (x, y) in enumerate(places, 1)), ""],
+        f"the route is {route.read_text(encoding='ascii')!r}")
+    length = sum(math.dist(a, b) for a, b in itertools.pairwise(places))
+    need(report["points"] == 12 and close(report["length_m"], length, 1e-3)
+         and close(report["walking_time_s"], length, 1e-3) and report["warnings"] == [], f"{report}")
+    lines = data("field", "route", site, "--out", tmp / "lines.csv", "--lines", "20")
+    rows = [[float(v) for v in r] for r in table_after(tmp / "lines.csv", 3)]
+    corners = [(x, y) for i, y in enumerate((10, 30, 50, 70, 90)) for x in ((0, 100) if i % 2 == 0 else (100, 0))]
+    same([[n, *c] for n, c in enumerate(corners, 1)], rows, "lines")
+    need(lines["points"] == 10 and close(lines["length_m"], 580, 1e-3), f"{lines}")
+    for wrong in (("0,0",), ("0,0", "101,0"), ("0,0", "0,0"), ("0,0", "nan,5"), ("0,0", "5")):
+        r = program("field", "route", site, "--out", tmp / "no.csv", "--points", *wrong)
+        need(r.returncode == 2 and "Traceback" not in r.stderr and not (tmp / "no.csv").exists(), f"--points {wrong}")
+
+    good("field", "map", site, scan, "--out", tmp / "map.bin")
+    map_id = MapFile(tmp / "map.bin").id
+    paused = 0
+    for number in (1, 2, 3, 4):
+        out = tmp / f"walk{number}.csv"
+        report = data("field", "simulate-walk", site, route, "--out", out, "--map", tmp / "map.bin",
+                      "--walk", number, *kind)
+        w = WalkFile(out)
+        need(f"#site,{w.site}" == site_line and w.map == report["map"] == map_id
+             and (w.period, w.per_update) == (4122, 1),
+             f"header of the walk: {w.site}, {w.map}, {w.period}, {w.per_update}")
+        need(close(report["duration_s"], w.end_ms / 1000, 1e-6), f"{report}, the end is at {w.end_ms} ms")
+        need([n for n, _ in itertools.groupby(p[1] for p in w.presses)] == list(range(1, 13)),
+             f"presses {w.presses}")
+        need(all(math.dist(p[2:], places[p[1] - 1]) < 1e-9 for p in w.presses), f"places of the presses {w.presses}")
+        for (t1, n1, *p1), (t2, n2, *p2) in itertools.pairwise(w.presses):
+            seconds = (t2 - t1) / 1000
+            need(4.9 <= seconds <= 30.1 if n1 == n2 else 0.59 <= math.dist(p1, p2) / seconds <= 1.41,
+                 f"{seconds} s from checkpoint {n1} to {n2}, {math.dist(p1, p2):.1f} m")
+            paused += n1 == n2
+        need(len(w.frames) >= 3.2 * w.updates and set(w.live) == set(range(w.updates)), "frames or live rows missing")
+    need(2 <= paused <= 28, f"{paused} pauses at 40 checkpoints, about 12 expected")
+    first = (tmp / "walk1.csv").read_bytes()
+    need(first != (tmp / "walk2.csv").read_bytes(), "--walk changes nothing")
+    good("field", "simulate-walk", site, route, "--out", tmp / "again.csv", "--map", tmp / "map.bin", *kind)
+    need((tmp / "again.csv").read_bytes() == first, "the same command gives another recording")
+    report = data("field", "simulate-walk", site, route, "--out", tmp / "bare.csv", "--preset", "realistic")
+    bare = WalkFile(tmp / "bare.csv")
+    need(bare.map == "none" and report["map"] is None and not bare.live, "a walk without a map")
+    need(bare.frames == WalkFile(tmp / "walk1.csv").frames, "the map changes the frames received")
+    for option in (("--drift-sigma", "0"), ("--facing-spread", "0"), ("--body-loss", "0"), ("--seed", "2")):
+        good("field", "simulate-walk", site, route, "--out", tmp / f"other{option[0]}.csv", *kind, *option)
+        need(WalkFile(tmp / f"other{option[0]}.csv").frames != bare.frames, f"{option[0]} changes nothing")
+    # Another sub-band: 10 % duty cycle, several frames in one update.
+    fast, fast_scan = simulated(tmp, "--sub-band", "869.4-869.65", name="fast")
+    good("field", "map", fast, fast_scan, "--out", tmp / "fast.bin")
+    fast_route = route_file(tmp, fast, "fast_route", *places)
+    good("field", "simulate-walk", fast, fast_route, "--out", tmp / "fast_walk.csv", "--map", tmp / "fast.bin")
+    w = WalkFile(tmp / "fast_walk.csv")
+    m = MapFile(tmp / "fast.bin")
+    need((w.period, w.per_update) == (m.radio[5], m.radio[4]) and w.per_update > 1, f"{w.period}, {w.per_update}")
+    report = data("field", "walk", fast, tmp / "fast.bin", tmp / "fast_walk.csv", "--csv", tmp / "fast_out.csv")
+    need(report["updates"] == w.updates and close(report["interval_s"], w.update_ms / 1000, 1e-9)
+         and report["mean_corrected_m"] <= 8, f"{report}")
+    for k, (row, ms) in enumerate(zip(walk_table(tmp / "fast_out.csv"), w.middles(), strict=True)):
+        place = w.known(ms)
+        need(close(row[0], ms / 1000, 1e-3) and (None not in row[1:3] and math.dist(row[1:3], place[:2]) < 2e-3 if place
+                                                 else row[1:3] == [None, None]), f"update {k}: {row[:3]}, not {place}")
+
+
+def table_after(path, header_lines):
+    return [line.split(",") for line in path.read_text(encoding="ascii").splitlines()[header_lines:]]
+
+
+P_MS = 4122  # the period of the default radio settings; one frame makes an update
+
+
+def hand_walk(site_id, map_id):
+    """Rows of a walk of 41 updates, and the places of the person. Speed 80 m in 20 cycles, a pause of 4 cycles,
+    checkpoint 3 not pressed, 20 m in 8 cycles."""
+    stations = [(0, 0), (100, 0), (0, 20), (100, 20)]
+    presses = [(0, 1, 0, 10), (20, 2, 80, 10), (24, 2, 80, 10), (32, 4, 80, 20), (40, 5, 60, 20)]
+    known = {k: (80 * (k + 0.5) / 20, 10) for k in range(20)} | {k: (80, 10) for k in range(20, 24)}
+    known |= {k: (80 - 20 * (k - 32 + 0.5) / 8, 20) for k in range(32, 40)}
+    rows = [f"{c * P_MS},point,{n},{x}.0,{y}.0,," for c, n, x, y in presses]
+    for k in range(41):
+        x, y = known.get(k, (80, 15) if k < 32 else (60, 20))
+        for s, place in enumerate(stations, 1):
+            rssi = 19 - 31.22 - 10 * math.log10(math.dist((x, y), place) ** 2 + 0.64)
+            rows.append(f"{k * P_MS + 900 * s},frame,{s},,,{rssi:.1f},9.5")
+        if k < 20:  # 5 m beside the known position, 10 m in update 19
+            dx, dy = (3, 4) if k < 19 else (-6, 8)
+            rows.append(f"{(k + 1) * P_MS},live,4,{x + dx:.3f},{y + dy:.3f},,")
+    rows.sort(key=lambda row: int(row.split(",")[0]))
+    head = ["#lorasim-walk,1", f"#site,{site_id}", f"#map,{map_id}", f"#period,{P_MS}", "#update,1", WALK_COLUMNS]
+    return head, rows, f"{41 * P_MS + 100},end,,,,,", known
+
+
+@criterion("E3.K3", "a hand-written recording gives the positions and errors worked out by hand")
+def hand_written_walk(tmp):
+    options = ("--width", "100", "--height", "20", "--stations", "0,0", "100,0", "0,20", "100,20")
+    site, scan = simulated(tmp, *options, world=("--preset", "free-space"))
+    good("field", "map", site, scan, "--out", tmp / "map.bin")
+    m = MapFile(tmp / "map.bin")
+    head, rows, end, known = hand_walk(m.site, m.id)
+
+    def read(name, lines, last="\n"):
+        path, out = tmp / f"{name}.csv", tmp / f"{name}_out.csv"
+        path.write_bytes(("\n".join(lines) + last).encode("ascii"))
+        report = data("field", "walk", site, tmp / "map.bin", path, "--csv", out, "--figures", tmp / f"{name}_figures")
+        return report, walk_table(out)
+
+    report, found = read("whole", [*head, *rows, end])
+    need(len(found) == report["updates"] == 41 and report["points_pressed"] == [1, 2, 4, 5]
+         and close(report["interval_s"], 4.122, 1e-9) and report["recorded_with"] == report["map"] == m.id, f"{report}")
+    for k, (time_s, *cells) in enumerate(found):
+        need(close(time_s, (k + 0.5) * 4.122, 1e-6), f"row {k + 1} is at {time_s} s")
+        if k in known:
+            need(None not in cells[:2] and math.dist(cells[:2], known[k]) < 1e-3,
+                 f"update {k}: {cells[:2]}, not {known[k]}")
+        else:
+            need(cells[:2] == [None, None], f"update {k}: the position is unknown, not {cells[:2]}")
+        need((cells[2] is None) == (k >= 20), f"update {k}: live {cells[2:4]}")
+        need(None not in cells[4:] and 0 <= cells[4] <= 100 and 0 <= cells[5] <= 20,
+             f"update {k}: corrected {cells[4:]}")
+    # From 60 s on: updates 15 to 19 with the errors 5, 5, 5, 5, 10: mean 6, 90th percentile 5 + 0.6 x 5 = 8.
+    need(close(report["mean_live_m"], 6, 1e-3) and close(report["p90_live_m"], 8, 1e-3), f"live errors: {report}")
+    late = [math.dist(found[k][5:7], known[k]) for k in known if k >= 15]
+    need(report["updates_compared"] == len(late) == 17 and close(report["mean_corrected_m"], mean(late), 1e-3)
+         and close(report["p90_corrected_m"], percentile_90(late), 1e-3), f"corrected errors: {report}")
+    need(mean(late) <= 8, f"the corrected route is {mean(late):.1f} m wrong on average, without any noise")
+    need(report["warnings"] and all("not pressed: checkpoint 3" in w for w in report["warnings"]),
+         f"{report['warnings']}")
+    for name in ("walk.png", "errors.png"):
+        need(is_png(tmp / "whole_figures" / name), f"no picture {name}")
+
+    # The corrected route comes from the frames alone.
+    for kind in ("point", "live"):
+        less, rest = read(f"no_{kind}", [*head, *(row for row in rows if f",{kind}," not in row), end])
+        need([r[5:7] for r in rest] == [r[5:7] for r in found], f"the {kind} rows change the corrected route")
+        need(less["mean_live_m"] is None and (kind == "live" or less["points_pressed"] == []),
+             f"no {kind} rows: {less}")
+    # A press by mistake, taken back.
+    mistake = [f"{5 * P_MS + 10},point,3,80.0,15.0,,", f"{6 * P_MS + 10},undo,3,,,,"]
+    undone, same_route = read("undone", [*head, *rows, *mistake, end])
+    need(same_route == found and undone["points_pressed"] == [1, 2, 4, 5]
+         and not re.search(r"\bline \d", " ".join(undone["warnings"])), f"a press taken back: {undone}")
+    # The same with a second press of a checkpoint: the presses before it still count.
+    mistake = [f"{26 * P_MS + 10},point,2,80.0,10.0,,", f"{27 * P_MS + 10},undo,2,,,,"]
+    undone, same_route = read("undone2", [*head, *rows, *mistake, end])
+    need(same_route == found and undone["points_pressed"] == [1, 2, 4, 5]
+         and not re.search(r"\bline \d", " ".join(undone["warnings"])), f"a second press taken back: {undone}")
+
+    # The rows in another order.
+    again, mixed = read("mixed", [*head, *rows[::-1], end])
+    need(mixed == found and again["mean_live_m"] == report["mean_live_m"], "the order of the rows changes the result")
+
+    # Faulty rows, each left out alone and named with its line.
+    faulty = {0: "0,undo,1,,,,", 3: "4000,frame,7,,,-61.0,9.5", 20: "20000,frame,2,,,-261.0,9.5",
+              40: f"{5 * P_MS + 950},frame,1,,,-20.0,9.5",
+              60: f"{7 * P_MS},live,4,1.0,1.0,,", 80: "33000,frame,1,,-61.0,9.5", 90: "33000,jump,1,,,,",
+              100: "-5,frame,1,,,-61.0,9.5", 110: f"{30 * P_MS},point,1,0.0,10.0,,",
+              120: f"{33 * P_MS + 7},live,4,1.0,1.0,,", 130: f"{38 * P_MS},point,5,160.0,20.0,,",
+              140: f"{35 * P_MS},undo,2,,,,", 150: f"{41 * P_MS + 200},point,5,60.0,20.0,,"}
+    lines, numbers = [], []
+    for i, row in enumerate(rows):
+        if i in faulty:
+            # The good row of the same update or cycle stands before: it counts.
+            lines.append(faulty[i])
+            numbers.append(len(head) + len(lines))
+        lines.append(row)
+    # The two rows that repeat a good one go behind it.
+    for i in (40, 60):
+        at = lines.index(faulty[i])
+        lines.pop(at)
+        lines.append(faulty[i])
+    numbers = [len(head) + lines.index(row) + 1 for row in faulty.values()]
+    after_end = f"{42 * P_MS},frame,1,,,-61.0,9.5"
+    report2, found2 = read("faulty", [*head, *lines, end, after_end])
+    numbers.append(len(head) + len(lines) + 2)
+    text = " | ".join(report2["warnings"])
+    need(all(re.search(rf"faulty\.csv, line {n}\b", text) for n in numbers),
+         f"not all of the lines {numbers} are named: {text}")
+    need(found2 == found, "faulty rows change the result")
+
+    # The battery is cut in the last row; the last whole frame is of cycle 40.
+    frames = [row for row in rows if not row.startswith(f"{40 * P_MS + 3600},")]
+    report3, found3 = read("cut", [*head, *frames, f"{40 * P_MS + 3600},frame,4,,,-5"], last="")
+    need(len(found3) == 41 and any("has no end" in w for w in report3["warnings"])
+         and close(report3["mean_live_m"], 6, 1e-3), f"a cut recording: {len(found3)} updates, {report3}")
+    # Without live positions and shorter than a minute there is nothing to compare.
+    short = [row for row in rows if int(row.split(",")[0]) < 10 * P_MS and ",live," not in row]
+    head[2] = "#map,none"
+    report4, found4 = read("short", [*head, *short, f"{10 * P_MS},end,,,,,"])
+    need(len(found4) == 10 and report4["recorded_with"] is None and report4["updates_compared"] == 0
+         and report4["mean_live_m"] is report4["mean_corrected_m"] is report4["p90_live_m"] is None, f"{report4}")
+
+
+@criterion("E3.K4", "a refresh walk gives the offset and the body loss, and corrects the map where the site changed")
+def refreshed(tmp):
+    site, scan = simulated(tmp, world=("--preset", "free-space", "--body-loss", "10"))
+    route, walk = tmp / "lines.csv", tmp / "refresh.csv"
+    good("field", "route", site, "--out", route, "--lines", "20")
+    good("field", "simulate-walk", site, route, "--out", walk, "--preset", "free-space", "--body-loss", "10")
+    before = data("field", "map", site, scan, "--out", tmp / "before.bin")
+    old = MapFile(tmp / "before.bin")
+    need(before["refresh"] is None and old.flags & 1 == 0, f"a map without a refresh walk: {before['refresh']}")
+    w = WalkFile(walk)
+    ways = [(w.known(ms), any(v is not None for v in rssi)) for ms, rssi in zip(w.middles(), w.rssi(), strict=True)]
+    used = sum(heard and place is not None and place[2] is not None for place, heard in ways)
+    need(used >= 100, f"only {used} updates on the way in a refresh walk of 580 m")
+
+    def corrected(name, change):
+        """The map corrected by the refresh walk with ``change(x, y, station)`` dB added to its frames."""
+        path, lines = tmp / f"{name}.csv", []
+        for line in walk.read_text(encoding="ascii").splitlines():
+            cells = line.split(",")
+            if len(cells) == 7 and cells[1] == "frame":
+                place = w.known(int(cells[0]))
+                cells[5] = str(round(float(cells[5]) + (change(place[0], place[1], int(cells[2])) if place else 0), 2))
+            lines.append(",".join(cells))
+        lines.append("5000,frame,1,,,-61.0,9.5")  # below the end
+        path.write_text("\n".join(lines) + "\n", encoding="ascii", newline="\n")
+        report = data("field", "map", site, scan, "--refresh", path, "--out", tmp / f"{name}.bin")
+        m = MapFile(tmp / f"{name}.bin")
+        need(m.flags & 1 == 1 and m.id == report["map"] != before["map"] and m.site == old.site, f"{name}: {report}")
+        need(close(report["refresh"]["offset_db"], m.numbers[2], 0.01)
+             and close(report["refresh"]["body_loss_db"], m.numbers[4], 0.01) and report["refresh"]["updates"] == used,
+             f"{name}: {report['refresh']}, in the file {m.numbers[2:6]}, {used} updates on the way")
+        need(f"{name}.csv, line {len(lines)}" in " ".join(report["warnings"]), f"the faulty row is not named: {report}")
+        need(0 < m.numbers[3] <= 3 and 0 < m.numbers[5] <= 3, f"{name}: deviations {m.numbers[3], m.numbers[5]}")
+        return m
+
+    plain = corrected("plain", lambda x, y, s: 0)
+    louder = corrected("louder", lambda x, y, s: 6)
+    need(abs(plain.numbers[2]) <= 1 and abs(louder.numbers[2] - plain.numbers[2] - 6) <= 0.5,
+         f"offset {plain.numbers[2]:.2f} dB, with 6 dB more {louder.numbers[2]:.2f} dB")
+    need(abs(plain.numbers[4] - 10) <= 0.5, f"body loss {plain.numbers[4]:.1f} dB, true 10 dB")
+    # Station 1 becomes 12 dB weaker where x > 60 m. The common offset takes a part, so the two sides are compared.
+    changed = corrected("changed", lambda x, y, s: -12 if s == 1 and x > 60 else 0)
+
+    def step(m, station):
+        side = {True: [], False: []}
+        for value, (x, _) in zip(m.rssi[station], m.cells(), strict=True):
+            if x > 70 or x < 50:
+                side[x > 70].append(value)
+        return mean(side[True]) - mean(side[False])
+
+    found = [step(changed, s) - step(plain, s) for s in range(4)]
+    need(-14 <= found[0] <= -8, f"station 1: {found[0]:.1f} dB, true -12")
+    need(all(abs(v) <= 1.5 for v in found[1:]), f"stations that did not change were changed: {found}")
+    # Several frames in one update.
+    fast, fast_scan = simulated(tmp, "--sub-band", "869.4-869.65", "--spacing", "20", name="fast")
+    fast_route = route_file(tmp, fast, "fast_route", (0, 20), (100, 20), (100, 60), (0, 60))
+    good("field", "simulate-walk", fast, fast_route, "--out", tmp / "fast_walk.csv")
+    f = WalkFile(tmp / "fast_walk.csv")
+    ways = [(f.known(ms), any(v is not None for v in rssi)) for ms, rssi in zip(f.middles(), f.rssi(), strict=True)]
+    on_way = sum(heard and place is not None and place[2] is not None for place, heard in ways)
+    report = data("field", "map", fast, fast_scan, "--refresh", tmp / "fast_walk.csv", "--out", tmp / "fast.bin")
+    need(f.per_update > 1 and report["refresh"]["updates"] == on_way,
+         f"{report['refresh']}, {on_way} updates on the way")
+    # Without presses: no known way, so nothing to learn from.
+    few = tmp / "few.csv"
+    kept = [line for line in walk.read_text(encoding="ascii").splitlines() if ",point," not in line]
+    few.write_text("\n".join(kept) + "\n", encoding="ascii", newline="\n")
+    r = program("field", "map", site, scan, "--refresh", few, "--out", tmp / "few.bin")
+    need(r.returncode == 2 and "few.csv" in r.stderr and not (tmp / "few.bin").exists(), f"no presses: {r.stderr!r}")
+
+
+REFERENCE_WALK = """
+import csv, json, sys
+import numpy as np
+from lorasim.tracking import Tracker
+given = json.load(open(sys.argv[1]))
+a = np.array([[float(v) for v in row] for row in list(csv.reader(open(given["nodes"])))[1:]])
+tracker = Tracker([(0, 0), (100, 0), (0, 100), (100, 100)], 100, 100, a[:, 0], a[:, 1], a[:, 2:6], a[:, 6:10])
+def rssi(rows):
+    return np.array([[np.nan if v is None else v for v in row] for row in rows])
+r = given["refresh"]
+x, y, facing = np.array(r["known"]).T
+tracker.refresh(x, y, facing, rssi(r["rssi"]), given["interval_s"])
+for walk in given["walks"]:
+    now, later = tracker.locate(rssi(walk)[None], given["interval_s"], 40.0, given["seed"])
+    print(json.dumps([now[0].tolist(), later[0].tolist()]))
+"""
+
+
+def recorded_world(tmp, seed):
+    """Mean errors (live, corrected, existing tracking live, existing tracking 40 s later) in one world, with a refresh
+    walk and two walks of about 10 minutes along random checkpoints."""
+    chance = random.Random(seed)
+    site, scan = simulated(tmp, seed=seed, name=f"w{seed}")
+    names = ("nodes.csv", "lines.csv", "refresh.csv", "map.bin")
+    nodes, lines, refresh, map_bin = (tmp / f"w{seed}_{name}" for name in names)
+    good("field", "scan", site, scan, "--csv", nodes)
+    good("field", "route", site, "--out", lines, "--lines", "20")
+    world = ("--preset", "realistic", "--seed", seed)
+    good("field", "simulate-walk", site, lines, "--out", refresh, *world, "--drift-sigma", "0", "--walk", "9")
+    good("field", "map", site, scan, "--refresh", refresh, "--out", map_bin)
+    w = WalkFile(refresh)
+    known = [(place, rssi) for place, rssi in zip(map(w.known, w.middles()), w.rssi(), strict=True)
+             if place and place[2] is not None]
+    given = {"nodes": str(nodes), "seed": seed, "interval_s": w.update_ms / 1000, "walks": [],
+             "refresh": {"known": [k[0] for k in known], "rssi": [k[1] for k in known]}}
+    errors, walks = [], []
+    for number in (1, 2):
+        points = [(chance.uniform(0, 100), chance.uniform(0, 100))]
+        while sum(math.dist(a, b) for a, b in itertools.pairwise(points)) < 550:
+            place = chance.uniform(0, 100), chance.uniform(0, 100)
+            if math.dist(place, points[-1]) >= 10:
+                points.append(place)
+        route = route_file(tmp, site, f"w{seed}_route{number}", *((round(x, 1), round(y, 1)) for x, y in points))
+        path, out = tmp / f"w{seed}_walk{number}.csv", tmp / f"w{seed}_out{number}.csv"
+        good("field", "simulate-walk", site, route, "--out", path, "--map", map_bin, *world, "--walk", number)
+        report = data("field", "walk", site, map_bin, path, "--csv", out)
+        walk = WalkFile(path)
+        late = [(k, place[:2]) for k, place in enumerate(map(walk.known, walk.middles()))
+                if place and (k + 0.5) * walk.update_ms >= 60_000]
+        found = walk_table(out)
+        live = mean(math.dist(walk.live[k], place) for k, place in late if k in walk.live)
+        later = mean(math.dist(found[k][5:7], place) for k, place in late)
+        need(close(report["mean_live_m"], live, 0.01) and close(report["mean_corrected_m"], later, 0.01)
+             and report["updates_compared"] == len(late) >= 60, f"seed {seed}: {report}, by the check {live}, {later}")
+        given["walks"].append(walk.rssi())
+        walks.append(late)
+        errors.append([live, later])
+    (tmp / f"w{seed}.txt").write_text(json.dumps(given))
+    r = subprocess.run([sys.executable, "-c", REFERENCE_WALK, str(tmp / f"w{seed}.txt")], cwd=ROOT, timeout=60,
+                       capture_output=True, encoding="utf-8", env=dict(os.environ, OPENBLAS_NUM_THREADS="1"))
+    need(r.returncode == 0, f"the existing tracking failed: {r.stderr[-300:]}")
+    for late, error, line in zip(walks, errors, r.stdout.splitlines(), strict=True):
+        error += [mean(math.dist(route[k], place) for k, place in late) for route in json.loads(line)]
+    return [mean(e[i] for e in errors) for i in range(4)]
+
+
+@criterion("E3.K5", "in 12 worlds the live and the corrected route are as good as the existing tracking", slow=True)
+def good_routes(tmp):
+    with ThreadPoolExecutor(4) as pool:
+        worlds = list(pool.map(lambda seed: recorded_world(tmp, seed), range(1, 13)))
+    live, corrected, old_live, old_later = (mean(w[i] for w in worlds) for i in range(4))
+    text = f"live {live:.2f} m (existing {old_live:.2f}), corrected {corrected:.2f} m (existing {old_later:.2f})"
+    need(6.0 <= old_live <= 8.2 and 4.4 <= old_later <= 6.4, f"{text}: not recordings of the preset realistic")
+    need(live <= 1.1 * old_live and corrected <= 1.1 * old_later and corrected <= 0.9 * live, text)
+
+
+@criterion("E3.K6", "wrong recordings are refused, inputs and recordings are never overwritten")
+def refused_walk(tmp):
+    site, scan = simulated(tmp, "--spacing", "20")
+    route, walk, map_bin = tmp / "route.csv", tmp / "walk.csv", tmp / "map.bin"
+    good("field", "map", site, scan, "--out", map_bin)
+    good("field", "route", site, "--out", route, "--points", "0,50", "100,50", "50,0")
+    good("field", "simulate-walk", site, route, "--out", walk, "--map", map_bin, "--preset", "realistic")
+    text = walk.read_text(encoding="ascii")
+    rows = text.splitlines()
+    cases = {"empty": "", "scan": scan.read_text(encoding="ascii"), "route": route.read_text(encoding="ascii"),
+             "version": text.replace("#lorasim-walk,1", "#lorasim-walk,2"),
+             "site": text.replace(rows[1], "#site,01234567"),
+             "header": "\n".join(rows[:4]) + "\n",
+             "period": text.replace("#period,4122", "#period,4000"), "update": text.replace("#update,1", "#update,2"),
+             "silent": "\n".join(r for r in rows if ",frame," not in r) + "\n",
+             "moment": "\n".join([*rows[:6], "0,point,1,0.0,50.0,,", "100,frame,1,,,-61.0,9.5", "900,end,,,,,"]) + "\n"}
+    for name, content in cases.items():
+        bad = tmp / f"bad_{name}.csv"
+        bad.write_text(content, encoding="ascii", newline="\n")
+        for command in (("walk", site, map_bin, bad, "--csv", tmp / "out.csv"),
+                        ("map", site, scan, "--refresh", bad, "--out", tmp / "out.bin")):
+            r = program("field", *command)
+            need(r.returncode == 2 and r.stderr.startswith("error: ") and "Traceback" not in r.stderr
+                 and bad.name in r.stderr, f"{command[0]}, {name}: {r.returncode}, {r.stderr.strip()[-200:]!r}")
+            need(not (tmp / "out.csv").exists() and not (tmp / "out.bin").exists(), f"{command[0]}, {name}: written")
+    # A map of another site, and another map of this site.
+    other_site, other_scan = simulated(tmp, "--spacing", "20", "--name", "Other", name="other")
+    good("field", "map", other_site, other_scan, "--out", tmp / "other.bin")
+    r = program("field", "walk", site, tmp / "other.bin", walk)
+    need(r.returncode == 2 and "other.bin" in r.stderr, f"a map of another site: {r.stderr!r}")
+    good("field", "simulate-scan", site, "--out", tmp / "scan2.csv", "--preset", "realistic", "--seed", "5")
+    good("field", "map", site, tmp / "scan2.csv", "--out", tmp / "map2.bin")
+    report = data("field", "walk", site, tmp / "map2.bin", walk)
+    old_id, new_id = MapFile(map_bin).id, MapFile(tmp / "map2.bin").id
+    need(report["recorded_with"] == old_id and report["map"] == new_id
+         and any(old_id in w and new_id in w for w in report["warnings"]), f"another map: {report}")
+    # Nothing given or recorded may be lost.
+    kept = {p: p.read_bytes() for p in (site, scan, route, walk, map_bin, tmp / "scan2.csv")}
+    second = tmp / "scan2.csv"
+    commands = [("simulate-walk", site, route, "--out", walk), ("simulate-walk", site, route, "--out", second),
+                ("walk", site, map_bin, walk, "--csv", walk), ("walk", site, map_bin, walk, "--csv", second),
+                ("walk", site, map_bin, walk, "--csv", map_bin), ("walk", site, map_bin, walk, "--csv", site),
+                ("map", site, scan, "--refresh", walk, "--out", walk), ("scan", site, scan, "--csv", walk),
+                ("simulate-live", site, map_bin, "--csv", second),
+                ("route", site, "--points", "0,0", "50,50", "--out", walk), ("plan", site, "--out", walk),
+                ("route", site, "--points", "0,0", "50,50", "--out", site)]
+    for command in commands:
+        r = program("field", *command)
+        need(r.returncode == 2 and all(p.read_bytes() == b for p, b in kept.items()),
+             f"'field {command[0]}' may overwrite {Path(command[-1]).name}")
+    good("field", "route", site, "--points", "0,0", "50,50", "--out", route)  # a route may be replaced
+
+
+@criterion("E3.K7", "docs/device-files.md: its route and walk are what the program writes and accepts")
+def documented_walk(tmp):
+    text = (ROOT / "docs" / "device-files.md").read_text(encoding="utf-8")
+    site, scan = tmp / "example.json", tmp / "scan.csv"
+    good("field", "new", site, "--name", "example", *SMALL_SITE)
+    good("field", "simulate-scan", site, "--out", scan)
+    good("field", "map", site, scan, "--out", tmp / "map.bin")
+    blocks = {name: re.findall(rf"^```csv {name}\n(.*?)^```", text, re.M | re.S) for name in ("route", "walk")}
+    need(all(len(b) == 1 for b in blocks.values()), "the document needs one block 'csv route' and one 'csv walk'")
+    route = route_file(tmp, site, "route", (0, 0), (20, 0), (20, 10))
+    need(blocks["route"][0] == route.read_text(encoding="ascii"), "the route is not the one the program writes")
+    walk = tmp / "walk.csv"
+    walk.write_text(blocks["walk"][0], encoding="ascii", newline="\n")
+    report = data("field", "walk", site, tmp / "map.bin", walk)
+    need(report["points_pressed"] == [1, 2, 3] and not re.search(r"\bline \d", " ".join(report["warnings"])),
+         f"{report}")
+    events = {line.split(",")[1] for line in blocks["walk"][0].splitlines()[6:]}
+    need(events == {"frame", "point", "live", "end"}, f"the walk of the document shows only {events}")
+    words = " ".join(text.split())
+    for word in ("refresh walk", "time_ms", "even pace", "undo", "power cut"):
+        need(word in words, f"the document does not say anything about: {word}")
 
 
 def record():

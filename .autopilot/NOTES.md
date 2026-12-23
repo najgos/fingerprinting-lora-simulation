@@ -14,10 +14,6 @@
 - Older code, for the final report: `evaluate --csv q --figures q/fig` with `q` missing writes the CSV and then fails.
 - Stage 1: `field scan --csv a --figures a/../b/fig` does the same; contrived.
 - Manager: `check-contract` also undoes a new contract that is not approved yet; before the approval run only `strays`.
-- Stage 2: E2.K4 does not catch a receiver that replaces the variances of a station by their mean (accuracy hardly changes). The
-  reviewer of `simulate-live` has to look in the code whether the variance of the cell is used. If verify.py changes for another
-  reason: write the variances of each station sorted instead of constant (tried by the check reviewer).
-- At the contract of stage 3: take the question about the particles off "Open questions" in PLAN.md (settled in DECISIONS.md).
 - For the final report: the existing tracking probably assumes too little noise; 16 dB2 lowered the error further (8.9 m).
 - For the final report: the memory of the XIAO ESP32-S3 (512 kB internal, 8 MB external) is from memory, compare the data sheet.
 - Large sites gain a little from more particles: 200 x 200 m, 12 worlds, 20 streams: 15.2 m with 2000, 13.9 m with 5000.
@@ -33,3 +29,7 @@
   with `#lorasim-`.
 - Stage 3 decision: a corrected map is built from site, scan and refresh walk together; the raised terrain variance of few nodes and the
   noise from raw frames must still apply afterwards (`RadioMap.refresh` works from its own numbers).
+- Stage 3 contract: E3.K5 alone does not notice recordings without straying or with a larger change since the refresh walk; E3.K2 checks
+  that the options act.
+- Stage 3, for the reviewers: E3.K4 checks several frames per update only by the number of updates (`field walk` and `field map --refresh`
+  must share the reading code); E3.K7 does not notice when the two replaced passages stay in docs/device-files.md.

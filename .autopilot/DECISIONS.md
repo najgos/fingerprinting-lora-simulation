@@ -43,6 +43,12 @@ Test command: `.venv/bin/python -m pytest -q` (Windows: .venv/Scripts/python) wi
 - `figures.figure_scan_rssi(site, scan)` and `figure_scan_coverage(site, scan)` for the terminal and later the window.
 - Warnings show the bare file name, or the path as given when two files share a name.
 
+## Walks (stage 3)
+Reference in 12 worlds with 4 walks each, existing tracking: without a refresh walk 10.0 m live and 8.7 m afterwards (40 s later;
+120 s: 9.0 m); with one, lines 20 m apart, 7.0 m live and 5.3 m afterwards.
+The corrected route needs a limited delay: a throwaway version with 5000 particles was best with 40 to 120 s (0.95 to 1.00 of the existing
+tracking), 1.09 with the whole walk; 2000 particles with 60 s gave 1.14 and fail.
+
 ## Live position (stage 2)
 Measured in the 12 worlds of E2.K5, several random streams each; the existing tracking (5000 particles) has 10.02 m.
 - 2000 particles and at most 5000 cells: 9.7 m, worst stream 9.9 m, about 210 kB. 1000: 10.3 m; 3000: 9.5 m and 66 kB more.
@@ -86,7 +92,8 @@ characters A-Z a-z 0-9 space - _ and no space at either end; anything else is re
 `lorasim.options` with the same names and defaults, except `--spacing`, default 10; and `--frames-per-direction N`,
 default 5, 1 to 1000. `--payload` below 10 is refused: the radio frame needs 10 bytes. An existing file is refused.
 
-`field plan SITE.json --out plan.csv` writes the plan (an existing file is overwritten).
+`field plan SITE.json --out plan.csv` writes the plan (an existing file is overwritten, but not a
+`#lorasim-` file of another kind).
 JSON: `site` (id), `nodes`, `frames_per_direction`, `warnings`, `measuring_time_s` = nodes x 4 directions x frames x period.
 The period is the time between two frames of one station, as `lorasim.walks.update_timing` gives it.
 `warnings`: the text of `evaluate`, without its ending about the result, when the Tx power exceeds the e.r.p. limit of the sub-band; the readable report shows
@@ -248,7 +255,99 @@ file with other numbers and a right checksum is followed. The same command gives
 `simulate-live` refuses a map that is damaged (checksum or size), of another version, no map at all, or of another site, each
 with its own message that names the file.
 
+### route.csv
+`field route SITE.json --out route.csv (--points X,Y X,Y ... | --lines GAP)`: the checkpoints of a walk in walking order. `--points`: 2
+to 999 points inside the area, neighbours at least 1 m apart. `--lines`: the corners of `lorasim.walks.refresh_route` with this
+largest distance of the lines. JSON: `site`, `points` (their number), `length_m`, `walking_time_s` (at 1 m/s), `warnings`.
+```
+#lorasim-route,1
+#site,1a2b3c4d
+point,x_m,y_m
+1,0.0,10.0
+2,100.0,10.0
+```
+Points are numbered from 1; coordinates as in plan.csv. An existing file is overwritten only when it is a route.
+
+### walk.csv
+One file is one walk. After a power cut the walk is over; the receiver begins a new file.
+```
+#lorasim-walk,1
+#site,1a2b3c4d
+#map,dd70c903
+#period,4122
+#update,1
+time_ms,event,number,x_m,y_m,rssi_dbm,snr_db
+0,point,1,0.0,10.0,,
+1030,frame,1,,,-61.5,9.25
+4122,live,4,3.2,11.8,,
+...
+99000,end,,,,,
+```
+- `#map`: the id of the map in use, or `none` without one (then there are no live rows). `#period` as in plan.csv, `#update` =
+  frames averaged in one update (F), both as `lorasim.walks.update_timing` gives them for the site. Without a map (a refresh walk) the
+  receiver works F out itself: max(1, round(2000 / period in ms)), a half to the even number. For unusual gaps
+  this can differ by one from `update_timing`, so `field map --refresh` accepts both.
+- `time_ms`: whole ms since the first cycle of the walk began, 0 to 86,400,000. Cycle c lasts from c x period to (c + 1) x period.
+  A walk begins with the first whole cycle after a station was heard; until then the receiver does not start it. The cycle of a frame
+  comes from the cycle counter, its place in the cycle (0 to period - 1, limited to that) from the clock at the end of its reception;
+  presses use the same time, so the clock never drifts away from the stations. When the counter jumps (stations switched off and on),
+  the first new cycle gets the next whole number after the time passed by the clock.
+  Update k (from 0) covers the cycles kF to (k + 1)F - 1, also after such a jump; its middle is (k + 0.5) x F x period. The live
+  position uses the same updates: each is calculated once at its end, by the clock, from all frames recorded in its cycles, or from none.
+- Power cut: at the end of every update at the latest, its rows are in the flash memory.
+- `frame`: one received frame. number = station, RSSI and SNR with the ranges of scan.csv. At most one per station and cycle.
+- `point`: a button press at checkpoint `number`, with its coordinates from the route. The same checkpoint pressed again means
+  that the person stood there from the first press to the last and walks on now. All presses of a checkpoint have the same coordinates.
+- `undo`: takes back the latest press that still counts; number = its checkpoint, the other cells empty. With another number, or without such
+  a press, the row is faulty. A press taken back counts nowhere, also not in the rules below. Presses and undos count in the
+  order of their times, at the same time in the order of the lines. After an undo the next checkpoint is the one after the latest press that
+  still counts; checkpoints skipped since then have to be skipped again. When no press counts any more, it is checkpoint 1.
+- Buttons of the receiver: "next checkpoint", "same checkpoint, I walk on", "skip the next checkpoint" (no row; its number is missing) and "undo".
+- Coordinates of `point` and `live` lie inside the area.
+- `live`: the position shown after an update. number = stations heard in it, 1 to 4 or 0; time_ms = the end of the update. Before the first
+  station is heard there is no row.
+- `end`: the walk was ended by the person. It is the last line; a row below it, or with a later time, is faulty. The other rows may
+  stand in any order.
+- Known position at a time t: between two presses that follow each other in time, on the same checkpoint: there; on n and n + 1: on the
+  straight line between them at even pace; otherwise, and before the first and after the last press: unknown, never guessed.
+- A last line without a line end is left out (the battery was cut in it). A row that breaks a rule is left out alone, with a warning that names the
+  file, `line 12` and the reason; so is a press whose number is smaller than that of an earlier press, a second frame of a
+  station in a cycle and a second live row of an update (the first line counts). Other warnings: no `end` (`has no end`), checkpoints
+  between the first and the last pressed one that were not pressed (`not pressed: checkpoint 3`).
+- The walk has as many updates as fit whole before its end; without an `end` it ends with the cycle of its last frame (also `duration_s`),
+  and later live rows are ignored; later presses count.
+- Refused, naming the file: another kind, version or site; an incomplete header; a period or number of frames per update other than those of
+  the site (`field map --refresh`) or of the map (`field walk`); no frame; no whole update.
+
+`field simulate-walk SITE.json ROUTE.csv --out walk.csv [--map MAP.bin] [--walk N] [options]`: the virtual receiver on a walk along the
+route, in the world of `simulate-scan` with the same seed. Options: those of `simulate-scan`, `--drift-sigma` (the change of the site
+since the refresh walk: 0 for the refresh walk itself) and `--facing-spread`. Settings of the preset without an option act too (offset of the
+receiver, change since the scan). As in `lorasim.walks`: 0.6 to 1.4 m/s drawn for every leg, straying as in the refresh walk, and with
+probability 0.3 a pause of 5 to 30 s with a second press at each checkpoint between the first and the last. It begins with the first
+press and ends with the last one. The world, both changes included, depends on the seed alone; `--walk` (default 1) gives another walk in it. Random stream [seed, 10, N], live position [seed, 11, N]. JSON: `site`, `map` (id or null), `duration_s`, `rows`. An existing
+file is refused.
+
+`field map ... --refresh WALK.csv`: a corrected map. Uses the updates whose middle has a known position on the way between two
+checkpoints (not the pauses) and in which a station was heard, the person facing along the line; `updates` is their number. Flag bit 0 set; offset and body loss as mean and deviation. JSON has also
+`refresh`: null, or `{"updates", "offset_db", "body_loss_db"}`. Fewer than 20 of them: refused. The rules for few nodes and
+partial nodes still hold. The warnings of the recording are among `warnings`.
+
+`field walk SITE.json MAP.bin WALK.csv [--csv FILE] [--figures DIR]`: the route of a recorded walk. The corrected route is worked out
+from the map file and the frames of the whole walk alone (never from the presses or the live rows), on the computer, with its own
+particles; the same command gives the same route.
+The live route is the one recorded. JSON: `site`, `map`, `recorded_with` (id or null), `updates`, `interval_s`, `duration_s`,
+`points_pressed` (list), `updates_compared`, `mean_live_m`, `p90_live_m`, `mean_corrected_m`, `p90_corrected_m`, `warnings`. Errors:
+distance to the known position in the middle of the update, over the updates from 60 s on that have one (live: and a live row);
+percentile as in `track`; null when there is none. `updates_compared` counts those of the corrected route. CSV:
+`time_s,known_x_m,known_y_m,live_x_m,live_y_m,corrected_x_m,corrected_y_m`, one row per update, its middle as time, empty where there is
+no value. Pictures `walk.png` (known, live and corrected route, stations, checkpoints) and `errors.png` (over time). A recording made
+with another map: a warning with both ids.
+
+No `--csv` or other output replaces a file that starts with `#lorasim-`, except a plan by `field plan` and a route by `field route`.
+
 ### docs/device-files.md
+Stage 3 replaces two passages of "Live position", which contradict walk.csv: in "Updates" the duty when the cycles begin anew (no frames are
+discarded, no other grid of updates, no remainder ignored), and in "The start of a walk" the start by the own clock without any station.
 Holds the plan of the site `--name example --width 20 --height 10 --spacing 10 --frames-per-direction 2`, complete, in a fenced block that
 starts with "```csv plan", and a recording for it in a block "```csv scan", which loads without a warning except for
 missing or partial nodes. Both as the program writes and accepts them. The duty after a power cut uses the words
@@ -256,7 +355,10 @@ missing or partial nodes. Both as the program writes and accepts them. The duty 
 From stage 2 also map.bin: the table above with every offset, and a section "Live position" with every step of the
 calculation, all its constants, and the memory it needs in kB. The section names every number it uses as the table does:
 particles, period, noise variance, correlation distance, receiver offset, body loss, straight leg, variance. The document says
-"CRC-32" and "map id". A reader who knows only the document can write a working receiver.
+"CRC-32" and "map id".
+From stage 3 also route.csv and walk.csv with every duty of the receiver: one block "```csv route", the file of `field route` for the
+example site with `--points 0,0 20,0 20,10`, and one block "```csv walk", a complete recording of that route that `field walk` reads
+without a warning about a line, with all events but `undo`. The words "refresh walk", "time_ms", "even pace", "undo" and "power cut". A reader who knows only the document can write a working receiver.
 
 ### Window
 `python -m lorasim window --screenshot PATH` with QT_QPA_PLATFORM=offscreen.
