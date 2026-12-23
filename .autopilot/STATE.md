@@ -9,13 +9,13 @@ Stage: 0 and 1 / 4, one contract for both (stage 0 has no building)
 Iteration: 0 / 8
 No progress: 0 / 2
 Passing: none
-Running: two reviewers (plan; check of stage 1), reports expected in this session
+Running: plan reviewer, report expected in this session
 Lock: cse_01YBX8EenNXh2GxAu7rfpej2, since 2026-12-23 12:58
 Waiting for: none
 
 ## Now
-Interview finished, answers in GOAL.md. Plan, Interface and verify.py for stages 0 and 1 written. Next: reviews (plan,
-check), fix, commit "Project setup", ask the user to approve the plan and the contract.
+Check review, round 1 of 3: 4 blocking findings and the minor ones fixed in verify.py and Interface. Next: act on the plan
+review, a second check review of the changes only, commit "Project setup", ask the user to approve plan and contract.
 
 ## Remember
 - The platform allows pushing only to claude/eager-bell-tli4ux, so there is no autopilot/... branch. A new session may

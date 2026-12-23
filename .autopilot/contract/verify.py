@@ -185,6 +185,7 @@ def new_site(tmp, *options, name="site"):
     site, plan = tmp / f"{name}.json", tmp / f"{name}_plan.csv"
     good("field", "new", site, *options)
     good("field", "plan", site, "--out", plan)
+    need(b"\r" not in plan.read_bytes(), "the plan has CRLF line ends")
     lines = plan.read_text(encoding="ascii").splitlines()
     ids = [line for line in lines if re.fullmatch(r"#site,[0-9a-f]{8}", line)]
     need(len(ids) == 1, f"the plan needs one line '#site,<8 hex digits>', has {ids}")
@@ -254,8 +255,8 @@ def site_and_plan(tmp):
     need(close(report["measuring_time_s"], 121 * 4 * 5 * 4.1216, 1e-3), f"time {report['measuring_time_s']} s")
     need((tmp / "again.csv").read_text().splitlines() == lines, "the same site gives another plan")
     # An area the spacing does not divide, own stations, the 10 % sub-band.
-    _, other, other_id = new_site(tmp, "--width", "25", "--height", "10", "--spacing", "10", "--stations", "1,2", "24,0",
-                                  "0,9.5", "25,10", "--sub-band", "869.4-869.65", "--tx", "14", name="other")
+    options = "--width 25 --height 10 --spacing 10 --stations 1,2 24,0 0,9.5 25,10 --sub-band 869.4-869.65 --tx 14"
+    _, other, other_id = new_site(tmp, *options.split(), name="other")
     wide = nodes_of(other)
     need(len(wide) == 8 and [round(x, 3) for x, _ in wide[:4]] == [0.0, 8.333, 16.667, 25.0], f"points {wide}")
     need("#station,1,1.0,2.0" in other and "#station,3,0.0,9.5" in other, "own station positions are not in the plan")
@@ -270,7 +271,8 @@ def site_and_plan(tmp):
     r = program("field", "new", site)
     need(r.returncode == 2 and r.stderr.startswith("error: ") and site.read_bytes() == before,
          "an existing site file was not refused")
-    for bad in (("--width", "0"), ("--frames-per-direction", "0"), ("--spacing", "0.01")):
+    for bad in (("--width", "0"), ("--frames-per-direction", "0"), ("--frames-per-direction", "1001"),
+                ("--spacing", "0.01")):
         r = program("field", "new", tmp / "bad.json", *bad)
         need(r.returncode == 2 and r.stderr.startswith("error: ") and not (tmp / "bad.json").exists(),
              f"{' '.join(bad)} was not refused")
@@ -284,6 +286,7 @@ def virtual_scan(tmp):
 
     def scan(name, *options):
         good("field", "simulate-scan", site, "--out", tmp / name, *options)
+        need(b"\r" not in (tmp / name).read_bytes(), "the scan has CRLF line ends")
         return (tmp / name).read_text(encoding="ascii").splitlines()
 
     rows = scan("a.csv", "--preset", "realistic", "--seed", "3")
@@ -347,11 +350,12 @@ def fingerprints(tmp):
     need(report["nodes_missing"] == [2, 5, 6] and report["nodes_partial"] == [], f"{report}")
     need(report["frames_expected"] == 25 and report["frames_received"] == [21, 18, 17, 14], f"{report}")
     same([16.0, 28.0, 32.0, 44.0], report["frame_loss_percent"], "frame loss", 0.06)
-    # A second file: point 2 is new, point 1 is measured again in direction 4.
-    second = write_scan(tmp / "second.csv", site_id, *full_node(2, -66), (1, 4, 2, {1: {1: -52}, 4: {1: -100}}))
+    # A second file: points 2, 5 and 6 are new, point 1 is measured again in direction 4.
+    second = write_scan(tmp / "second.csv", site_id, *full_node(2, -66), *full_node(6), *full_node(5),
+                        (1, 4, 2, {1: {1: -52}, 4: {1: -100}}))
     data("field", "scan", site, first, second, "--csv", out)
     found = scan_map(out)
-    need(list(found) == nodes[:4], f"points of the map from two files: {list(found)}")
+    need(list(found) == nodes, f"points of the map from two files, not by node number: {list(found)}")
     node_row(found, nodes[0], [-61.0, -81.5, -90.25, -100.0], [4, 4, 3, 1])
     data("field", "scan", site, second, first, "--csv", out)
     node_row(scan_map(out), nodes[0], [-181 / 3, -81.5, -90.25, -140.0], [6, 4, 3, 0])
@@ -365,35 +369,86 @@ def fingerprints(tmp):
 def damaged_scan(tmp):
     site, lines, site_id = new_site(tmp, *SMALL_SITE)
     nodes = nodes_of(lines)
-    path = write_scan(
-        tmp / "cut.csv", site_id,
-        *full_node(1),                                                      # lines 4-43
-        ["2,1,0,0,,", "2,1,1,1,-30,8.5", "2,1,1,2,-3"],                     # line 46 cut by a power loss
-        ["2,1,0,0,,", *[f"2,1,{s},1,-71,8.5" for s in range(1, 5)], "2,1,0,2,,"],   # 47-52, begun anew
-        ["2,2,0,0,,", "2,2,1,1,-72,8.5", "2,2,9,1,-72,8.5", "2,2,0,2,,"],   # 53-56, line 55: no station 9
-        ["3,1,0,0,,", "3,1,1,1,-72,8.5", "3,1,1,1,-72,8.5", "3,1,0,2,,"],   # 57-60, line 59: the same frame twice
-        ["3,2,0,0,,", "3,2,1,1,300,8.5", "3,2,0,2,,"],                      # 61-63, line 62: RSSI out of range
-        ["99,1,0,0,,", "99,1,1,1,-72,8.5", "99,1,0,2,,"],                   # 64-66, no node 99
-        ["", "4,1,0,0,,", "4,2,1,1,-72,8.5", "4,1,0,2,,"],                  # 67-70, line 69: another direction
-        ["4,2,0,0,,", "4,2,1,3,-72,8.5", "4,2,0,2,,"],                      # 71-73: frame 3 of 2
-        ["5,1,0,0,,", "5,1,1,1,nan,8.5", "5,1,0,2,,"],                      # 74-76, line 75: not a number
-        ["6,1,0,0,,", "6,1,1,1,-72,8.5"])                                   # 77-78, the file ends
+    text = write_scan(tmp / "cut.csv", site_id, *full_node(1)).read_text(encoding="ascii")
+    lines, wanted = text.splitlines(), {}
+    # Behind "<": what the report must say about this line, or about the measurement of the line.
+    for line in """
+        2,1,0,0,,
+        2,1,1,1,-30,8.5
+        2,1,1,2,-3              < cut by a power loss, node 2
+        2,1,0,0,,
+        2,1,1,1,-71,8.5
+        2,1,2,1,-71,8.5
+        2,1,3,1,-71,8.5
+        2,1,4,1,-71,8.5
+        2,1,0,2,,
+        2,3,0,0,,               < power loss between two lines, node 2, 3 lines
+        2,3,1,1,-30,8.5
+        2,3,0,0,,
+        2,3,1,2,-71,8.5
+        2,3,0,2,,
+        5,2,0                   < cut start
+        5,2,1,1,-70,8.5
+        5,2,0,1,,
+        1,1,0,0,,
+        1,1,1,1,-30,60          < SNR out of range, node 1
+        1,1,0,1,,
+        1,2,0,0,,               < unfinished repeat, node 1, 3 lines
+        1,2,1,1,-30,8.5
+        2,2,0,0,,
+        2,2,1,1,-72,8.5
+        2,2,9,1,-72,8.5         < no station 9, node 2
+        2,2,0,2,,
+        3,1,0,0,,
+        3,1,1,1,-72,8.5
+        3,1,1,1,-72,8.5         < the same frame twice, node 3
+        3,1,0,2,,
+        3,2,0,0,,
+        3,2,1,1,300,8.5         < RSSI out of range, node 3
+        3,2,0,2,,
+        99,1,0,0,,              < no node 99
+        99,1,1,1,-72,8.5
+        99,1,0,2,,
+
+        4,1,0,0,,
+        4,2,1,1,-72,8.5         < another direction, node 4
+        4,1,0,2,,
+        4,2,0,0,,               < frame 3 of 2, node 4, 3 lines
+        4,2,1,3,-72,8.5
+        4,2,0,2,,
+        5,1,0,0,,
+        5,1,1,1,nan,8.5         < not a number, node 5
+        5,1,0,2,,
+        6,1,0,0,,               < the file ends, node 6, 2 lines
+        6,1,1,1,-72,8.5""".split("\n")[1:]:
+        row, _, why = line.partition("<")
+        lines.append(row.strip())
+        if why:
+            node, count = re.search(r"node (\d+)", why), re.search(r"(\d) lines", why)
+            wanted[why.strip()] = (range(len(lines), len(lines) + (int(count[1]) if count else 1)),
+                                   node[1] if node and "no node" not in why else None)
+    path = tmp / "cut.csv"
+    path.write_text("\n".join(lines) + "\n", encoding="ascii", newline="\n")
     report = data("field", "scan", site, path, "--csv", tmp / "map.csv")
     found = scan_map(tmp / "map.csv")
     need(list(found) == nodes[:2], f"points of the map: {list(found)}")
     node_row(found, nodes[0], [-70] * 4, [8] * 4)
-    node_row(found, nodes[1], [-71] * 4, [1] * 4)
+    node_row(found, nodes[1], [-71] * 4, [2, 1, 1, 1])
     need(report["nodes_missing"] == [3, 4, 5, 6] and report["nodes_partial"] == [2], f"{report}")
-    text = "\n".join(report["warnings"])
-    for line in (46, 55, 59, 62, 69, 75):
-        need(re.search(rf"\bline {line}\b", text), f"no warning names line {line}: {text}")
-    need(re.search(r"\bline (64|65|66)\b", text), f"no warning about the unknown node 99: {text}")
-    need(re.search(r"\bline (72|73)\b", text), f"no warning about frame 3 of 2: {text}")
-    need(re.search(r"\bline (77|78)\b", text), f"no warning about the interrupted end: {text}")
-    need("cut.csv" in text, "the warnings do not name the file")
-    shown = good("field", "scan", site, path)
-    for warning in report["warnings"]:
-        need(" ".join(warning.split()) in " ".join(shown.split()), f"the readable report leaves out: {warning}")
+    warnings = report["warnings"]
+    for why, (numbers, node) in wanted.items():
+        one = [w for w in warnings if any(re.search(rf"\bline {n}\b", w) for n in numbers)]
+        need(one, f"no warning names line {numbers[0]} ({why}): {warnings}")
+        need(all("cut.csv" in w for w in one), f"a warning does not name the file: {one}")
+        need(node is None or any(re.search(rf"\bnode {node}\b", w) for w in one),
+             f"the warning of line {numbers[0]} does not name node {node}: {one}")
+    need(any("nodes 3, 4, 5, 6" in w for w in warnings), f"no warning names the missing nodes: {warnings}")
+    need(any(re.search(r"\bnode 2\b", w) and not re.search(r"\bline \d", w) for w in warnings),
+         f"no warning names the partial node 2: {warnings}")
+    need(len(warnings) == len(wanted) + 2, f"{len(warnings)} warnings instead of {len(wanted) + 2}: {warnings}")
+    shown = " ".join(good("field", "scan", site, path).split())
+    for warning in warnings:
+        need(" ".join(warning.split()) in shown, f"the readable report leaves out: {warning}")
     # Bytes that are no text at all, in the middle of the file.
     raw = write_scan(tmp / "raw.csv", site_id, *full_node(1), *full_node(2)).read_bytes().splitlines(keepends=True)
     (tmp / "raw.csv").write_bytes(b"".join(raw[:45]) + b"\x00\xff\xfe\x81garbage\n" + b"".join(raw[45:]))
@@ -440,6 +495,11 @@ def refused_scan(tmp):
     keep = right.read_bytes()
     r = program("field", "scan", site, right, "--csv", right)
     need(r.returncode == 2 and right.read_bytes() == keep, "the map may overwrite the scan it was made from")
+    keep = site.read_bytes()
+    for command in (("scan", site, right, "--csv", site), ("plan", site, "--out", site),
+                    ("simulate-scan", site, "--out", site)):
+        r = program("field", *command)
+        need(r.returncode == 2 and site.read_bytes() == keep, f"'field {command[0]}' may overwrite the site file")
 
 
 @criterion("E1.K6", "a full scan of 441 points loads within 10 s and gives report, map and pictures")
@@ -463,7 +523,13 @@ def full_scan(tmp):
     # Pictures of an incomplete scan, one point only.
     small, _, small_id = new_site(tmp, *SMALL_SITE, name="small")
     good("field", "scan", small, write_scan(tmp / "one.csv", small_id, *full_node(5)), "--figures", tmp / "one")
-    need(is_png(tmp / "one" / "rssi.png"), "no picture of a scan of one point")
+    need(is_png(tmp / "one" / "rssi.png") and is_png(tmp / "one" / "coverage.png"), "no pictures of one point")
+    pictures = []
+    for name, loud in (("left", (1, 6)), ("right", (3, 4))):
+        rows = [m for n in range(1, 7) for m in full_node(n, -50 if n in loud else -90)]
+        good("field", "scan", small, write_scan(tmp / f"{name}.csv", small_id, *rows), "--figures", tmp / name)
+        pictures.append((tmp / name / "rssi.png").read_bytes())
+    need(pictures[0] != pictures[1], "two different scans give the same RSSI picture")
 
 
 @criterion("E1.K7", "docs/device-files.md: its examples are what the program writes and accepts")

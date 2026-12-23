@@ -30,11 +30,13 @@ Test command: `.venv/bin/python -m pytest -q` (Windows: .venv/Scripts/python) wi
 ## Interface
 
 All commands: `python -m lorasim field COMMAND ...`; errors as everywhere in the program: `error: ...` on stderr, exit
-code 2, no traceback, no output file written or changed. Every command has `--json`: one JSON object on stdout.
+code 2, no traceback, no output file written or changed; a message about a file names the file, the site file included.
+No output may be the site file or one of the files read: refused. Every command has `--json`: one JSON object on stdout.
+Points of the grid are called nodes in all texts, stations "station 3".
 
 `field new SITE.json [options]` writes a site file. Options: those of the groups "Area and stations" and "Radio" of
 `lorasim.options` with the same names and defaults, except `--spacing`, default 10; and `--frames-per-direction N`,
-default 5. An existing file is refused.
+default 5, 1 to 1000. An existing file is refused.
 
 `field plan SITE.json --out plan.csv` writes the plan (an existing file is overwritten).
 JSON: `site` (id), `nodes`, `frames_per_direction`, `measuring_time_s` = nodes x 4 directions x frames x period.
@@ -42,7 +44,8 @@ The period is the time between two frames of one station, as `lorasim.walks.upda
 
 `field simulate-scan SITE.json --out scan.csv [options]`: the virtual receiver. Options: `--preset`, `--seed`, `--body-loss`
 and those of the groups "Path loss", "Shadowing" and "Multipath and frame noise". JSON: `site`, `nodes`, `rows`.
-Frame rows are the received frames only.
+The area, the stations and the radio always come from the site file, also with `--preset`. The nodes are measured in the
+order 1, 2, ..., each in the directions 1 to 4 in order. Frame rows are the received frames only.
 
 `field scan SITE.json SCAN.csv [SCAN.csv ...] [--csv map.csv] [--figures DIR]`: reads recordings in the given order.
 `--csv` has the format of `lorasim.export.save_map_csv`, measured nodes only, by node number. `--figures` writes `rssi.png` and
@@ -88,13 +91,19 @@ node,direction,station,seq,rssi_dbm,snr_db
   frames every station has sent, 1 to 1000). Between them one row per received frame: station 1-4, `seq` 1 to the number
   sent, each at most once per station; RSSI -200 to 20 dBm, SNR -50 to 50 dB. A frame not received has no row.
 - Direction: 1 = facing along +x, 2 = +y, 3 = -x, 4 = -y.
-- Only a measurement with both its start and its end counts. A start before the end of the last measurement begins anew
-  and leaves the unfinished one out. A line that breaks any rule (columns, numbers, ranges, unknown node, another
-  node or direction than the start said) spoils the measurement it stands in, up to the next start. Outside a
-  measurement it spoils nothing. Blank lines are ignored.
-- The same node and direction measured again, later in the file or in a later file, replaces the earlier one.
-- Every spoilt or unfinished measurement gives a warning with the file name, the line number (from 1, as `line 12`), and
-  the node; missing nodes, partial nodes and a station that was never received give one warning each kind.
+- Only a measurement with both its start and its end counts. A new start before the end leaves out the unfinished one,
+  all its frames included (the battery was cut), and begins anew.
+- A line that breaks any rule (columns, numbers, ranges, unknown node, another node or direction than the start said)
+  spoils the measurement it stands in: everything up to the next start is left out.
+- After an end only a start or a blank line may follow. Any other line (a cut or faulty start, rows without a start)
+  opens a spoilt stretch in the same way, up to the next good start. A line with station 0 and `seq` 0 that is faulty
+  otherwise, e.g. an unknown node, always opens a new spoilt stretch. Blank lines are ignored everywhere.
+- The same node and direction measured again, later in the file or in a later file, replaces the earlier one. Only a
+  complete measurement replaces anything.
+- Warnings: one for every unfinished measurement and every spoilt stretch, with the file name, the number of a line of
+  it (from 1, as `line 12`; for a faulty line its own number), the node where the start named one (as `node 2`), and the
+  reason. One for all missing nodes and one for all partial ones, with their numbers as `nodes 3, 4, 5` (`node 2` for
+  one; after 20 numbers `and 7 more`). One for every station that was never received (`station 3`).
 - Fingerprint of a node and station: the mean over the directions with a received frame of the mean RSSI (dB) in that
   direction; frames = all received frames of the directions used. No frame at all: -140 dBm and 0 frames.
 - Refused as a whole: a missing or unreadable file, first line other than `#lorasim-scan,1` (another kind and another
