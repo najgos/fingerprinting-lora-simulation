@@ -43,6 +43,19 @@ Test command: `.venv/bin/python -m pytest -q` (Windows: .venv/Scripts/python) wi
 - `figures.figure_scan_rssi(site, scan)` and `figure_scan_coverage(site, scan)` for the terminal and later the window.
 - Warnings show the bare file name, or the path as given when two files share a name.
 
+## Live position (stage 2)
+Measured in the 12 worlds of E2.K5, several random streams each; the existing tracking (5000 particles) has 10.02 m.
+- 2000 particles and at most 5000 cells: 9.7 m, worst stream 9.9 m, about 210 kB. 1000: 10.3 m; 3000: 9.5 m and 66 kB more.
+  The grid from 2500 to 10,000 cells makes no measurable difference; neither do 32-bit floats and the integer grids.
+- Noise of one frame = scatter between the 4 directions of a node that the body cosine does not explain + scatter within a
+  direction x (n-1)/n, n frames per direction. For every node with 4 whole directions and every station: the direction means minus
+  their average; one common slope on the cosine; 3 degrees of freedom per node and station. The scatter within a
+  direction alone (0.8 dB2) is far too small, because the receiver stands still: the error is then 16 to 21 % above the
+  existing tracking. Nodes with fewer directions are left out; without any whole node the existing guess of `RadioMap` is used.
+- Receiver state: 64 bytes per particle, resampled in place with a u16 copy count. Estimated, not measured: 157 additions and
+  multiplications per particle and update, some 55 ms for 2000 particles; memory is the limit, not time. The memory of the
+  board (512 kB internal, 8 MB external) is from memory, to be compared with the data sheet.
+
 ## Interface
 
 All commands: `python -m lorasim field COMMAND ...`; errors as everywhere in the program: `error: ...` on stderr, exit
@@ -198,8 +211,8 @@ Little-endian. Header of 128 bytes, then the grids, then the checksum:
 (id), `bytes`, `cells` [nx, ny], `particles`, `usable_stations` (list of numbers), `nodes_measured`, `warnings` (those of the
 scan, and one for every station the map cannot use). Pictures `map_rssi.png` and `map_uncertainty.png`. No usable station:
 refused. `--out` may overwrite any file that starts with `LMAP`, also a damaged map or that of another site; any other existing
-file is refused. A site of 441 nodes takes at most 20 s, 100 to 10,000 particles are allowed. The noise variance is worked out
-from the scatter of the raw frames within a direction. Partial nodes count with a larger variance than whole ones:
+file is refused. A site of 441 nodes takes at most 20 s, 100 to 10,000 particles are allowed. The noise variance is worked out from
+the raw frames, see "Live position" below. Partial nodes count with a larger variance than whole ones:
 with 1 direction of 4, along a whole row of nodes of the default site, at least 1.08 times that of a whole row.
 
 `field simulate-live SITE.json MAP.bin [options] [--csv FILE]`: simulated walks and the live position of the virtual receiver,
@@ -209,8 +222,8 @@ which gets nothing but the map file and the RSSI. Options: those of `simulate-sc
 same seed. No refresh walk. JSON: `site`, `map`, `walks`, `updates` (per walk), `interval_s`, `mean_live_m`, `p90_live_m` (from
 60 s on, as in `track`). CSV: `walk,time_s,true_x_m,true_y_m,live_x_m,live_y_m`, floats as in `lorasim.export`.
 The virtual receiver takes every number it needs from the map file (area, stations, usable stations, period, frames per
-update, particles, noise, correlation, offset, body loss, leg, both grids), and compares only the site id with the site: a file with other numbers and
-a right checksum is followed. The same command gives the same positions.
+update, particles, noise, correlation, offset, body loss, leg, both grids), and compares only the site id with the site: a
+file with other numbers and a right checksum is followed. The same command gives the same positions.
 `simulate-live` refuses a map that is damaged (checksum or size), of another version, no map at all, or of another site, each
 with its own message that names the file.
 

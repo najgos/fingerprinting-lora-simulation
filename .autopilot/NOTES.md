@@ -15,3 +15,10 @@
 - Older code, for the final report: `evaluate --csv q --figures q/fig` with `q` missing writes the CSV and then fails.
 - Stage 1: `field scan --csv a --figures a/../b/fig` does the same; contrived.
 - Manager: `check-contract` also undoes a new contract that is not approved yet; before the approval run only `strays`.
+- Stage 2: E2.K4 does not catch a receiver that replaces the variances of a station by their mean (accuracy hardly changes). The
+  reviewer of `simulate-live` has to look in the code whether the variance of the cell is used. If verify.py changes for another
+  reason: write the variances of each station sorted instead of constant (tried by the check reviewer).
+- At the contract of stage 3: take the question about the particles off "Open questions" in PLAN.md (settled in DECISIONS.md).
+- For the final report: the existing tracking probably assumes too little noise; 16 dB2 lowered the error further (8.9 m).
+- For the final report: the memory of the XIAO ESP32-S3 (512 kB internal, 8 MB external) is from memory, compare the data sheet.
+- Large sites gain from more particles: 200 x 200 m 14.7 m with 2000, 12.3 m with 5000.
