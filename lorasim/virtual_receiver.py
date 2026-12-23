@@ -157,21 +157,27 @@ def simulate_walk(site, route, settings, number=1, device_map=None):
     ``settings`` as for :func:`simulate_scan`, and what changed since the scan acts too: the change over time, the
     receiver offset, the change since the refresh walk and the turn of the body. With a ``device_map``, whose timing
     must be that of the site, the receiver also shows its position. ValueError for settings that are not allowed, a walk
-    that is too long for a recording, or one where no station is heard. The live positions are not finite when the
-    numbers in the map are too large to compute with.
+    that is too long for a recording or shorter than one update, or one where no station is heard. The live positions
+    are not finite when the numbers in the map are too large to compute with.
     """
     s = _at_site(site, settings)
     frames = update_timing(s)[1]
     walk = simulate_checkpoint_walk(s, *route.points.T, site.period_ms, np.random.default_rng(
         [int(s.seed), 10, number]), MAX_WALK_MS)
+    update_ms = frames * site.period_ms
+    n = walk.end_ms // update_ms
+    if n == 0:
+        raise ValueError(f"the walk is too short: it lasts {walk.end_ms / 1000:g} s, one update "
+                         f"{update_ms / 1000:g} s; take a longer route")
     if not walk.time_ms.size:
         raise ValueError("no station is heard on the walk, so the receiver would not start it")
+    if walk.time_ms[0] >= n * update_ms:
+        raise ValueError("no station is heard in a whole update of the walk; take a longer route")
     # The RSSI of a real chip has steps of 0.5 dB; the receiver offset may be any number, which 0.01 dB is enough for.
     rssi = np.round(np.clip(walk.rssi, *RSSI_RANGE_DBM), 2) + 0.0
     live_rows, live = [], np.empty((0, 2))
     if device_map is not None:
-        update_ms = frames * site.period_ms
-        updates = update_rssi(zip(walk.time_ms // update_ms, walk.station, rssi, strict=True), walk.end_ms // update_ms)
+        updates = update_rssi(zip(walk.time_ms // update_ms, walk.station, rssi, strict=True), n)
         live_rows, live = _live_rows(device_map, updates, update_ms, np.random.default_rng([int(s.seed), 11, number]))
     rows = [*live_rows,
             *((int(ms), f"{ms},frame,{j + 1},,,{level},{ratio}") for ms, j, level, ratio in

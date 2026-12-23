@@ -47,6 +47,7 @@ TURN_SD_RAD = math.radians(20.0)  # the body against the walking direction
 OFFSET_SD_DB = 5.0
 MAX_BODY_LOSS_DB = 15.0
 BODY_LOSS_SD_DB = 1.0  # around the estimate of the refresh walk, for the next walk of the same person
+OFFSET_LATER_SD_DB = 0.3  # of the offset too, beside the uncertainty of the estimate
 # Even the best particle is about this far from the person, so the terrain and its change differ a little between the
 # two; without this a precise receiver would leave a few wrong particles with all the weight.
 PARTICLE_GAP_M = 1.0
@@ -175,7 +176,7 @@ class _Walk:
             unknown = UNKNOWN_CHANGE_SHARE * m.scan_variance
             field = m.scan_variance + unknown
         else:
-            offset = m.offset_db + rng.normal(0.0, math.hypot(m.offset_sd_db, 0.3), n)
+            offset = m.offset_db + rng.normal(0.0, math.hypot(m.offset_sd_db, OFFSET_LATER_SD_DB), n)
             half_loss = np.abs(m.body_loss_db + rng.normal(0.0, BODY_LOSS_SD_DB, n)) / 2.0
             unknown = LATER_CHANGE_SHARE * m.change_db2
             field = m.scan_variance + m.change_db2

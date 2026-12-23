@@ -878,3 +878,25 @@ def test_checking_an_output_path_leaves_the_files_as_they_are(tmp_path):
     check_output_file(str(old), "CSV file")
     check_output_file(str(tmp_path / "new.csv"), "CSV file")
     assert old.read_text(encoding="utf-8") == "mine" and os.listdir(tmp_path) == ["old.csv"]
+
+
+@pytest.mark.parametrize("command, option, name", [
+    *(("evaluate", option, name) for option, name in (("--csv", "scan.csv"), ("--figures", "map.png"),
+                                                      ("--figures", "errors.png"))),
+    *((command, option, "scan.csv") for command in ("sweep", "compare", "track") for option in ("--csv", "--png")),
+    ("track", "--time-png", "scan.csv"), ("window", "--screenshot", "scan.csv")])
+def test_no_command_replaces_a_file_of_the_receiver(command, option, name, tmp_path, monkeypatch, capsys):
+    import lorasim.__main__ as cli
+
+    def must_not_run(*args, **kwargs):
+        raise AssertionError("the calculation started")
+
+    for function in ("simulate", "sweep", "compare", "track"):
+        monkeypatch.setattr(cli, function, must_not_run)
+    path = tmp_path / name
+    path.write_bytes(b"#lorasim-scan,1\n#site,01234567\n")
+    needed = ["--param", "k"] if command == "sweep" else []
+    assert run_main(command, *needed, option, str(tmp_path if option == "--figures" else path)) == 2
+    err = capsys.readouterr().err
+    assert err.startswith("error: cannot write the ") and name in err and "a scan of the receiver" in err, err
+    assert path.read_bytes() == b"#lorasim-scan,1\n#site,01234567\n" and os.listdir(tmp_path) == [name]

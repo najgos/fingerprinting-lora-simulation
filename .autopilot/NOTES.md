@@ -31,3 +31,11 @@
 - Stage 3: `simulate_checkpoint_walk` computes every frame moment for all 4 stations and throws three quarters away (walks.py:404).
 - Stage 3: `read_route` accepts a route without its column line and a last line without a line end; refuse both (routes.py:113).
 - Stage 3: `simulate-walk --frame-share` has no effect (the share acts only in the scan); its help should say so.
+- Stage 3: `RadioMap._correct` (used by `track`) leaves the variance too small for a station never heard on the refresh walk; handled only in
+  `device_map`, so that `track` stays the same. For the final report.
+- Stage 3: warnings of a scan and a refresh walk with the same file name in different folders look alike.
+- Stage 3, cleanup: no test covers the terrain part of the noise in a corrected map (`field = m.scan_variance + m.change_db2` in
+  `make_device_map`): an expected value worked out by hand is missing.
+- Stage 3, cleanup: `refresh_updates` is computed twice (`_run_map` and `make_device_map`); "has 1 updates".
+- Stage 3, cleanup: `--refresh` given twice uses the last walk without a message: refuse it.
+- Stage 3, cleanup: the help "existing files are overwritten" (`__main__`, `field_commands`) does not say that files of the receiver are refused.

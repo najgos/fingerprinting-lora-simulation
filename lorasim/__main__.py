@@ -16,7 +16,8 @@
 - ``python -m lorasim window`` opens the desktop window with the settings of the same options as ``evaluate``;
   ``--screenshot PATH`` runs once, saves a picture of the window and exits. Only this command loads Qt.
 
-Bad input prints a message starting with ``error:`` on stderr and exits with code 2.
+Bad input prints a message starting with ``error:`` on stderr and exits with code 2. No command replaces a file of the
+receiver (see ``lorasim.outputs``).
 """
 import argparse
 import dataclasses
@@ -42,7 +43,14 @@ from lorasim.arguments import Parser, UsageError, add_setting_options, argument_
 from lorasim.comparison import EFFECTS
 from lorasim.field_commands import add_field_parser, run_field
 from lorasim.options import SETTING_OPTIONS, name_settings, parse_count, parse_number, parse_payload
-from lorasim.outputs import check_output_file, check_output_folder, real_path, refuse_same_file, write_output
+from lorasim.outputs import (
+    check_output_file,
+    check_output_folder,
+    real_path,
+    refuse_device_file,
+    refuse_same_file,
+    write_output,
+)
 from lorasim.propagation import GROUND_WATER, MODELS, path_loss_db
 from lorasim.radio import BANDWIDTHS_KHZ, SPREADING_FACTORS, SUB_BANDS, channel_frequency_mhz
 from lorasim.reports import MODEL_ERRORS, evaluate_report, format_evaluate, os_error_text, refresh_text
@@ -354,6 +362,8 @@ def _run_evaluate(args):
         taken = {real_path(os.path.join(args.figures, name)) for name in ("", *(name for name, _ in FIGURE_FILES))}
         if args.csv is not None and real_path(args.csv) in taken:
             refuse_same_file("--figures", "--csv", args.csv)
+        for name, _ in FIGURE_FILES:
+            refuse_device_file(os.path.join(args.figures, name), "figure")
     result = simulate(settings)
     if args.csv is not None:
         write_output(args.csv, "CSV file", lambda: save_map_csv(result, args.csv))

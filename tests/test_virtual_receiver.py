@@ -249,3 +249,22 @@ def test_a_walk_longer_than_a_recording_is_refused():
     where = site(width_m=100_000.0, height_m=10.0, spacing_m=50_000.0)
     with pytest.raises(ValueError, match="longer than the 24 hours"):
         simulate_walk(where, make_route(where, [(0, 0), (100_000, 0), (0, 0)]), Settings())
+
+
+def test_a_walk_without_a_whole_update_is_refused(tmp_path):
+    """An update has 5 cycles of 413 ms, 2.065 s: 1 m takes at most 1 / 0.6 = 1.7 s, 5 m at least 5 / 1.4 = 3.6 s."""
+    where = site(sub_band="869.4-869.65")
+    with pytest.raises(ValueError, match=r"the walk is too short: it lasts [01]\.\d+ s, one update 2\.065 s"):
+        simulate_walk(where, make_route(where, [(0, 0), (1, 0)]), Settings())
+    assert len(walk_back(tmp_path, where, [(0, 0), (5, 0)], Settings()).rssi) >= 1
+    # The stations are heard over less than about 925 m, so here only at the very end of the walk. Whatever is recorded
+    # can be read; a walk with all frames after its last whole update is refused.
+    where = site(width_m=3000.0, height_m=10.0, spacing_m=1500.0, tx_dbm=-40.0, stations=((3000.0, 0.0),) * 4)
+    refusals = []
+    for number in range(1, 40):
+        try:
+            walk_back(tmp_path, where, [(2040, 5), (2080, 5)], preset_settings("free-space"), number)
+        except ValueError as exc:
+            refusals.append(str(exc))
+    assert 0 < len(refusals) < 39
+    assert set(refusals) == {"no station is heard in a whole update of the walk; take a longer route"}

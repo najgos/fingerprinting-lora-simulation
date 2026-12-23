@@ -6,20 +6,20 @@ Push: yes
 Conversation language: Polish
 Phase: loop
 Stage: 3 / 4, contract 3 approved
-Iteration: 1 / 8
+Iteration: 2 / 8
 No progress: 0 / 2
-Passing: all of E0, E1 and E2
-Running: builder, iteration 2
+Passing: all of E0, E1 and E2; E3.K4
+Running: builder, iteration 3
 Lock: cse_01YBX8EenNXh2GxAu7rfpej2, since 2026-12-23 18:49
 Waiting for: none
 
 ## Now
-Iteration 1: task 1 built, with the reviewer.
+Iteration 2: task 2 built, with the reviewer.
 
 ## Tasks
 - [x] 1. left over from stage 2 (entries of NOTES.md "first task(s) of stage 3" and "Stage 2, stage review"); `field route`; walk.csv written
       and read; `field simulate-walk` (E3.K2 but for its last part, which needs `field walk`; the plan and route commands of E3.K6)
-- [ ] 2. `field map --refresh`: the corrected map (E3.K4); no command of the program overwrites a recording; `simulate-walk` refuses a walk
+- [x] 2. `field map --refresh`: the corrected map (E3.K4); no command of the program overwrites a recording; `simulate-walk` refuses a walk
       without a whole update
 - [ ] 3. `field walk`: known, live and corrected route, errors, CSV, pictures (E3.K1, K2, K3, K5, K6)
 - [ ] 4. docs/device-files.md: route.csv, walk.csv, replaced passages; README (E3.K7)

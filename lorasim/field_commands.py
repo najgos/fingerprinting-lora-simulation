@@ -9,19 +9,17 @@ routes and the live position.
 - ``field simulate-walk`` writes the recording of a virtual receiver that is carried along a route.
 - ``field scan`` reads the recordings of a scan and reports what was measured, what is missing and what was left out;
   ``--csv PATH`` also writes the fingerprint map, ``--figures DIR`` the figures rssi.png and coverage.png.
-- ``field map`` reads a scan in the same way and writes the map file for the receiver; ``--figures DIR`` also writes the
-  figures map_rssi.png and map_uncertainty.png.
+- ``field map`` reads a scan in the same way and writes the map file for the receiver, corrected by a refresh walk with
+  ``--refresh PATH``; ``--figures DIR`` also writes the figures map_rssi.png and map_uncertainty.png.
 - ``field simulate-live`` lets the virtual receiver follow simulated walks with nothing but the map file and reports the
   errors of its live position; ``--csv PATH`` also writes the positions.
 
-The work is done in ``lorasim.sites``, ``lorasim.routes``, ``lorasim.virtual_receiver``, ``lorasim.recordings`` and
-``lorasim.device_map``. A file of the receiver (its first line starts with ``#lorasim-``) is never replaced, except a
-plan by a new plan and a route by a new route.
+The work is done in ``lorasim.sites``, ``lorasim.routes``, ``lorasim.virtual_receiver``, ``lorasim.recordings``,
+``lorasim.walk_recordings`` and ``lorasim.device_map``. A file of the receiver (its first line starts with
+``#lorasim-``) is never replaced (``lorasim.outputs``), except a plan by a new plan and a route by a new route.
 """
-import codecs
 import json
 import os
-import re
 import sys
 from pathlib import PurePath
 
@@ -36,15 +34,18 @@ from lorasim.device_map import (
     outdated_warnings,
     parse_device_map,
     read_device_map,
+    refresh_updates,
 )
 from lorasim.export import save_live_csv, save_map_csv
 from lorasim.options import parse_count, parse_number, parse_station
 from lorasim.outputs import (
     check_output_file,
     check_output_folder,
+    device_kind,
     real_path,
     refuse_same_file,
     replace_file,
+    start_of,
     write_output,
 )
 from lorasim.recordings import read_scan
@@ -59,7 +60,6 @@ from lorasim.reports import (
     format_virtual_scan,
     format_virtual_walk,
     live_report,
-    os_error_text,
     plan_report,
     route_report,
     scan_report,
@@ -80,6 +80,7 @@ from lorasim.sites import (
     save_site,
 )
 from lorasim.virtual_receiver import save_scan, save_walk, simulate_live, simulate_scan, simulate_walk
+from lorasim.walk_recordings import read_walk
 from lorasim.walks import update_timing
 
 WORLD_GROUPS = ("Path loss", "Shadowing", "Multipath and frame noise")  # of the options, for the virtual receiver
@@ -176,12 +177,17 @@ def add_field_parser(commands):
         "map", allow_abbrev=False, help="compute the map file for the receiver from a scan",
         description="Compute the map file for the receiver from the recordings of a scan: the expected RSSI of every "
                     "station anywhere in the area, how uncertain it is, and every other number the receiver needs to "
-                    "show the position during a walk. The recordings are read as by 'field scan'.")
+                    "show the position during a walk. The recordings are read as by 'field scan'. The recording of a "
+                    "refresh walk corrects the map: it shows the receiver offset, the body loss and what has changed "
+                    "at the site since the scan.")
     device_map.add_argument("site", metavar="SITE.json", help="the site file")
     device_map.add_argument("scans", nargs="+", metavar="SCAN.csv", help="the recordings, in the order they were made")
     device_map.add_argument("--out", required=True, metavar="PATH",
                             help="write the map to this file; an existing map file is overwritten, any other existing "
                                  "file is refused")
+    device_map.add_argument("--refresh", metavar="WALK.csv",
+                            help="correct the map with this recording of a walk along known lines, made shortly "
+                                 "before the map is used (default: none)")
     device_map.add_argument("--figures", metavar="DIR",
                             help="also write the figures map_rssi.png and map_uncertainty.png, one map per station, "
                                  "into this folder (created with any missing parent folders; existing files are "
@@ -242,7 +248,7 @@ def _run_simulate_scan(args):
 
 def _run_route(args):
     _check_output(args.out, "route", "--out", [args.site], replaces="route")
-    if os.path.isfile(args.out) and _device_kind(args.out) != "route":
+    if os.path.isfile(args.out) and device_kind(args.out) != "route":
         raise UsageError(f"cannot write the route {args.out!r}: a file that is not a route already exists there")
     site = _read(read_site, args.site)
     if args.points is not None:
@@ -291,22 +297,27 @@ def _run_scan(args):
 
 
 def _run_map(args):
-    inputs = [args.site, *args.scans]
+    refresh = [] if args.refresh is None else [args.refresh]
+    inputs = [args.site, *args.scans, *refresh]
     _check_output(args.out, "map", "--out", inputs)
     _refuse_foreign(args.out)
     if args.figures is not None:
         _check_figures(args.figures, MAP_FIGURE_FILES, "--out", args.out, inputs)
     site = _read(read_site, args.site)
     scan = _read(read_scan, site, args.scans)
+    walk = None if args.refresh is None else _read(read_walk, args.refresh, site)
     try:
-        raw = make_device_map(site, scan)
+        raw = make_device_map(site, scan, walk)
     except MODEL_ERRORS as exc:
-        raise UsageError(f"no map can be made from {', '.join(map(repr, args.scans))}: {exc}") from None
+        raise UsageError(f"no map can be made from {', '.join(map(repr, [*args.scans, *refresh]))}: {exc}") from None
     device_map = parse_device_map(raw)
     write_output(args.out, "map", lambda: replace_file(args.out, raw))
     if args.figures is not None:
         _save_figures(args.figures, MAP_FIGURE_FILES, site, scan, device_map)
-    return _output(args, device_map_report(site, scan, device_map, map_warnings(scan)), format_device_map, site)
+    updates, warnings = None, map_warnings(scan)
+    if walk is not None:
+        updates, warnings = int(refresh_updates(scan, walk).sum()), [*walk.warnings, *warnings]
+    return _output(args, device_map_report(site, scan, device_map, updates, warnings), format_device_map, site)
 
 
 def _run_simulate_live(args):
@@ -333,25 +344,8 @@ def _check_live(live, path):
 
 def _refuse_foreign(path):
     """Refuse to replace an existing file that is not a map file, whole or damaged."""
-    if os.path.exists(path) and not _start_of(path).startswith(MAGIC):
+    if os.path.exists(path) and not start_of(path).startswith(MAGIC):
         raise UsageError(f"cannot write the map {path!r}: a file that is not a map already exists there")
-
-
-def _start_of(path):
-    """The first bytes of a file that an output would replace."""
-    try:
-        with open(path, "rb") as fh:
-            return fh.read(1000)
-    except OSError as exc:
-        raise UsageError(f"cannot read {path!r}, the file to replace: {os_error_text(exc)}") from None
-
-
-def _device_kind(path):
-    """``"plan"``, ``"scan"``, ``"route"`` or ``"walk"`` for a file of that kind, of any version, None for one that is
-    not of the receiver. What the reader of the recordings skips, a byte order mark and blank lines, may stand before
-    it."""
-    found = re.match(rb"\s*#lorasim-([a-z]{0,20})", _start_of(path).removeprefix(codecs.BOM_UTF8))
-    return None if found is None else found[1].decode("ascii") or "file"
 
 
 def _check_figures(folder, files, option, output, inputs):
@@ -393,11 +387,7 @@ def _check_output(path, what, option, inputs, replaces=None):
         if real_path(path) == real_path(name) or (
                 os.path.exists(path) and os.path.exists(name) and os.path.samefile(path, name)):
             raise UsageError(f"{option} names {path!r}, a file this command reads; give it another name")
-    check_output_file(path, what)
-    if os.path.isfile(path):  # not the terminal, for example, whose first bytes would never come
-        kind = _device_kind(path)
-        if kind is not None and kind != replaces:
-            raise UsageError(f"cannot write the {what} {path!r}: a {kind} of the receiver already exists there")
+    check_output_file(path, what, replaces)
 
 
 def _read(function, *args):

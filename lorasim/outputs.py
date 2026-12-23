@@ -1,15 +1,22 @@
-"""Checks and writing of the files a terminal command is told to write; a refusal is a ``UsageError`` in English."""
+"""Checks and writing of the files a terminal command is told to write; a refusal is a ``UsageError`` in English.
+
+A file of the receiver (its first line starts with ``#lorasim-``) may hold hours of measuring, so no command and no
+export of the window replaces one: :func:`device_kind` recognizes it for both.
+"""
+import codecs
 import contextlib
 import os
+import re
 import shutil
 
 from lorasim.arguments import UsageError
 from lorasim.reports import os_error_text
 
 
-def check_output_file(path, what):
+def check_output_file(path, what, replaces=None):
     """Refuse, before a long run, a file that cannot be written: an empty path, a folder, a file in a missing folder,
-    or one the system does not let the program open for writing. An existing file keeps its content."""
+    or one the system does not let the program open for writing; and one of the receiver, unless it is of the kind
+    ``replaces``. An existing file keeps its content."""
     if not path:
         raise UsageError(f"cannot write the {what} {path!r}: the path is empty")
     folder = os.path.dirname(os.path.abspath(path))
@@ -22,6 +29,33 @@ def check_output_file(path, what):
     if not existed:
         with contextlib.suppress(OSError):
             os.remove(path)
+    refuse_device_file(path, what, replaces)
+
+
+def refuse_device_file(path, what, replaces=None):
+    """Refuse to write over a file of the receiver, unless it is of the kind ``replaces``."""
+    kind = device_kind(path)
+    if kind is not None and kind != replaces:
+        raise UsageError(f"cannot write the {what} {path!r}: a {kind} of the receiver already exists there")
+
+
+def device_kind(path):
+    """``"plan"``, ``"scan"``, ``"route"`` or ``"walk"`` for an existing file of that kind, of any version, None for
+    one that is not of the receiver and without a file. What the reader of the recordings skips, a byte order mark and
+    blank lines, may stand before it."""
+    if not os.path.isfile(path):  # the terminal, for example, whose first bytes would never come
+        return None
+    found = re.match(rb"\s*#lorasim-([a-z]{0,20})", start_of(path).removeprefix(codecs.BOM_UTF8))
+    return None if found is None else found[1].decode("ascii") or "file"
+
+
+def start_of(path):
+    """The first bytes of a file that an output would replace."""
+    try:
+        with open(path, "rb") as fh:
+            return fh.read(1000)
+    except OSError as exc:
+        raise UsageError(f"cannot read {path!r}, the file to replace: {os_error_text(exc)}") from None
 
 
 def check_output_folder(path, what):

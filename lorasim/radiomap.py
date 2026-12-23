@@ -137,7 +137,7 @@ class RadioMap:
         self.correlation_m, self.noise_db2, self.scan_variance = math.hypot(width_m, height_m), 1.0, 1.0
         self.terrain_db2 = np.zeros(len(stations))
         self.change_db2 = None
-        self.offset_db = self.offset_sd_db = self.body_loss_db = None
+        self.offset_db = self.offset_sd_db = self.body_loss_db = self.body_loss_sd_db = None
         self.mean, self.variance = np.zeros((2, len(stations), self._x.size))
         # Directions to the stations: the cosine and sine of θ, both 0 at a station itself.
         dx, dy = stations[:, 0, None] - self._x, stations[:, 1, None] - self._y
@@ -209,7 +209,8 @@ class RadioMap:
 
     def _round(self):
         self.mean, self.variance = np.round(self.mean, _DECIMALS), np.round(self.variance, _DECIMALS)
-        for name in ("scan_variance", "noise_db2", "change_db2", "offset_db", "offset_sd_db", "body_loss_db"):
+        for name in ("scan_variance", "noise_db2", "change_db2", "offset_db", "offset_sd_db", "body_loss_db",
+                     "body_loss_sd_db"):
             value = getattr(self, name)
             if value is not None:
                 setattr(self, name, round(value, _DECIMALS))
@@ -218,6 +219,17 @@ class RadioMap:
         """Index of the raster cell of points inside the area."""
         (width, height), (nx, ny) = self._size, self._shape
         return (np.rint(y * ((ny - 1) / height)) * nx + np.rint(x * ((nx - 1) / width))).astype(np.intp)
+
+    def raise_terrain(self, least_db2):
+        """Take a terrain variance s² of at least ``least_db2``, one value per station, where the scan cannot show it.
+        The expected RSSI stays, its variance grows with s²; a refresh walk has to come after this."""
+        ratio = np.ones(len(self.stations))
+        ratio[self.usable] = np.maximum(least_db2[self.usable] / self.terrain_db2[self.usable], 1.0)
+        self.scan_variance += float(((ratio - 1.0) * self.terrain_db2)[self.usable].mean())
+        self.terrain_db2 = self.terrain_db2 * ratio
+        self.variance = self.variance * ratio[:, None]
+        for members, scan in self._groups:
+            scan.variance = scan.variance * ratio[members]
 
     def refresh(self, x, y, facing, rssi, stop):
         """Learn from a refresh walk (see the module's text). ``rssi`` is (r, stations), nan for no frame."""
@@ -271,7 +283,8 @@ class RadioMap:
         if half_loss < 0:
             offset, half_loss = b[0] / a[0, 0], 0.0
         self.offset_db, self.body_loss_db = float(offset), float(2.0 * half_loss)
-        self.offset_sd_db = float(math.sqrt(np.linalg.inv(a)[0, 0]))
+        self.offset_sd_db, half_loss_sd = np.sqrt(np.diag(np.linalg.inv(a))).tolist()
+        self.body_loss_sd_db = 2.0 * half_loss_sd
         self.change_db2, self.noise_db2 = change, noise
         self._correct(x, y, {j: (ok, c[:, 2] - offset - half_loss * c[:, 1]) for j, (ok, c) in columns.items()}, stop)
         self._round()

@@ -286,7 +286,7 @@ The file may have any name; it is called `map.bin` here. It is binary: a header 
 | 56 | u16 | nx, columns of the grids, at least 2 |
 | 58 | u16 | ny, rows of the grids, at least 2 |
 | 60 | u8 | usable stations: bit 0 (the lowest) is station 1, bit 3 is station 4. A station whose bit is 0 was never received in the scan. At least one of the four is usable. Ignore the bits 4 to 7 |
-| 61 | u8 | bit 0: 1 when the map was corrected by a refresh walk. The program does not write such maps yet, but the bit changes the meaning of the body loss at offset 96. The other bits are 0; ignore them |
+| 61 | u8 | bit 0: 1 when the map was corrected by a refresh walk, else 0. The bit changes the meaning of the body loss at offset 96. The other bits are 0; ignore them |
 | 62 | u16 | number of particles, 100 to 10,000 |
 | 64 | u32 | radio: frequency, Hz |
 | 68 | u32 | radio: bandwidth, Hz |

@@ -2,7 +2,7 @@
 
 :func:`make_device_map` gives the bytes of the file, :func:`parse_device_map` and :func:`read_device_map` what they say.
 The receiver knows only this file, so every number of its calculation is in it. The numbers are those of
-``lorasim.tracking`` without a refresh walk, with three differences:
+``lorasim.tracking``, with or without a refresh walk, with these differences:
 
 - The noise of one update comes from the raw frames (:func:`_noise`): in a scan the receiver stands still and turns by
   quarters, so the scatter within a direction is far too small, and the guess of :class:`~lorasim.radiomap.RadioMap`
@@ -10,6 +10,11 @@ The receiver knows only this file, so every number of its calculation is in it. 
 - A node where a station was not heard in all directions counts less (:func:`_weights`).
 - A station heard at a few nodes only gets a variance of the terrain that is assumed (``ENOUGH_NODES``): its own
   RSSI cannot show it, and the curve through a few nodes meets all of them.
+
+A refresh walk corrects the map as in the tracking (:meth:`~lorasim.radiomap.RadioMap.refresh`), from the scan with the
+weights and the variances above. The noise is then the larger one of two: that of the raw frames, and that of the
+walk, which also shows what the straying of the person adds. The latter alone is too small with several frames in an
+update (see :func:`_noise`).
 """
 import math
 import struct
@@ -22,13 +27,23 @@ from lorasim.radiomap import _MIN_VARIANCE, RadioMap, _lattice
 from lorasim.reports import os_error_text
 from lorasim.simulation import N_STATIONS
 from lorasim.sites import DIRECTIONS
-from lorasim.tracking import MAX_BODY_LOSS_DB, OFFSET_SD_DB, UNKNOWN_CHANGE_SHARE, leg_s, particle_noise_db2
+from lorasim.tracking import (
+    BODY_LOSS_SD_DB,
+    LATER_CHANGE_SHARE,
+    MAX_BODY_LOSS_DB,
+    OFFSET_LATER_SD_DB,
+    OFFSET_SD_DB,
+    UNKNOWN_CHANGE_SHARE,
+    leg_s,
+    particle_noise_db2,
+)
 from lorasim.walks import update_timing
 
 MAGIC, VERSION = b"LMAP", 1
 PARTICLES, PARTICLE_RANGE = 2000, (100, 10_000)
 CELLS, CELL_RANGE = 5000, (2500, 10_000)  # aimed at, and allowed
 ENOUGH_NODES, ASSUMED_TERRAIN_DB2 = 10, 16.0  # with fewer nodes the terrain varies by 4 dB at least, an assumption
+MIN_REFRESH_UPDATES = 20
 STEPS_PER_DB = 100  # the grids are in 0.01 dBm and 0.01 dB²
 
 _HEADER = struct.Struct("<4sHHIIff8fHHBBHIIBBHI7f20x")
@@ -64,13 +79,19 @@ class DeviceMap:
     variance: np.ndarray  # the same, dB²
 
 
-def make_device_map(site, scan):
-    """The bytes of the map file of a :class:`~lorasim.sites.Site` from its :class:`~lorasim.recordings.Scan`.
+def make_device_map(site, scan, walk=None):
+    """The bytes of the map file of a :class:`~lorasim.sites.Site` from its :class:`~lorasim.recordings.Scan`,
+    corrected by the recording of a refresh walk (:class:`~lorasim.walk_recordings.Walk`) if one is given.
 
-    ValueError without any received frame, or when a number does not fit into the file.
+    ValueError without any received frame, with too short a refresh walk, or when a number does not fit into the file.
     """
     if not scan.map_frames.any():
         raise ValueError("no station was heard in any measurement")
+    if walk is not None:
+        used = refresh_updates(scan, walk)
+        if used.sum() < MIN_REFRESH_UPDATES:
+            raise ValueError(f"the refresh walk has {used.sum()} updates on the way between two checkpoints pressed "
+                             f"one after the other with a station of the map heard; {MIN_REFRESH_UPDATES} are needed")
     s = site.settings
     width, height = float(s.width_m), float(s.height_m)
     stations = np.array(site.stations, dtype=float)
@@ -79,21 +100,29 @@ def make_device_map(site, scan):
     # Extreme but valid settings may overflow inside numpy; the numbers are checked below instead.
     nx, ny = _raster(width, height)
     with np.errstate(over="ignore", divide="ignore", invalid="ignore", under="ignore"):
-        radio_map = RadioMap(stations, width, height, scan.map_x, scan.map_y, scan.map_rssi, scan.map_frames,
-                             lambda: None, _weights(mean, cosine, slope, between), (nx, ny))
-        usable = radio_map.usable
-        terrain = np.where(usable, radio_map.terrain_db2, 1.0)
-        few = _nodes_heard(scan) < ENOUGH_NODES
-        raised = np.where(few, np.maximum(ASSUMED_TERRAIN_DB2 / terrain, 1.0), 1.0)
-        field = radio_map.scan_variance + float(((raised - 1.0) * terrain)[usable].mean())
-        unknown = UNKNOWN_CHANGE_SHARE * field
-        # The guess is that for a fingerprint of weight 1: of one direction.
-        noise = particle_noise_db2(radio_map.noise_db2 if noise is None else noise,
-                                   field + unknown, radio_map.correlation_m)
-        rssi = np.rint(radio_map.mean * usable[:, None] * STEPS_PER_DB)
-        variance = np.rint((radio_map.variance * raised[:, None] + unknown) * usable[:, None] * STEPS_PER_DB)
-        floats = np.array([width, height, *stations.ravel(), radio_map.correlation_m, noise, 0.0, OFFSET_SD_DB,
-                           0.0, MAX_BODY_LOSS_DB, leg_s(width, height)], dtype=np.float32)
+        m = RadioMap(stations, width, height, scan.map_x, scan.map_y, scan.map_rssi, scan.map_frames,
+                     lambda: None, _weights(mean, cosine, slope, between), (nx, ny))
+        m.raise_terrain(np.where(_nodes_heard(scan) < ENOUGH_NODES, ASSUMED_TERRAIN_DB2, 0.0))
+        if walk is None:
+            unknown = UNKNOWN_CHANGE_SHARE * m.scan_variance
+            field = m.scan_variance + unknown
+            receiver = 0.0, OFFSET_SD_DB, 0.0, MAX_BODY_LOSS_DB
+            if noise is None:
+                noise = m.noise_db2  # a guess, for a fingerprint of weight 1: of one direction
+        else:
+            m.refresh(*walk.known[used].T, walk.facing[used], walk.rssi[used], lambda: None)
+            # A station not heard on the whole walk may have changed as much as the others.
+            unseen = np.isnan(walk.rssi[used]).all(axis=0)
+            unknown = (LATER_CHANGE_SHARE + unseen[:, None]) * m.change_db2
+            field = m.scan_variance + m.change_db2
+            receiver = (m.offset_db, math.hypot(m.offset_sd_db, OFFSET_LATER_SD_DB),
+                        m.body_loss_db, max(m.body_loss_sd_db, BODY_LOSS_SD_DB))
+            noise = max(noise or 0.0, m.noise_db2)
+        noise = particle_noise_db2(noise, field, m.correlation_m)
+        rssi = np.rint(m.mean * m.usable[:, None] * STEPS_PER_DB)
+        variance = np.rint((m.variance + unknown) * m.usable[:, None] * STEPS_PER_DB)
+        floats = np.array([width, height, *stations.ravel(), m.correlation_m, noise, *receiver, leg_s(width, height)],
+                          dtype=np.float32)
     if not (np.isfinite(rssi).all() and np.isfinite(variance).all() and np.isfinite(floats).all()
             and floats[[0, 1, 10]].min() > 0):
         raise ValueError("the size of the area, a station position or the RSSI is too large or too small for the map")
@@ -104,10 +133,17 @@ def make_device_map(site, scan):
             + np.minimum(variance, 2**16 - 1).astype("<u2").tobytes())
     head = _HEADER.pack(
         MAGIC, VERSION, _HEADER.size, _HEADER.size + len(body) + _CHECKSUM.size, int(site.id, 16),
-        *floats[:10].tolist(), nx, ny, sum(1 << int(j) for j in np.flatnonzero(usable)), 0, PARTICLES,
-        site.frequency_hz, int(s.bw_khz) * 1000, int(s.sf), int(s.payload_bytes), update_timing(s)[1], site.period_ms,
-        *floats[10:].tolist())
+        *floats[:10].tolist(), nx, ny, sum(1 << int(j) for j in np.flatnonzero(m.usable)), int(walk is not None),
+        PARTICLES, site.frequency_hz, int(s.bw_khz) * 1000, int(s.sf), int(s.payload_bytes), update_timing(s)[1],
+        site.period_ms, *floats[10:].tolist())
     return head + body + _CHECKSUM.pack(zlib.crc32(head + body))
+
+
+def refresh_updates(scan, walk):
+    """Which updates of a refresh walk correct the map, (n,) bool: those on the way from one checkpoint to the next, the
+    person facing along the line, in which a station of the scan was heard."""
+    heard = np.isfinite(walk.rssi[:, scan.map_frames.any(axis=0)]).any(axis=1)
+    return np.isfinite(walk.facing) & heard
 
 
 def map_warnings(scan):

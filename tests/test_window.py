@@ -468,6 +468,25 @@ def test_save_figures_after_only_a_sweep_writes_the_sweep_figure(win, app, tmp_p
     assert np.array_equal(np.asarray(Image.open(out / "sweep.png")), np.asarray(Image.open(tmp_path / "api.png")))
 
 
+def test_no_export_replaces_a_file_of_the_receiver(win, app, tmp_path):
+    win.set_settings(Settings(spacing_m=20, test_points=20, seed=2))
+    win.run()
+    wait(win, app)
+    walk = b"#lorasim-walk,1\n#site,01234567\n"
+    for name, save in (("map.csv", lambda: win.export_csv(tmp_path / "map.csv")),
+                       ("errors.png", lambda: win.save_figures(tmp_path))):
+        (tmp_path / name).write_bytes(walk)
+        save()
+        text = find(win, "status").text()
+        assert text.startswith("error: cannot") and name in text and "is a walk of the receiver" in text, text
+        assert [p.name for p in tmp_path.iterdir()] == [name] and (tmp_path / name).read_bytes() == walk
+        (tmp_path / name).write_bytes(b"#lorasin")  # any other file makes way as before
+        save()
+        assert not find(win, "status").text().startswith("error:") and (tmp_path / name).read_bytes() != b"#lorasin"
+        for path in tmp_path.iterdir():
+            path.unlink()
+
+
 def test_save_figures_checks_every_target_before_writing_any(win, app, tmp_path):
     import stat
     win.set_settings(Settings(spacing_m=20, test_points=20, seed=2))

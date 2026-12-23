@@ -205,9 +205,10 @@ def scan_report(site, scan):
     }
 
 
-def device_map_report(site, scan, device_map, warnings):
+def device_map_report(site, scan, device_map, refresh_updates, warnings):
     """Values of a :class:`~lorasim.device_map.DeviceMap` made from a scan as a dict with the JSON keys of
-    ``field map``. ``warnings``: those of ``lorasim.device_map.map_warnings``."""
+    ``field map``. ``refresh_updates``: how many updates of a refresh walk corrected it, None without one.
+    ``warnings``: those of the walk and of ``lorasim.device_map.map_warnings``."""
     _, ny, nx = device_map.rssi.shape
     return {
         "site": site.id,
@@ -217,6 +218,8 @@ def device_map_report(site, scan, device_map, warnings):
         "particles": device_map.particles,
         "usable_stations": [station for station, usable in enumerate(device_map.usable, start=1) if usable],
         "nodes_measured": len(scan.map_nodes),
+        "refresh": None if refresh_updates is None else {"updates": refresh_updates, "offset_db": device_map.offset_db,
+                                                         "body_loss_db": device_map.body_loss_db[0]},
         "warnings": [*scan.warnings, *warnings],
     }
 
@@ -225,11 +228,15 @@ def format_device_map(site, report):
     """Readable text with units for the values of :func:`device_map_report`; warnings on 'warning:' lines."""
     nx, ny = report["cells"]
     stations = ", ".join(str(station) for station in report["usable_stations"])
+    refresh = "none" if report["refresh"] is None else (
+        f"{report['refresh']['updates']} updates; found receiver offset {report['refresh']['offset_db']:.1f} dB, "
+        f"body loss {report['refresh']['body_loss_db']:.1f} dB")
     return "\n".join([
         f"Site:            {site.name} (id {report['site']})",
         f"Map:             id {report['map']}, {report['bytes'] / 1000:.1f} kB, {nx} x {ny} cells",
         f"Stations:        {stations}",
         f"Nodes:           {report['nodes_measured']} of {len(site.nodes)} measured",
+        f"Refresh walk:    {refresh}",
         f"Live position:   {report['particles']} particles",
         *(f"warning: {text}" for text in report["warnings"]),
     ])

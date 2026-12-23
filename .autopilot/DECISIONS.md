@@ -49,6 +49,12 @@ Reference in 12 worlds with 4 walks each, existing tracking: without a refresh w
 The corrected route needs a limited delay: a throwaway version with 5000 particles was best with 40 to 120 s (0.95 to 1.00 of the existing
 tracking), 1.09 with the whole walk; 2000 particles with 60 s gave 1.14 and fail.
 
+- Corrected map: 7.73 m live against 7.49 m for the existing tracking (1.03, 12 worlds). Its noise is the larger of the raw-frame noise and
+  the noise found on the refresh walk: raw frames alone gave 1.06, the walk alone was worse with 5 frames per update. The variance of
+  stations with few nodes is raised before the refresh; near the walk it falls, because the walk measured there. A usable station never heard
+  on the refresh walk gets the whole found change added to its variance. Deviation of the body loss: 1 dB as in the tracking, larger when
+  the walk cannot tell it from the offset. `refresh.updates` counts updates in which a station usable in the map was heard.
+- The one check against overwriting recordings is `outputs.device_kind`.
 - One reader for both commands: `walk_recordings.read_walk(path, site, device_map=None)` returns a `Walk` (per update RSSI, known position,
   direction, live position; nan = no value). On the way = `facing` is finite. Without a map the timing of the site counts, with one the map's.
 - An undo takes back the latest press that counts at that moment; then the remaining presses are judged again, so that a press taken back

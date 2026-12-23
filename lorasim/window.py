@@ -77,6 +77,7 @@ from lorasim.options import (
     name_settings,
     number_text,
 )
+from lorasim.outputs import device_kind
 from lorasim.reports import MODEL_ERRORS, evaluate_report, format_evaluate, os_error_text, refresh_text
 from lorasim.simulation import DEFAULT_SOURCES, PRESETS, Settings, preset_settings, simulate
 from lorasim.sweeps import DEFAULT_REPEATS, SWEEP_PARAMETERS, Cancelled, sweep
@@ -453,7 +454,7 @@ def _output_path(path):
 
 def _save_reason(exc):
     """Why saving failed, as one English line."""
-    return " ".join(str(exc).split()) if isinstance(exc, _SaveError) else _reason(exc)
+    return " ".join(str(exc).split()) if isinstance(exc, (_SaveError, UsageError)) else _reason(exc)
 
 
 def _check_folder(folder):
@@ -468,17 +469,21 @@ def _check_folder(folder):
 
 
 def _target_problem(path):
-    """Why the file ``path`` (absolute) cannot be overwritten: 'is a folder' or 'is read-only'; ``None`` if it can."""
+    """Why the file ``path`` (absolute) cannot be overwritten: 'is a folder', 'is read-only' or, for example, 'is a scan
+    of the receiver'; ``None`` if it can."""
     if os.path.isdir(path):
         return "is a folder"
     if os.path.exists(path) and not os.access(path, os.W_OK):
         return "is read-only"
+    kind = device_kind(path)
+    if kind is not None:
+        return f"is a {kind} of the receiver"
     return None
 
 
 def _check_file(path):
-    """_SaveError when the file ``path`` (absolute) cannot be written: it is a folder or read-only, or its folder is
-    missing (a part of that folder that is a file is named as such)."""
+    """_SaveError when the file ``path`` (absolute) cannot be written: it is a folder, read-only or of the receiver,
+    or its folder is missing (a part of that folder that is a file is named as such)."""
     problem = _target_problem(path)
     if problem is not None:
         raise _SaveError(f"it {problem}")

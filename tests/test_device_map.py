@@ -15,11 +15,14 @@ from lorasim.device_map import (
     map_warnings,
     parse_device_map,
     read_device_map,
+    refresh_updates,
 )
 from lorasim.recordings import read_scan
+from lorasim.routes import make_route
 from lorasim.simulation import Settings, preset_settings
 from lorasim.sites import Site
-from lorasim.virtual_receiver import save_scan, simulate_scan
+from lorasim.virtual_receiver import save_scan, save_walk, simulate_scan, simulate_walk
+from lorasim.walk_recordings import Walk, read_walk
 
 
 def small(**settings):
@@ -217,3 +220,148 @@ def test_a_scan_that_gives_no_map(tmp_path):
         site = small(**settings)
         with pytest.raises(ValueError, match=words):
             make_device_map(site, scan_of(tmp_path, site, Settings()))
+
+
+# --- maps corrected by a refresh walk ---
+
+LARGE = Site("Test site", Settings(width_m=100.0, height_m=60.0, spacing_m=20.0), 2)  # 24 nodes
+NODES_LARGE = range(1, 25)
+
+
+def levels(site, x, y):
+    """RSSI in free space, the stations 0.8 m higher than the receiver: 13 dBm + 2 x 3 dBi
+    - (20 log10(d) + 20 log10(868.1) - 27.55) dB."""
+    sx, sy = np.transpose(site.stations)
+    d = np.sqrt((x[:, None] - sx) ** 2 + (y[:, None] - sy) ** 2 + 0.8 ** 2)
+    return 19 - (20 * np.log10(d) + 58.77 - 27.55)
+
+
+def lines(site, offset=0.0, body_loss=0.0, rows=(10.0, 30.0, 50.0), step_m=2.0, change=lambda x, y: 0.0):
+    """A refresh walk along the x axis there and back: every station loses nothing in front of the person and
+    ``body_loss`` behind them. The map of a scan in 4 directions holds half of it, so the offset is what is left."""
+    x = np.arange(step_m / 2, site.settings.width_m, step_m)
+    known = np.concatenate([np.column_stack([x[::1 - 2 * (i % 2)], np.full(x.size, y)]) for i, y in enumerate(rows)])
+    facing = np.concatenate([np.full(x.size, math.pi * (i % 2)) for i in range(len(rows))])
+    x, y = known.T
+    sx, sy = np.transpose(site.stations)
+    cosine = (sx - x[:, None]) * np.cos(facing)[:, None] / np.hypot(x[:, None] - sx, y[:, None] - sy)
+    rssi = levels(site, x, y) + offset - body_loss * (1 - cosine) / 2 + change(x, y)
+    return Walk(map_id=None, period_ms=site.period_ms, frames=1, duration_s=4.122 * x.size, rssi=rssi,
+                live=np.full(known.shape, np.nan), known=known, facing=facing)
+
+
+def test_a_refresh_walk_gives_the_offset_and_the_body_loss(tmp_path):
+    scan = scan_of(tmp_path, LARGE, preset_settings("free-space"))
+    before = parse_device_map(make_device_map(LARGE, scan))
+    raw = make_device_map(LARGE, scan, lines(LARGE, offset=8.0, body_loss=10.0))
+    m = parse_device_map(raw)
+    assert m.refreshed and raw[61] == 1 and m.id != before.id and raw[:61] == make_device_map(LARGE, scan)[:61]
+    # The scan had no body: 8 dB more and 10 dB behind the body are 3 dB more on average and 5 dB either way.
+    assert m.offset_db == pytest.approx(3, abs=0.3) and m.body_loss_db[0] == pytest.approx(10, abs=0.3)
+    # The next walk: 0.3 dB for the offset beside its own error, 1 dB for the body loss.
+    assert 0.3 <= m.offset_sd_db < 0.6 and m.body_loss_db[1] == 1
+    assert np.abs(m.rssi - before.rssi).mean() < 0.3
+    # What does not count: standing, an unknown place, and an update in which nothing was heard.
+    walk = lines(LARGE, offset=8.0, body_loss=10.0)
+    walk.facing[3], walk.known[3] = np.nan, 1.0
+    walk.facing[7], walk.known[7] = np.nan, np.nan
+    walk.rssi[[3, 7]] += 40
+    walk.rssi[11], walk.rssi[12, :3] = np.nan, np.nan
+    assert np.flatnonzero(~refresh_updates(scan, walk)).tolist() == [3, 7, 11]
+    assert parse_device_map(make_device_map(LARGE, scan, walk)).offset_db == pytest.approx(3, abs=0.3)
+
+
+def test_a_refresh_walk_corrects_the_map_where_the_site_changed(tmp_path):
+    scan = scan_of(tmp_path, LARGE, preset_settings("free-space"))
+    changed = lines(LARGE, change=lambda x, y: np.where(x > 60, -8.0, 0.0)[:, None] * [1, 0, 0, 0])
+    same, m = (parse_device_map(make_device_map(LARGE, scan, walk)) for walk in (lines(LARGE), changed))
+    x, y = np.linspace(0, 100, m.rssi.shape[2]), np.linspace(0, 60, m.rssi.shape[1])
+    near = (np.abs(y - 30) < 20) & (np.abs(y - 20) > 6) & (np.abs(y - 40) > 6)  # less is corrected between the lines
+    change = (m.rssi - same.rssi)[:, near]
+    step = [part[:, x > 70].mean() - part[:, x < 50].mean() for part in change]
+    assert step[0] == pytest.approx(-8, abs=1) and step[1:] == pytest.approx([0, 0, 0], abs=0.5)
+    assert m.variance.mean() > same.variance.mean()  # a site that changes is less certain
+
+
+def test_the_uncertainty_of_few_nodes_stays_after_a_refresh_walk(tmp_path):
+    """9 nodes heard station 2 and 10 station 3; the free space itself shows no terrain. The walk along y = 10 m says
+    something about its surroundings only."""
+    heard = {1: NODES_LARGE, 2: range(1, 10), 3: range(1, 11), 4: NODES_LARGE}
+    scan = scan_of(tmp_path, LARGE, preset_settings("free-space"), lambda n, d, s: s == 0 or n in heard[s])
+    m = parse_device_map(make_device_map(LARGE, scan, lines(LARGE, rows=(10.0,))))
+    far = np.linspace(0, 60, m.rssi.shape[1]) > 50
+    assert m.refreshed and m.variance[1][far].mean() > 4 and m.variance[[0, 2, 3]][:, far].max() < 0.5
+    assert m.variance[1][~far].min() < 1  # seen by the walk
+    # The walk does see how much the terrain varies, but the noise of a particle holds a share of the assumed one.
+    whole = parse_device_map(make_device_map(LARGE, scan_of(tmp_path, LARGE, preset_settings("free-space")),
+                                             lines(LARGE, rows=(10.0,))))
+    assert m.noise_db2 >= whole.noise_db2
+
+
+def test_partial_nodes_stay_uncertain_after_a_refresh_walk(tmp_path):
+    """The nodes along y = 60 m against those along y = 40 m; the walk along y = 0 came near neither."""
+    site = Site("Test site", Settings(width_m=100.0, height_m=60.0, spacing_m=10.0), 2)
+    world = preset_settings("realistic")
+    save_walk(site, simulate_walk(site, make_route(site, [(0, 0), (100, 0), (0, 0)]), world), tmp_path / "walk.csv")
+    walk = read_walk(tmp_path / "walk.csv", site)
+    row = [i for i, (_, y) in enumerate(site.nodes, start=1) if y == 60]
+
+    def beside(directions):
+        scan = scan_of(tmp_path, site, world, lambda n, d, s: n not in row or d in directions)
+        m = parse_device_map(make_device_map(site, scan, walk))
+        y = np.linspace(0, 60, m.rssi.shape[1])
+        assert m.refreshed
+        return m.variance[:, y > 58].mean() / m.variance[:, np.abs(y - 40) < 2].mean()
+
+    whole, partial, missing = beside((1, 2, 3, 4)), beside((1,)), beside(())
+    assert 1.08 * whole < partial < missing
+
+
+def test_the_noise_of_the_frames_stays_after_a_refresh_walk(tmp_path):
+    """As above: the frames of the scan scatter by 9 dB2 more, those of the walk not at all."""
+    scan_of(tmp_path, LARGE, preset_settings("free-space"))
+    rows = [row.split(",") for row in (tmp_path / "scan.csv").read_text(encoding="ascii").splitlines()[3:]]
+    for row in rows:
+        if row[2] != "0":
+            row[4] = str(float(row[4]) + (3 if row[3] == "1" else -3))
+    save_scan(LARGE, [",".join(row) for row in rows], tmp_path / "loud.csv")
+    quiet, loud = (read_scan(LARGE, [tmp_path / name]) for name in ("scan.csv", "loud.csv"))
+    assert parse_device_map(make_device_map(LARGE, loud, lines(LARGE))).noise_db2 == pytest.approx(9, abs=0.5)
+    # A walk with more noise than the scan counts too: 4 dB up and down in turn are 16 dB2.
+    noisy = lines(LARGE)
+    noisy.rssi[:] += 4 * np.random.default_rng(1).choice([-1, 1], noisy.rssi.shape)
+    assert parse_device_map(make_device_map(LARGE, quiet, lines(LARGE))).noise_db2 == 1
+    assert parse_device_map(make_device_map(LARGE, loud, noisy)).noise_db2 == pytest.approx(16, abs=3)
+
+
+def test_stations_missing_in_the_scan_or_on_the_refresh_walk(tmp_path):
+    scan = scan_of(tmp_path, LARGE, preset_settings("free-space"), lambda n, d, s: s != 3)
+    walk = lines(LARGE, change=lambda x, y: np.where(x > 60, -8.0, 0.0)[:, None])
+    heard = parse_device_map(make_device_map(LARGE, scan, walk))
+    # Station 3 stays unusable although the walk heard it, and an update with nothing else does not count.
+    assert heard.usable.tolist() == [True, True, False, True]
+    assert not heard.rssi[2].any() and not heard.variance[2].any()
+    walk.rssi[5:15, [0, 1, 3]] = np.nan
+    assert refresh_updates(scan, walk).sum() == len(walk.rssi) - 10
+    # Station 4 not heard on the walk: the change of the site is unknown there, not absent.
+    walk.rssi[:, 3] = np.nan
+    unseen = parse_device_map(make_device_map(LARGE, scan, walk))
+    assert unseen.usable[3] and unseen.variance[3].min() > heard.variance[3].max()
+
+
+def test_a_body_loss_that_the_walk_cannot_show_stays_uncertain(tmp_path):
+    """Only station 1 is there, and the person walks straight away from it: nothing tells the body from the offset."""
+    scan = scan_of(tmp_path, LARGE, preset_settings("free-space"), lambda n, d, s: s < 2)
+    walk = lines(LARGE, body_loss=10.0, rows=(0.0,))
+    m = parse_device_map(make_device_map(LARGE, scan, walk))
+    assert m.body_loss_db[1] > 10 and m.offset_sd_db > 5
+
+
+def test_a_refresh_walk_that_is_too_short_is_refused(tmp_path):
+    scan = scan_of(tmp_path, LARGE, preset_settings("free-space"))
+    walk = lines(LARGE)
+    walk.facing[20:] = np.nan
+    assert parse_device_map(make_device_map(LARGE, scan, walk)).refreshed
+    walk.facing[19] = np.nan
+    with pytest.raises(ValueError, match="the refresh walk has 19 updates on the way .*; 20 are needed"):
+        make_device_map(LARGE, scan, walk)

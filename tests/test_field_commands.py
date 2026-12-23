@@ -208,12 +208,14 @@ def test_map(site, tmp_path, capsys):
     nx, ny = report["cells"]
     assert report == {"site": site_id(capsys, site), "map": raw[:-5:-1].hex(), "bytes": len(raw), "cells": [nx, ny],
                       "particles": 2000, "usable_stations": [1, 2, 3, 4], "nodes_measured": 3,
+                      "refresh": None,
                       "warnings": ["not measured: nodes 3, 5, 6",
                                    *(f"only 3 nodes heard station {s}: the uncertainty is assumed"
                                      for s in range(1, 5))]}
     assert len(raw) == 128 + 16 * nx * ny + 4
     text = good(capsys, "map", site, scan, "--out", out, "--figures", tmp_path / "figures")
-    assert f"id {report['map']}" in text and "3 of 6 measured" in text and "warning: not measured: nodes 3" in text
+    assert f"id {report['map']}" in text and "3 of 6 measured" in text and "Refresh walk:    none" in text
+    assert "warning: not measured: nodes 3" in text
     assert out.read_bytes() == raw and sorted(os.listdir(tmp_path / "figures")) == ["map_rssi.png",
                                                                                     "map_uncertainty.png"]
     # A station the scan never received.
@@ -224,6 +226,59 @@ def test_map(site, tmp_path, capsys):
     assert report["warnings"][1:3] == ["station 3 was never received",
                                        "the map cannot use station 3: the scan has no frame of it"]
     assert len(report["warnings"]) == 6 and not any("heard station 3" in text for text in report["warnings"])
+
+
+@pytest.fixture
+def refresh(tmp_path, capsys):
+    """A site of 40 m x 20 m with its scan and a refresh walk of 3 lines."""
+    site, scan, route, walk = (tmp_path / name for name in ("large.json", "large.csv", "lines.csv", "refresh.csv"))
+    good(capsys, "new", site, "--name", "Large", "--width", "40", "--height", "20", "--frames-per-direction", "2")
+    good(capsys, "simulate-scan", site, "--out", scan, "--preset", "realistic")
+    good(capsys, "route", site, "--out", route, "--lines", "7")
+    good(capsys, "simulate-walk", site, route, "--out", walk, "--preset", "realistic", "--drift-sigma", "0")
+    return site, scan, walk
+
+
+def test_a_map_corrected_by_a_refresh_walk(refresh, tmp_path, capsys):
+    site, scan, walk = refresh
+    out = tmp_path / "map.bin"
+    before = json.loads(good(capsys, "map", site, scan, "--out", out, "--json"))
+    old = out.read_bytes()
+    walk.write_text(walk.read_text(encoding="ascii") + "9,frame,1,,,-60,1\n", encoding="ascii", newline="\n")
+    report = json.loads(good(capsys, "map", site, scan, "--refresh", walk, "--out", out, "--json"))
+    raw = out.read_bytes()
+    offset, _, body_loss, _ = struct.unpack_from("<4f", raw, 88)
+    assert (old[61], raw[61]) == (0, 1) and report["refresh"].pop("updates") >= 20
+    assert report == {**before, "map": raw[:-5:-1].hex(), "refresh": {"offset_db": offset, "body_loss_db": body_loss},
+                      "warnings": [f"refresh.csv, line {len(walk.read_bytes().splitlines())}: below the end of the "
+                                   "walk; left out"]} and report["map"] != before["map"]
+    text = good(capsys, "map", site, scan, "--refresh", walk, "--out", out, "--figures", tmp_path / "figures")
+    assert f"found receiver offset {offset:.1f} dB, body loss {body_loss:.1f} dB" in text
+    assert "warning: refresh.csv, line" in text
+    assert out.read_bytes() == raw and len(os.listdir(tmp_path / "figures")) == 2
+    assert json.loads(good(capsys, "simulate-live", site, out, *WALKS, "--json"))["map"] == report["map"]
+
+
+def test_refresh_walks_that_are_refused(refresh, tmp_path, capsys):
+    site, scan, walk = refresh
+    out, folder = tmp_path / "map.bin", tmp_path / "figures"
+    options = "--out", out, "--figures", folder
+    before = {path: path.read_bytes() for path in tmp_path.iterdir()}
+    lines = walk.read_text(encoding="ascii").splitlines()
+    few = tmp_path / "few.csv"
+    few.write_text("\n".join(line for line in lines if ",point," not in line) + "\n", encoding="ascii")
+    message = refused(capsys, "map", site, scan, "--refresh", few, *options)
+    assert "few.csv" in message and "has 0 updates" in message and "20 are needed" in message
+    assert "is not a walk" in refused(capsys, "map", site, scan, "--refresh", scan, *options)
+    assert "missing.csv" in refused(capsys, "map", site, scan, "--refresh", tmp_path / "missing.csv", *options)
+    assert "a file this command reads" in refused(capsys, "map", site, scan, "--refresh", walk, "--out", walk)
+    picture = tmp_path / "map_rssi.png"
+    picture.write_bytes(walk.read_bytes())
+    assert "a file this command reads" in refused(capsys, "map", site, scan, "--refresh", picture, "--out", out,
+                                                  "--figures", tmp_path)
+    picture.unlink()
+    few.unlink()
+    assert {path: path.read_bytes() for path in tmp_path.iterdir()} == before
 
 
 def test_a_map_replaces_only_a_map(site, tmp_path, capsys):
@@ -417,6 +472,9 @@ def test_simulate_walk(site, small_map, tmp_path, capsys):
                            (["--time-sigma", "1"], "--time-sigma"), (["--map", route], "route.csv' is not a map"),
                            (["--drift-sigma", "-1"], "--drift-sigma must")):
         assert words in refused(capsys, *command, "--out", new, *options)
+    good(capsys, "route", site, "--out", tmp_path / "short.csv", "--points", "0,0", "2,0")
+    assert "the walk is too short" in refused(capsys, "simulate-walk", site, tmp_path / "short.csv", "--out", new)
+    (tmp_path / "short.csv").unlink()
     assert "scan.csv' is not a route" in refused(capsys, "simulate-walk", site, tmp_path / "scan.csv", "--out", new)
     far = tmp_path / "far.json"
     good(capsys, "new", far, *SMALL, "--name", "Far")
