@@ -1,4 +1,4 @@
-"""Reading the recordings of the receiver: the scan of a site.
+"""Reading the recordings of the receiver: the scan of a site. That of a walk is read by ``lorasim.walk_recordings``.
 
 A recording holds raw frames. The receiver runs on a battery, so a line may be cut and a measurement may lack its end
 anywhere. Only whole measurements count (one node in one body direction, with its start and its end); everything else
@@ -109,6 +109,13 @@ def read_lines(path, kind, columns, site):
     of this ``site``. The line with the names of the ``columns`` may be missing: a power cut can take it. A UTF-8
     byte order mark, which some editors put at the start, is ignored.
     """
+    rest, _ = read_recording(path, kind, site)
+    return rest[1:] if rest and rest[0][1] == columns.encode("ascii") else rest
+
+
+def read_recording(path, kind, site):
+    """``(lines, cut)``: the lines after the first two, which are checked, as :func:`read_lines` gives them with those
+    that follow in the header, and whether the last line of the file lacks its line end."""
     shown = repr(str(path))
     try:
         with open(path, "rb") as fh:
@@ -136,8 +143,7 @@ def read_lines(path, kind, columns, site):
     if site_id != site.id:
         raise ValueError(f"the {kind} {shown} is of another site: its site id is {site_id}, that of {site.name!r} is "
                          f"{site.id}")
-    rest = lines[2:]
-    return rest[1:] if rest and rest[0][1] == columns.encode("ascii") else rest
+    return lines[2:], bool(data.rpartition(b"\n")[2].strip(b" \t\r"))
 
 
 def _read_measurements(lines, n_nodes):
@@ -272,8 +278,8 @@ def _put_together(site, used, warnings):
                 map_sent=sent, frames_expected=int(sent.sum()), frames_received=received, warnings=warnings)
 
 
-def nodes_text(numbers):
+def nodes_text(numbers, what="node"):
     """``"node 2"`` or ``"nodes 3, 4, 5"``; after ``MAX_LISTED_NODES`` numbers ``"and 7 more"``."""
     text = ", ".join(str(number) for number in numbers[:MAX_LISTED_NODES])
     more = len(numbers) - MAX_LISTED_NODES
-    return f"node{'s' if len(numbers) != 1 else ''} {text}" + (f" and {more} more" if more > 0 else "")
+    return f"{what}{'s' if len(numbers) != 1 else ''} {text}" + (f" and {more} more" if more > 0 else "")

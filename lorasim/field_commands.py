@@ -1,9 +1,12 @@
-"""The terminal commands ``python -m lorasim field ...`` for a real site: its file, the plan, the scan, the map and
-the live position.
+"""The terminal commands ``python -m lorasim field ...`` for a real site: its file, the plan, the scan, the map, the
+routes and the live position.
 
 - ``field new`` writes the site file: the area, the stations, the radio, the grid and the frames per direction.
 - ``field plan`` writes the plan the receiver follows: the nodes in walking order.
 - ``field simulate-scan`` writes the recording of a virtual receiver that follows the plan, for trials.
+- ``field route`` writes the route of a walk for the receiver: numbered checkpoints, given one by one or as the lines of
+  a refresh walk.
+- ``field simulate-walk`` writes the recording of a virtual receiver that is carried along a route.
 - ``field scan`` reads the recordings of a scan and reports what was measured, what is missing and what was left out;
   ``--csv PATH`` also writes the fingerprint map, ``--figures DIR`` the figures rssi.png and coverage.png.
 - ``field map`` reads a scan in the same way and writes the map file for the receiver; ``--figures DIR`` also writes the
@@ -11,18 +14,31 @@ the live position.
 - ``field simulate-live`` lets the virtual receiver follow simulated walks with nothing but the map file and reports the
   errors of its live position; ``--csv PATH`` also writes the positions.
 
-The work is done in ``lorasim.sites``, ``lorasim.virtual_receiver``, ``lorasim.recordings`` and ``lorasim.device_map``.
+The work is done in ``lorasim.sites``, ``lorasim.routes``, ``lorasim.virtual_receiver``, ``lorasim.recordings`` and
+``lorasim.device_map``. A file of the receiver (its first line starts with ``#lorasim-``) is never replaced, except a
+plan by a new plan and a route by a new route.
 """
+import codecs
 import json
-import math
 import os
+import re
 import sys
 from pathlib import PurePath
 
+import numpy as np
+
+from lorasim._checks import check_count
 from lorasim.arguments import UsageError, add_setting_options, argument_type, evaluate_settings, given_settings
-from lorasim.device_map import MAGIC, make_device_map, map_warnings, parse_device_map, read_device_map
+from lorasim.device_map import (
+    MAGIC,
+    make_device_map,
+    map_warnings,
+    outdated_warnings,
+    parse_device_map,
+    read_device_map,
+)
 from lorasim.export import save_live_csv, save_map_csv
-from lorasim.options import parse_count
+from lorasim.options import parse_count, parse_number, parse_station
 from lorasim.outputs import (
     check_output_file,
     check_output_folder,
@@ -38,14 +54,19 @@ from lorasim.reports import (
     format_device_map,
     format_live,
     format_plan,
+    format_route,
     format_scan,
     format_virtual_scan,
+    format_virtual_walk,
     live_report,
     os_error_text,
     plan_report,
+    route_report,
     scan_report,
     virtual_scan_report,
+    virtual_walk_report,
 )
+from lorasim.routes import MAX_POINTS, make_lines, make_route, read_route, save_route
 from lorasim.simulation import MAX_PAYLOAD_BYTES, Settings
 from lorasim.sites import (
     DEFAULT_FRAMES,
@@ -58,7 +79,8 @@ from lorasim.sites import (
     save_plan,
     save_site,
 )
-from lorasim.virtual_receiver import save_scan, simulate_live, simulate_scan
+from lorasim.virtual_receiver import save_scan, save_walk, simulate_live, simulate_scan, simulate_walk
+from lorasim.walks import update_timing
 
 WORLD_GROUPS = ("Path loss", "Shadowing", "Multipath and frame noise")  # of the options, for the virtual receiver
 
@@ -94,7 +116,8 @@ def add_field_parser(commands):
         description="Write the plan for the receiver: the site, the radio and the nodes in walking order.")
     plan.add_argument("site", metavar="SITE.json", help="the site file")
     plan.add_argument("--out", required=True, metavar="PATH",
-                      help="write the plan to this CSV file (an existing file is overwritten)")
+                      help="write the plan to this CSV file (an existing file is overwritten, but not a recording "
+                           "or a route)")
     virtual = parts.add_parser(
         "simulate-scan", allow_abbrev=False, help="write the scan of a virtual receiver, for trials without hardware",
         description="Write the recording of a virtual receiver that measures every node of the plan in all 4 body "
@@ -104,6 +127,38 @@ def add_field_parser(commands):
     virtual.add_argument("--out", required=True, metavar="PATH",
                          help="write the scan to this CSV file; an existing file is refused, it could be a real scan")
     add_setting_options(virtual, groups=WORLD_GROUPS, fields=("seed", "body_loss_db"))
+    route = parts.add_parser(
+        "route", allow_abbrev=False, help="write a route for the receiver: the checkpoints of a walk",
+        description="Write a route for the receiver: numbered checkpoints. The person walks straight from one to the "
+                    "next and presses a button at each. Give the checkpoints one by one, or take the lines of a "
+                    "refresh walk, which corrects the map.")
+    route.add_argument("site", metavar="SITE.json", help="the site file")
+    route.add_argument("--out", required=True, metavar="PATH",
+                       help="write the route to this CSV file; an existing route is overwritten, any other existing "
+                            "file is refused")
+    way = route.add_mutually_exclusive_group(required=True)
+    way.add_argument("--points", nargs="+", type=argument_type(_parse_point), metavar="X,Y",
+                     help=f"the checkpoints in walking order, 2 to {MAX_POINTS} positions in m, at least 1 m apart")
+    way.add_argument("--lines", type=argument_type(parse_number), metavar="GAP",
+                     help="the ends of parallel lines over the whole area, at most GAP m apart")
+    walk = parts.add_parser(
+        "simulate-walk", allow_abbrev=False,
+        help="write the recording of a virtual receiver on a walk, for trials without hardware",
+        description="Write the recording of a virtual receiver that a person carries along a route in a simulated "
+                    "world, pressing the button at every checkpoint. The area, the stations and the radio always come "
+                    "from the site file, also with --preset. With the seed and the options of 'field simulate-scan' "
+                    "the walk takes place in the world of that scan. A refresh walk needs --drift-sigma 0: nothing "
+                    "has changed since it yet.")
+    walk.add_argument("site", metavar="SITE.json", help="the site file")
+    walk.add_argument("route", metavar="ROUTE.csv", help="the route, written by 'field route'")
+    walk.add_argument("--out", required=True, metavar="PATH",
+                      help="write the walk to this CSV file; an existing file is refused, it could be a real walk")
+    walk.add_argument("--map", metavar="MAP.bin",
+                      help="the map file the receiver uses for its live position (default: none, no live position)")
+    walk.add_argument("--walk", type=argument_type(parse_count), default=1, metavar="N",
+                      help="another number, from 1, gives another walk in the same world (default: 1)")
+    add_setting_options(walk, groups=WORLD_GROUPS,
+                        fields=("seed", "body_loss_db", "drift_sigma_db", "facing_spread_deg"))
     scan = parts.add_parser(
         "scan", allow_abbrev=False, help="read the recordings of a scan and report what was measured",
         description="Read the recordings of a scan. A node and direction measured again, later in a file or in a "
@@ -113,7 +168,7 @@ def add_field_parser(commands):
     scan.add_argument("scans", nargs="+", metavar="SCAN.csv", help="the recordings, in the order they were made")
     scan.add_argument("--csv", metavar="PATH",
                       help="also write the fingerprint map to this CSV file (x_m, y_m, rssi_s1..s4, frames_s1..s4; "
-                           "an existing file is overwritten)")
+                           "an existing file is overwritten, but not one of the receiver)")
     scan.add_argument("--figures", metavar="DIR",
                       help="also write the figures rssi.png and coverage.png, one map per station, into this folder "
                            "(created with any missing parent folders; existing files are overwritten)")
@@ -145,15 +200,17 @@ def add_field_parser(commands):
                         fields=("seed", "drift_sigma_db", "facing_spread_deg", "track_walks", "track_minutes"))
     live.add_argument("--csv", metavar="PATH",
                       help="also write the true and the live position of every update to this CSV file (walk, time_s, "
-                           "true_x_m, true_y_m, live_x_m, live_y_m; an existing file is overwritten)")
-    for command in (new, plan, virtual, scan, device_map, live):
+                           "true_x_m, true_y_m, live_x_m, live_y_m; an existing file is overwritten, but not one of "
+                           "the receiver)")
+    for command in (new, plan, virtual, route, walk, scan, device_map, live):
         command.add_argument("--json", action="store_true", help="print one JSON object instead of text")
 
 
 def run_field(args):
     """The text a ``field`` command prints."""
-    run = {"new": _run_new, "plan": _run_plan, "simulate-scan": _run_simulate_scan,
-           "scan": _run_scan, "map": _run_map, "simulate-live": _run_simulate_live}[args.field_command]
+    run = {"new": _run_new, "plan": _run_plan, "simulate-scan": _run_simulate_scan, "route": _run_route,
+           "simulate-walk": _run_simulate_walk, "scan": _run_scan, "map": _run_map,
+           "simulate-live": _run_simulate_live}[args.field_command]
     return run(args)
 
 
@@ -167,7 +224,7 @@ def _run_new(args):
 
 
 def _run_plan(args):
-    _check_output(args.out, "plan", "--out", [args.site])
+    _check_output(args.out, "plan", "--out", [args.site], replaces="plan")
     site = _read(read_site, args.site)
     write_output(args.out, "plan", lambda: save_plan(site, args.out))
     return _output(args, plan_report(site), format_plan, site)
@@ -181,6 +238,41 @@ def _run_simulate_scan(args):
     rows = simulate_scan(site, settings)
     write_output(args.out, "scan", lambda: save_scan(site, rows, args.out))
     return _output(args, virtual_scan_report(site, rows), format_virtual_scan, site)
+
+
+def _run_route(args):
+    _check_output(args.out, "route", "--out", [args.site], replaces="route")
+    if os.path.isfile(args.out) and _device_kind(args.out) != "route":
+        raise UsageError(f"cannot write the route {args.out!r}: a file that is not a route already exists there")
+    site = _read(read_site, args.site)
+    if args.points is not None:
+        route = _read(make_route, site, args.points)
+    else:
+        route = _read(make_lines, site, args.lines)
+    write_output(args.out, "route", lambda: save_route(site, route, args.out))
+    return _output(args, route_report(site, route), format_route, site)
+
+
+def _run_simulate_walk(args):
+    settings = evaluate_settings(args)
+    check_count(args.walk, "--walk", 1)
+    _refuse_existing(args.out, "walk")
+    check_output_file(args.out, "walk")
+    site = _read(read_site, args.site)
+    route = _read(read_route, args.route, site)
+    device_map, warnings = None, []
+    if args.map is not None:
+        device_map = _read(read_device_map, args.map, site)
+        warnings = outdated_warnings(site, device_map)
+        frames = update_timing(site.settings)[1]
+        if (device_map.period_ms, device_map.frames) != (site.period_ms, frames):
+            raise UsageError(f"the map {args.map!r} has another timing than the site: a period of "
+                             f"{device_map.period_ms} ms and {device_map.frames} frames per update instead of "
+                             f"{site.period_ms} ms and {frames}; make it again with 'field map'")
+    walk = simulate_walk(site, route, settings, args.walk, device_map)
+    _check_live(walk.live, args.map)
+    write_output(args.out, "walk", lambda: save_walk(site, walk, args.out))
+    return _output(args, virtual_walk_report(site, walk, warnings), format_virtual_walk, site)
 
 
 def _run_scan(args):
@@ -224,24 +316,42 @@ def _run_simulate_live(args):
     site = _read(read_site, args.site)
     device_map = _read(read_device_map, args.map, site)
     live = simulate_live(site, device_map, settings)
-    if not math.isfinite(live.mean_live_m):
-        raise UsageError(f"the map {args.map!r} gives no position: its numbers are too large to compute with")
+    _check_live(live.mean_live_m, args.map)
     if args.csv is not None:
         write_output(args.csv, "CSV file", lambda: save_live_csv(live, args.csv))
-    return _output(args, live_report(site, device_map, live), format_live, site)
+    return _output(args, live_report(site, device_map, live, outdated_warnings(site, device_map)), format_live, site)
+
+
+def _parse_point(text):
+    return parse_station(text, "a checkpoint")
+
+
+def _check_live(live, path):
+    if not np.isfinite(live).all():
+        raise UsageError(f"the map {path!r} gives no position: its numbers are too large to compute with")
 
 
 def _refuse_foreign(path):
     """Refuse to replace an existing file that is not a map file, whole or damaged."""
-    if not os.path.exists(path):
-        return
+    if os.path.exists(path) and not _start_of(path).startswith(MAGIC):
+        raise UsageError(f"cannot write the map {path!r}: a file that is not a map already exists there")
+
+
+def _start_of(path):
+    """The first bytes of a file that an output would replace."""
     try:
         with open(path, "rb") as fh:
-            start = fh.read(len(MAGIC))
+            return fh.read(1000)
     except OSError as exc:
         raise UsageError(f"cannot read {path!r}, the file to replace: {os_error_text(exc)}") from None
-    if start != MAGIC:
-        raise UsageError(f"cannot write the map {path!r}: a file that is not a map already exists there")
+
+
+def _device_kind(path):
+    """``"plan"``, ``"scan"``, ``"route"`` or ``"walk"`` for a file of that kind, of any version, None for one that is
+    not of the receiver. What the reader of the recordings skips, a byte order mark and blank lines, may stand before
+    it."""
+    found = re.match(rb"\s*#lorasim-([a-z]{0,20})", _start_of(path).removeprefix(codecs.BOM_UTF8))
+    return None if found is None else found[1].decode("ascii") or "file"
 
 
 def _check_figures(folder, files, option, output, inputs):
@@ -276,13 +386,18 @@ def _refuse_existing(path, what):
         raise UsageError(f"cannot write the {what} {path!r}: it already exists")
 
 
-def _check_output(path, what, option, inputs):
-    """Refuse, before anything is read, an output that is one of the ``inputs`` or cannot be written."""
+def _check_output(path, what, option, inputs, replaces=None):
+    """Refuse, before anything is read, an output that is one of the ``inputs``, cannot be written, or would replace a
+    file of the receiver: it may hold hours of measuring. Only one of the kind ``replaces`` may be replaced."""
     for name in inputs:
         if real_path(path) == real_path(name) or (
                 os.path.exists(path) and os.path.exists(name) and os.path.samefile(path, name)):
             raise UsageError(f"{option} names {path!r}, a file this command reads; give it another name")
     check_output_file(path, what)
+    if os.path.isfile(path):  # not the terminal, for example, whose first bytes would never come
+        kind = _device_kind(path)
+        if kind is not None and kind != replaces:
+            raise UsageError(f"cannot write the {what} {path!r}: a {kind} of the receiver already exists there")
 
 
 def _read(function, *args):

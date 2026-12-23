@@ -20,16 +20,14 @@
 - Stage 2: with fewer than 10 nodes and none heard in 4 directions the guessed noise is still a share of the fitted, too small
   terrain variance. Contrived.
 - Stage 2: `simulate-live` with 50 walks of 60 min takes 52 s without showing progress.
-- Stage 2, wording, first tasks of stage 3: `RadioMap` docstring (radiomap.py:121): "for each station in inverse proportion to it; the
-  factor differs between stations (s2) and between groups (mean weight)". docs/device-files.md, "Updates", step 3: before the
-  first finished update of a walk nothing is made up.
-- Stage 2: tests/old-data/stage-2 also holds map.bin with expected-map.txt; no project test reads them yet (first task of stage 3).
-- Stage 2, stage review: `simulate-live` accepts an outdated map of the same site (other station positions, period) without a warning.
-- Stage 2, stage review: `--csv` of `field scan` and `simulate-live` overwrites a recording that is not an input; refuse files that start
-  with `#lorasim-`.
 - Stage 3 decision: a corrected map is built from site, scan and refresh walk together; the raised terrain variance of few nodes and the
   noise from raw frames must still apply afterwards (`RadioMap.refresh` works from its own numbers).
 - Stage 3 contract: E3.K5 alone does not notice recordings without straying or with a larger change since the refresh walk; E3.K2 checks
   that the options act.
 - Stage 3, for the reviewers: E3.K4 checks several frames per update only by the number of updates (`field walk` and `field map --refresh`
   must share the reading code); E3.K7 does not notice when the two replaced passages stay in docs/device-files.md.
+- Stage 3: `simulate-walk` is slow for long walks on fast radio settings (3.3 h at one frame per 0.2 s: 79 s).
+- For task 4 of stage 3: docs/device-files.md, "Updates", step 3: before the first finished update of a walk nothing is made up.
+- Stage 3: `simulate_checkpoint_walk` computes every frame moment for all 4 stations and throws three quarters away (walks.py:404).
+- Stage 3: `read_route` accepts a route without its column line and a last line without a line end; refuse both (routes.py:113).
+- Stage 3: `simulate-walk --frame-share` has no effect (the share acts only in the scan); its help should say so.

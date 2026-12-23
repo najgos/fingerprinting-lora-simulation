@@ -2,15 +2,36 @@
 import json
 from pathlib import Path
 
+import numpy as np
 import pytest
 
 from lorasim.__main__ import main
+from lorasim.device_map import read_device_map
+from lorasim.sites import read_site
 
 FOLDERS = sorted((Path(__file__).resolve().parent / "old-data").glob("stage-*"))
+MAP_FOLDERS = [folder for folder in FOLDERS if (folder / "map.bin").exists()]
 
 
 def test_there_is_old_data():
     assert "stage-1" in [folder.name for folder in FOLDERS]
+    assert "stage-2" in [folder.name for folder in MAP_FOLDERS]
+
+
+@pytest.mark.parametrize("folder", MAP_FOLDERS, ids=lambda folder: folder.name)
+def test_the_old_map_says_what_it_said(folder):
+    expected = json.loads((folder / "expected-map.txt").read_text(encoding="utf-8").partition("\n")[2])
+    m = read_device_map(folder / "map.bin", read_site(folder / "site.json"))
+    report = expected.pop("field map --json")
+    assert (m.site_id, m.id, m.size, m.particles) == tuple(report[k] for k in ("site", "map", "bytes", "particles"))
+    assert [m.rssi.shape[2], m.rssi.shape[1]] == report["cells"]
+    assert (np.flatnonzero(m.usable) + 1).tolist() == report["usable_stations"] and not m.refreshed
+    assert list(expected.values()) == [
+        [m.width_m, m.height_m], m.stations.ravel().tolist(),
+        [m.frequency_hz, m.bandwidth_hz, m.sf, m.payload_bytes, m.frames, m.period_ms],
+        [m.correlation_m, m.noise_db2, m.offset_db, m.offset_sd_db, *m.body_loss_db, m.leg_s],
+        # The file holds 0.01 dBm and 0.01 dB².
+        *(np.rint(grid * 100).sum(axis=(1, 2)).astype(int).tolist() for grid in (m.rssi, m.variance))]
 
 
 @pytest.mark.parametrize("folder", FOLDERS, ids=lambda folder: folder.name)

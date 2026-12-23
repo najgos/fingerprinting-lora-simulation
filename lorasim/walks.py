@@ -25,6 +25,12 @@ Random numbers come from ``numpy.random.default_rng([seed, 6])`` in this order: 
 ``drift_sigma_db`` = 0), the angle and the path of every walk, the multipath and frame noise walk by walk, then the
 straying, multipath and frame noise of the refresh walk. The walks therefore do not depend on the refresh walk, nor
 their paths on the propagation settings.
+
+Walk along checkpoints (:func:`simulate_checkpoint_walk`, for the virtual receiver of a real site): the person walks
+the straight lines between given checkpoints at a speed drawn for every line and presses a button at each one. At some
+of those between the first and the last they stand still for a while and press again. They stray as in the refresh walk,
+also from the checkpoints, but keep their place while they stand still. It takes place in the world of the walks of the
+same seed, and its own random numbers come from the generator it is given.
 """
 import bisect
 import math
@@ -164,6 +170,11 @@ class _Path:
         segment = self._segment(t)
         return self._standing[segment] & (np.diff(segment, prepend=-1) == 0)
 
+    def walked_s(self, t):
+        """The time ``t`` without that spent standing still before it."""
+        walked = np.where(self._standing, 0.0, np.diff(self._times))
+        return np.interp(t, self._times, np.concatenate(([0.0], np.cumsum(walked))))
+
 
 def _walk_path(s, duration_s, rng):
     """One random walk that lasts at least ``duration_s``."""
@@ -198,6 +209,28 @@ def _refresh_path(corners):
     return _Path(times, x, y, np.arctan2(dy, dx), np.zeros(dx.size, dtype=bool))
 
 
+def _checkpoint_path(x, y, turn, rng):
+    """``(path, presses)`` of a walk along the checkpoints ``x``, ``y`` with the body turned by ``turn``. A press is
+    ``(time in s, index of the checkpoint)``."""
+    times, corners, direction, standing, presses = [0.0], [0], [], [], [(0.0, 0)]
+    for goal in range(1, len(x)):
+        dx, dy = x[goal] - x[goal - 1], y[goal] - y[goal - 1]
+        # All three are drawn for every line, also the last one, after which nobody stands.
+        speed, stands, stand_s = rng.uniform(*WALK_SPEED_MPS), rng.random() < STAND_SHARE, rng.uniform(*STAND_S)
+        times.append(times[-1] + math.hypot(dx, dy) / speed)
+        corners.append(goal)
+        direction.append(math.atan2(dy, dx) + turn)
+        standing.append(False)
+        presses.append((times[-1], goal))
+        if stands and goal < len(x) - 1:
+            times.append(times[-1] + stand_s)
+            corners.append(goal)
+            direction.append(direction[-1])
+            standing.append(True)
+            presses.append((times[-1], goal))
+    return _Path(times, np.asarray(x)[corners], np.asarray(y)[corners], direction, standing), presses
+
+
 def _stray(t, rng):
     """Smooth random distance (dx, dy) from the planned route at the times ``t``, ``STRAY_M`` rms in all."""
     rate = rng.normal(0.0, 1.0 / STRAY_TIME_S, (2, _STRAY_COSINES))
@@ -207,18 +240,18 @@ def _stray(t, rng):
 
 
 class _Receiver:
-    """Turns the places where a person receives frames into the RSSI of the updates."""
+    """Turns the places where a person receives frames into what the receiver reports."""
 
-    def __init__(self, s, n_frames, rng, stop):
-        self._s, self._n_frames, self._rng, self._stop = s, n_frames, rng, stop
+    def __init__(self, s, rng, stop=None):
+        self._s, self._rng, self._stop = s, rng, stop
         self._stations = _station_positions(s)
         self._frequency = channel_frequency_mhz(s.sub_band, s.bw_khz)
         self._noise_dbm = float(noise_floor_dbm(s.bw_khz, s.noise_figure_db))
 
-    def updates(self, x, y, facing, stays, fields):
-        """Mean RSSI per update and station, ``(updates, 4)``, nan for a station with no received frame.
+    def frames(self, x, y, facing, stays, fields):
+        """``(received, RSSI in dBm, SNR in dB)`` of a frame of every station at every moment, each (moments, 4).
 
-        ``x``, ``y``, ``facing`` and ``stays`` (standing still since the frame before) hold one value per frame;
+        ``x``, ``y``, ``facing`` and ``stays`` (standing still since the moment before) hold one value per moment;
         ``fields`` are the station fields subtracted from the received power.
         """
         s = self._s
@@ -236,15 +269,33 @@ class _Receiver:
                            + fading[part])
         received = power - self._noise_dbm >= SNR_LIMIT_DB[int(s.sf)]
         reported = np.asarray(reported_rssi(power, self._noise_dbm)) + float(s.rssi_offset_db)
-        shape = (-1, self._n_frames, N_STATIONS)
-        count = received.reshape(shape).sum(axis=1)
-        total = np.where(received, reported, 0.0).reshape(shape).sum(axis=1)
         # A path loss too large to compute is a frame that does not arrive, as in the scan; only a received power can
         # be too large.
-        if not np.all(np.isfinite(total)):
+        if not np.all(np.isfinite(reported[received])):
             raise ValueError("the received power on the walks is too large to compute; check tx_dbm, gain_dbi, "
                              "sigma_db, time_sigma_db, drift_sigma_db and frame_noise_db")
+        return received, reported, power - self._noise_dbm
+
+    def updates(self, n_frames, *where):
+        """Mean RSSI per update of ``n_frames`` frames and station, ``(updates, 4)``, nan for a station with no
+        received frame; ``where`` as for :meth:`frames`."""
+        received, reported, _ = self.frames(*where)
+        shape = (-1, n_frames, N_STATIONS)
+        count = received.reshape(shape).sum(axis=1)
+        total = np.where(received, reported, 0.0).reshape(shape).sum(axis=1)
         return np.where(count > 0, total / np.maximum(count, 1), np.nan)
+
+
+def _world(s, rng):
+    """``(since_scan, drift)``: the station fields that act already in a refresh walk, and those of the change after
+    it. ``rng`` is the generator [seed, 6]; the fields of ``simulate`` are the first draw of their own generators."""
+
+    def fields(sigma_db, rng):
+        return station_shadows(N_STATIONS, sigma_db, s.correlation_distance_m, s.rho, rng)
+
+    drift = fields(s.drift_sigma_db, rng)
+    return [fields(s.sigma_db, np.random.default_rng(int(s.seed))),
+            fields(s.time_sigma_db, np.random.default_rng([int(s.seed), 5]))], drift
 
 
 def simulate_walks(settings, stop=None):
@@ -270,20 +321,14 @@ def _simulate_walks(s, stop):
     def frame_times(n):
         return (np.arange(n * n_frames) + 0.5) * frame_s
 
-    def fields(sigma_db, rng):
-        return station_shadows(N_STATIONS, sigma_db, s.correlation_distance_m, s.rho, rng)
-
     rng = np.random.default_rng([int(s.seed), 6])
-    drift = fields(s.drift_sigma_db, rng)
-    # The fields of simulate: each is the first draw of its generator.
-    since_scan = [fields(s.sigma_db, np.random.default_rng(int(s.seed))),
-                  fields(s.time_sigma_db, np.random.default_rng([int(s.seed), 5]))]
-    receiver = _Receiver(s, n_frames, rng, stop)
+    since_scan, drift = _world(s, rng)
+    receiver = _Receiver(s, rng, stop)
 
     n = max(1, math.floor(60.0 * float(s.track_minutes) / interval_s))
     paths = [_walk_path(s, n * interval_s, rng) for _ in range(int(s.track_walks))]
     time_s, t = middles(n), frame_times(n)
-    rssi = [receiver.updates(*path.position(t), path.direction(t), path.stays(t), [*since_scan, drift])
+    rssi = [receiver.updates(n_frames, *path.position(t), path.direction(t), path.stays(t), [*since_scan, drift])
             for path in paths]
     true_x, true_y = np.stack([path.position(time_s) for path in paths], axis=1)
 
@@ -298,7 +343,7 @@ def _simulate_walks(s, stop):
         planned_facing = path.direction(middles(r))
         t = frame_times(r)
         (x, y), (dx, dy) = path.position(t), _stray(t, rng)
-        refresh_rssi = receiver.updates(x + dx, y + dy, path.direction(t), path.stays(t), since_scan)
+        refresh_rssi = receiver.updates(n_frames, x + dx, y + dy, path.direction(t), path.stays(t), since_scan)
 
     return SimulatedWalks(
         interval_s=interval_s, time_s=time_s, true_x=true_x, true_y=true_y,
@@ -306,3 +351,50 @@ def _simulate_walks(s, stop):
         refresh_time_s=refresh_time_s, refresh_x=planned_x, refresh_y=planned_y, refresh_facing=planned_facing,
         refresh_rssi=refresh_rssi,
     )
+
+
+@dataclass
+class CheckpointWalk:
+    """Result of :func:`simulate_checkpoint_walk`: the presses and the received frames, both in the order of their
+    times. All times are whole ms since the first press."""
+
+    presses: list  # (time, index of the checkpoint)
+    end_ms: int  # the last press
+    time_ms: np.ndarray  # (n,) end of the reception of every received frame
+    station: np.ndarray  # (n,) index of its station
+    rssi: np.ndarray  # (n,) dBm
+    snr: np.ndarray  # (n,) dB
+
+
+def simulate_checkpoint_walk(settings, x, y, period_ms, rng, longest_ms):
+    """A :class:`CheckpointWalk` along the checkpoints ``x``, ``y`` in m, at least 2 at different places.
+
+    Every station sends once in a cycle of ``period_ms``, in the order of their numbers and evenly spread over it.
+    ``rng`` gives the walk and its reception, the seed of the ``settings`` the world. ValueError for settings that are
+    not allowed and for a walk of more than ``longest_ms``.
+    """
+    s = settings
+    _check_settings(s)
+    path, presses = _checkpoint_path(x, y, math.radians(float(s.facing_spread_deg)) * rng.standard_normal(), rng)
+    if not 1000.0 * path.duration_s <= longest_ms:
+        raise ValueError(f"the walk would take {path.duration_s / 3600:.4g} hours, longer than the "
+                         f"{longest_ms / 3_600_000:g} hours a recording can hold")
+    presses = [(round(1000.0 * time_s), index) for time_s, index in presses]
+    end_ms = presses[-1][0]
+    # The middle of the turn of every station: (i + 0.5) quarters of a cycle, in whole ms and never in the next cycle.
+    time_ms = (2 * np.arange(N_STATIONS * (end_ms // period_ms + 1), dtype=np.int64) + 1) * period_ms // (
+        2 * N_STATIONS)
+    time_ms = time_ms[time_ms <= end_ms]
+    station = np.arange(time_ms.size) % N_STATIONS
+    # Extreme but valid settings may overflow inside numpy; the RSSI is checked instead.
+    with np.errstate(over="ignore", divide="ignore", invalid="ignore", under="ignore"):
+        since_scan, drift = _world(s, np.random.default_rng([int(s.seed), 6]))
+        t = time_ms / 1000.0
+        walked_s = path.walked_s(t)
+        seconds = np.arange(math.ceil(walked_s[-1]) + 1.0)  # the straying is smooth, so one value a second is enough
+        dx, dy = (np.interp(walked_s, seconds, stray) for stray in _stray(seconds, rng))
+        at_x, at_y = path.position(t)
+        found = _Receiver(s, rng).frames(at_x + dx, at_y + dy, path.direction(t), path.stays(t), [*since_scan, drift])
+    received, rssi, snr = (values[np.arange(time_ms.size), station] for values in found)
+    return CheckpointWalk(presses=presses, end_ms=end_ms, time_ms=time_ms[received], station=station[received],
+                          rssi=rssi[received], snr=snr[received])

@@ -155,6 +155,41 @@ def format_virtual_scan(site, report):
     ])
 
 
+def route_report(site, route):
+    """Values of a :class:`~lorasim.routes.Route` as a dict with the JSON keys of ``field route``."""
+    return {"site": site.id, "points": len(route.points), "length_m": route.length_m,
+            "walking_time_s": route.walking_time_s, "warnings": route.warnings}
+
+
+def format_route(site, report):
+    """Readable text with units for the values of :func:`route_report`; warnings on 'warning:' lines."""
+    return "\n".join([
+        f"Site:            {site.name} (id {report['site']})",
+        f"Checkpoints:     {report['points']}",
+        f"Length:          {report['length_m']:.1f} m, {report['walking_time_s'] / 60:.1f} min at 1 m/s, "
+        "without pauses",
+        *(f"warning: {text}" for text in report["warnings"]),
+    ])
+
+
+def virtual_walk_report(site, walk, warnings):
+    """Values of a :class:`~lorasim.virtual_receiver.RecordedWalk` as a dict with the JSON keys of
+    ``field simulate-walk``. ``warnings``: those of ``lorasim.device_map.outdated_warnings``."""
+    return {"site": site.id, "map": walk.map_id, "duration_s": walk.end_ms / 1000.0, "rows": len(walk.rows),
+            "warnings": warnings}
+
+
+def format_virtual_walk(site, report):
+    """Readable text with units for the values of :func:`virtual_walk_report`; warnings on 'warning:' lines."""
+    return "\n".join([
+        f"Site:            {site.name} (id {report['site']})",
+        f"Map:             {'none, so no live positions' if report['map'] is None else 'id ' + report['map']}",
+        f"Duration:        {report['duration_s'] / 60:.1f} min",
+        f"Rows:            {report['rows']}, simulated and not measured",
+        *(f"warning: {text}" for text in report["warnings"]),
+    ])
+
+
 def scan_report(site, scan):
     """Values of a :class:`~lorasim.recordings.Scan` as a dict with the JSON keys of ``field scan``."""
     return {
@@ -200,9 +235,9 @@ def format_device_map(site, report):
     ])
 
 
-def live_report(site, device_map, live):
+def live_report(site, device_map, live, warnings):
     """Values of the :class:`~lorasim.virtual_receiver.LiveWalks` as a dict with the JSON keys of
-    ``field simulate-live``."""
+    ``field simulate-live``. ``warnings``: those of ``lorasim.device_map.outdated_warnings``."""
     walks, updates = live.true_x.shape
     return {
         "site": site.id,
@@ -212,11 +247,12 @@ def live_report(site, device_map, live):
         "interval_s": live.interval_s,
         "mean_live_m": live.mean_live_m,
         "p90_live_m": live.p90_live_m,
+        "warnings": warnings,
     }
 
 
 def format_live(site, report):
-    """Readable text with units for the values of :func:`live_report`."""
+    """Readable text with units for the values of :func:`live_report`; warnings on 'warning:' lines."""
     updates, interval_s = report["updates"], report["interval_s"]
     lines = [
         f"Site:            {site.name} (id {report['site']})",
@@ -228,6 +264,7 @@ def format_live(site, report):
     ]
     if (updates - 0.5) * interval_s >= SKIPPED_S:
         lines.append(f"The errors leave out the first {SKIPPED_S:g} s of every walk, while the person is being found.")
+    lines += [f"warning: {text}" for text in report["warnings"]]
     return "\n".join(lines)
 
 

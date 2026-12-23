@@ -119,6 +119,24 @@ def map_warnings(scan):
               for station, nodes in enumerate(heard, start=1) if 0 < nodes < ENOUGH_NODES)]
 
 
+def outdated_warnings(site, device_map):
+    """What tells that a map of this ``site`` was made before its site file was changed: a list of texts. The area
+    belongs to the site id, so another one means that the map comes from elsewhere."""
+    s, m = site.settings, device_map
+
+    def as_in_map(metres):
+        return np.asarray(metres, dtype=np.float32)
+
+    other = [name for name, same in (
+        ("area", np.array_equal(as_in_map((s.width_m, s.height_m)), (m.width_m, m.height_m))),
+        ("stations", np.array_equal(as_in_map(site.stations), m.stations)),
+        ("period", site.period_ms == m.period_ms),
+        ("frames per update", update_timing(s)[1] == m.frames),
+    ) if not same]
+    return [f"the map is outdated: it has other values than the site file for: {', '.join(other)}; make it again with "
+            "'field map'"] if other else []
+
+
 def _nodes_heard(scan):
     """The number of nodes where every station was heard: (4,)."""
     return (scan.map_frames > 0).sum(axis=0)

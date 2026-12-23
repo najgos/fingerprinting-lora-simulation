@@ -49,6 +49,12 @@ Reference in 12 worlds with 4 walks each, existing tracking: without a refresh w
 The corrected route needs a limited delay: a throwaway version with 5000 particles was best with 40 to 120 s (0.95 to 1.00 of the existing
 tracking), 1.09 with the whole walk; 2000 particles with 60 s gave 1.14 and fail.
 
+- One reader for both commands: `walk_recordings.read_walk(path, site, device_map=None)` returns a `Walk` (per update RSSI, known position,
+  direction, live position; nan = no value). On the way = `facing` is finite. Without a map the timing of the site counts, with one the map's.
+- An undo takes back the latest press that counts at that moment; then the remaining presses are judged again, so that a press taken back
+  never makes another one faulty.
+- Virtual walk: every station sends in its own quarter of the cycle; the straying stops during a pause.
+
 ## Live position (stage 2)
 Measured in the 12 worlds of E2.K5, several random streams each; the existing tracking (5000 particles) has 10.02 m.
 - 2000 particles and at most 5000 cells: 9.7 m, worst stream 9.9 m, about 210 kB. 1000: 10.3 m; 3000: 9.5 m and 66 kB more.
@@ -343,7 +349,13 @@ percentile as in `track`; null when there is none. `updates_compared` counts tho
 no value. Pictures `walk.png` (known, live and corrected route, stations, checkpoints) and `errors.png` (over time). A recording made
 with another map: a warning with both ids.
 
+Added while building: `simulate-live` and `simulate-walk` have `warnings` in the JSON (a map whose area, stations or timing differ from the site
+is outdated); `simulate-walk` refuses a map with another timing, a walk over 24 h and one in which no station is heard; `--lines` also gives 2 to
+999 points at least 1 m apart; a recording whose frames all lie after its last whole update is refused; live rows with `#map,none` are faulty;
+`live` counts only stations usable according to the map.
+
 No `--csv` or other output replaces a file that starts with `#lorasim-`, except a plan by `field plan` and a route by `field route`.
+This holds for every command of the program, also `simulate`, `evaluate`, `track`, `sweep`, `compare` and the exports of the window.
 
 ### docs/device-files.md
 Stage 3 replaces two passages of "Live position", which contradict walk.csv: in "Updates" the duty when the cycles begin anew (no frames are

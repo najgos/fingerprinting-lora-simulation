@@ -1,5 +1,5 @@
-"""The virtual receiver, for trials without hardware: recordings as the real one writes them, and its live position on
-walks, both in the simulated world.
+"""The virtual receiver, for trials without hardware: recordings of a scan and of a walk as the real one writes them,
+and its live position on walks, all in the simulated world.
 
 :func:`simulate_scan`: the person stands at every node of the plan and faces +x, +y, -x and -y in turn. A frame arrives
 with the power of a scan frame in ``lorasim.simulation``: path loss, shadowing, body loss, multipath and frame noise.
@@ -15,6 +15,11 @@ else: 5 and 6 make the simulated world, 7 belongs to the tracker (numpy takes [s
 :func:`simulate_live`: the walks are those of ``lorasim.walks`` without a refresh walk. The receiver itself is
 ``lorasim.live_position``: it gets the map file and the RSSI of the walks. Its random numbers come from
 ``numpy.random.default_rng([seed, 9, walk])``, the walks counted from 0.
+
+:func:`simulate_walk`: a person walks along a route in the world of ``lorasim.walks`` with the same seed
+(:func:`~lorasim.walks.simulate_checkpoint_walk`), and the receiver records it. Everything about walk number N comes
+from ``numpy.random.default_rng([seed, 10, N])`` and its live position from ``[seed, 11, N]``, so the world, and what
+the receiver hears, are the same with and without a map.
 """
 import dataclasses
 import math
@@ -26,11 +31,13 @@ from lorasim.export import _write_lines
 from lorasim.live_position import LivePosition
 from lorasim.radio import SNR_LIMIT_DB, channel_frequency_mhz, noise_floor_dbm, reported_rssi
 from lorasim.recordings import RSSI_RANGE_DBM, SCAN_HEADER
+from lorasim.routes import MAX_WALK_MS
 from lorasim.shadowing import station_shadows, station_values
 from lorasim.simulation import N_STATIONS, _base_power_dbm, _body_loss_db, _check_settings, _frame_power_dbm
-from lorasim.sites import DIRECTIONS, SITE_FIELDS
+from lorasim.sites import DIRECTIONS, SITE_FIELDS, _metres
 from lorasim.tracking import position_errors
-from lorasim.walks import simulate_walks
+from lorasim.walk_recordings import WALK_HEADER, update_rssi
+from lorasim.walks import simulate_checkpoint_walk, simulate_walks, update_timing
 
 MAX_SCAN_FRAMES = 1_000_000  # per station: 46 days of measuring at 1 % duty cycle; keeps the memory below ~1 GB
 SNR_STEP_DB, CHIP_SNR_RANGE_DB = 0.25, (-32.0, 31.75)  # the radio chip reports the SNR in one signed byte
@@ -86,9 +93,12 @@ def _receive(site, s):
     if not np.all(np.isfinite(rssi[received])):
         raise ValueError("the received power is too large to compute; check tx_dbm, gain_dbi, sigma_db, "
                          "frame_noise_db and the path loss at short distances")
-    snr = np.round((power - noise_dbm) / SNR_STEP_DB) * SNR_STEP_DB
-    # + 0.0 turns -0.0 into 0.0.
-    return received, np.clip(rssi, *RSSI_RANGE_DBM) + 0.0, np.clip(snr, *CHIP_SNR_RANGE_DB) + 0.0
+    return received, np.clip(rssi, *RSSI_RANGE_DBM) + 0.0, _reported_snr(power - noise_dbm)
+
+
+def _reported_snr(snr):
+    # + 0.0 turns -0.0 into 0.0, here and above.
+    return np.clip(np.round(snr / SNR_STEP_DB) * SNR_STEP_DB, *CHIP_SNR_RANGE_DB) + 0.0
 
 
 def save_scan(site, rows, path):
@@ -128,3 +138,67 @@ def simulate_live(site, device_map, settings):
     mean, p90 = position_errors(world.time_s, world.true_x, world.true_y, live[..., 0], live[..., 1])
     return LiveWalks(interval_s=world.interval_s, time_s=world.time_s, true_x=world.true_x, true_y=world.true_y,
                      live_x=live[..., 0], live_y=live[..., 1], mean_live_m=mean, p90_live_m=p90)
+
+
+@dataclass
+class RecordedWalk:
+    """Result of :func:`simulate_walk`."""
+
+    map_id: str | None
+    frames: int  # averaged in one update
+    end_ms: int
+    live: np.ndarray  # (n, 2) m, one row per live row of the recording
+    rows: list  # of the recording, without its header
+
+
+def simulate_walk(site, route, settings, number=1, device_map=None):
+    """The :class:`RecordedWalk` of walk ``number`` along the ``route`` at the ``site``.
+
+    ``settings`` as for :func:`simulate_scan`, and what changed since the scan acts too: the change over time, the
+    receiver offset, the change since the refresh walk and the turn of the body. With a ``device_map``, whose timing
+    must be that of the site, the receiver also shows its position. ValueError for settings that are not allowed, a walk
+    that is too long for a recording, or one where no station is heard. The live positions are not finite when the
+    numbers in the map are too large to compute with.
+    """
+    s = _at_site(site, settings)
+    frames = update_timing(s)[1]
+    walk = simulate_checkpoint_walk(s, *route.points.T, site.period_ms, np.random.default_rng(
+        [int(s.seed), 10, number]), MAX_WALK_MS)
+    if not walk.time_ms.size:
+        raise ValueError("no station is heard on the walk, so the receiver would not start it")
+    # The RSSI of a real chip has steps of 0.5 dB; the receiver offset may be any number, which 0.01 dB is enough for.
+    rssi = np.round(np.clip(walk.rssi, *RSSI_RANGE_DBM), 2) + 0.0
+    live_rows, live = [], np.empty((0, 2))
+    if device_map is not None:
+        update_ms = frames * site.period_ms
+        updates = update_rssi(zip(walk.time_ms // update_ms, walk.station, rssi, strict=True), walk.end_ms // update_ms)
+        live_rows, live = _live_rows(device_map, updates, update_ms, np.random.default_rng([int(s.seed), 11, number]))
+    rows = [*live_rows,
+            *((int(ms), f"{ms},frame,{j + 1},,,{level},{ratio}") for ms, j, level, ratio in
+              zip(walk.time_ms, walk.station, rssi, _reported_snr(walk.snr), strict=True)),
+            *((ms, f"{ms},point,{i + 1},{_metres(route.points[i, 0])},{_metres(route.points[i, 1])},,")
+              for ms, i in walk.presses)]
+    rows.sort(key=lambda row: row[0])
+    return RecordedWalk(map_id=None if device_map is None else device_map.id, frames=frames, end_ms=walk.end_ms,
+                        live=live, rows=[*(text for _, text in rows), f"{walk.end_ms},end,,,,,"])
+
+
+def _live_rows(device_map, updates, update_ms, rng):
+    """``(rows, positions)`` the receiver shows, from the first update on in which a station of the map was heard. A
+    row is ``(time in ms, text)``."""
+    receiver = LivePosition(device_map, rng)
+    rows, live = [], []
+    with np.errstate(over="ignore", divide="ignore", invalid="ignore", under="ignore"):
+        for update, rssi in enumerate(updates, start=1):
+            x, y = receiver.update(rssi)
+            heard = np.count_nonzero(np.isfinite(rssi) & device_map.usable)
+            if heard or live:
+                live.append((x, y))
+                rows.append((update * update_ms, f"{update * update_ms},live,{heard},{_metres(x)},{_metres(y)},,"))
+    return rows, np.reshape(live, (-1, 2))
+
+
+def save_walk(site, walk, path):
+    """Write the :class:`RecordedWalk` with the header of a walk; an existing file is overwritten."""
+    _write_lines(path, ["#lorasim-walk,1", f"#site,{site.id}", f"#map,{walk.map_id or 'none'}",
+                        f"#period,{site.period_ms}", f"#update,{walk.frames}", WALK_HEADER, *walk.rows])

@@ -1,5 +1,5 @@
-"""The terminal commands ``field new``, ``field plan``, ``field simulate-scan``, ``field scan``, ``field map`` and
-``field simulate-live``."""
+"""The terminal commands ``field new``, ``field plan``, ``field simulate-scan``, ``field scan``, ``field map``,
+``field simulate-live``, ``field route`` and ``field simulate-walk``."""
 import csv
 import errno
 import json
@@ -185,6 +185,7 @@ def test_scan_figures(site, tmp_path, capsys):
         recording(tmp_path / name, site_id(capsys, site))
         assert "a file this command reads" in refused(capsys, "scan", site, tmp_path / name, "--figures", tmp_path)
         assert "name the same file" in refused(capsys, "scan", site, scan, "--figures", folder, "--csv", folder / name)
+        (tmp_path / name).unlink()  # or the next round is refused because of this recording
     other = tmp_path / "other"
     assert "name the same file" in refused(capsys, "scan", site, scan, "--figures", other, "--csv", other)
     for deep in (other / "figures", other / "a" / ".." / "b" / "figures"):
@@ -308,7 +309,8 @@ def test_simulate_live(site, small_map, tmp_path, capsys):
     errors = [((a - x) ** 2 + (b - y) ** 2) ** 0.5 for t, a, b, x, y in numbers if t >= 60]
     assert report == {"site": site_id(capsys, site), "map": small_map.read_bytes()[:-5:-1].hex(), "walks": 2,
                       "updates": 29, "interval_s": pytest.approx(4.1216),
-                      "mean_live_m": pytest.approx(sum(errors) / 28), "p90_live_m": report["p90_live_m"]}
+                      "mean_live_m": pytest.approx(sum(errors) / 28), "p90_live_m": report["p90_live_m"],
+                      "warnings": []}
     assert report["mean_live_m"] < report["p90_live_m"] < max(errors)
     text = good(capsys, "simulate-live", site, small_map, *WALKS, "--csv", tmp_path / "again.csv")
     assert f"Mean error:      {report['mean_live_m']:.2f} m" in text and "first 60 s" in text
@@ -342,3 +344,121 @@ def test_simulate_live_refuses(site, small_map, tmp_path, capsys):
                           (["--width", "50"], "--width"), (["--n", "3"], "--model log-distance")):
         assert words in refused(capsys, "simulate-live", site, small_map, "--csv", out, *option)
     assert small_map.read_bytes() == raw and not out.exists()
+
+
+def test_a_map_made_before_the_site_was_corrected(site, small_map, tmp_path, capsys):
+    """Another station position or gap keeps the site id, so the map is still read; the user has to hear of it."""
+    def corrected(*options):
+        path = tmp_path / "corrected.json"
+        path.unlink(missing_ok=True)
+        good(capsys, "new", path, *SMALL, *options)
+        return path
+
+    command = ("simulate-live", corrected("--stations", "0,0", "20,0", "0,10", "19,10"), small_map, *WALKS)
+    warnings = json.loads(good(capsys, *command, "--json"))["warnings"]
+    assert len(warnings) == 1 and "outdated" in warnings[0] and "site file for: stations;" in warnings[0]
+    assert f"warning: {warnings[0]}" in good(capsys, *command)
+    slow = corrected("--gap", "2000")
+    warnings = json.loads(good(capsys, "simulate-live", slow, small_map, *WALKS, "--json"))["warnings"]
+    assert "site file for: period;" in warnings[0]
+    fast = corrected("--gap", "2000", "--stations", "0,0", "20,0", "0,10", "19,10")
+    raw = small_map.read_bytes()
+    body = raw[:16] + struct.pack("<f", 21.0) + raw[20:74] + struct.pack("<H", 2) + raw[76:-4]
+    (tmp_path / "other.bin").write_bytes(body + struct.pack("<I", zlib.crc32(body)))
+    warnings = json.loads(good(capsys, "simulate-live", fast, tmp_path / "other.bin", *WALKS, "--json"))["warnings"]
+    assert "site file for: area, stations, period, frames per update;" in warnings[0]
+    # A walk recorded with another timing could never be read again.
+    good(capsys, "route", slow, "--out", tmp_path / "route.csv", "--points", "0,0", "20,10")
+    message = refused(capsys, "simulate-walk", slow, tmp_path / "route.csv", "--out", tmp_path / "walk.csv", "--map",
+                      small_map)
+    assert "map.bin" in message and "another timing" in message and not (tmp_path / "walk.csv").exists()
+
+
+def test_route(site, tmp_path, capsys):
+    out = tmp_path / "route.csv"
+    report = json.loads(good(capsys, "route", site, "--out", out, "--points", "0,0", "20,0", "20,7.5", "--json"))
+    assert report == {"site": site_id(capsys, site), "points": 3, "length_m": 27.5, "walking_time_s": 27.5,
+                      "warnings": []}
+    assert out.read_text(encoding="ascii") == (f"#lorasim-route,1\n#site,{report['site']}\npoint,x_m,y_m\n"
+                                               "1,0.0,0.0\n2,20.0,0.0\n3,20.0,7.5\n")
+    text = good(capsys, "route", site, "--out", out, "--lines", "5")  # a route may be replaced
+    assert "Checkpoints:     4" in text and "Length:          45.0 m" in text
+    assert out.read_text(encoding="ascii").splitlines()[3:] == ["1,0.0,2.5", "2,20.0,2.5", "3,20.0,7.5", "4,0.0,7.5"]
+    before = out.read_bytes()
+    for options, words in ((["--points", "0,0"], "2 to 999"), (["--points", "0,0", "-5,3"], "outside the area"),
+                           (["--points", "0,0", "0,x"], "not a number"), (["--points", "0,0", "5"], "X,Y in m"),
+                           (["--lines", "0"], "greater than 0"), (["--lines", "inf"], "finite"),
+                           ([], "--points --lines"), (["--points", "0,0", "5,5", "--lines", "5"], "not allowed with")):
+        for path in (out, tmp_path / "new.csv"):
+            assert words in refused(capsys, "route", site, "--out", path, *options)
+    assert out.read_bytes() == before and not (tmp_path / "new.csv").exists()
+
+
+def test_simulate_walk(site, small_map, tmp_path, capsys):
+    route, out = tmp_path / "route.csv", tmp_path / "walk.csv"
+    good(capsys, "route", site, "--out", route, "--points", "0,0", "20,0", "20,10", "0,10")
+    command = ("simulate-walk", site, route, "--preset", "realistic")
+    report = json.loads(good(capsys, *command, "--map", small_map, "--out", out, "--json"))
+    lines = out.read_text(encoding="ascii").splitlines()
+    assert lines[:6] == ["#lorasim-walk,1", f"#site,{report['site']}", f"#map,{report['map']}", "#period,4122",
+                         "#update,1", "time_ms,event,number,x_m,y_m,rssi_dbm,snr_db"]
+    assert report == {"site": site_id(capsys, site), "map": small_map.read_bytes()[:-5:-1].hex(),
+                      "duration_s": int(lines[-1].split(",")[0]) / 1000, "rows": len(lines) - 6, "warnings": []}
+    assert lines[6] == "0,point,1,0.0,0.0,," and lines[-1].endswith(",end,,,,,")
+    assert "none, so no live positions" in good(capsys, *command, "--out", tmp_path / "bare.csv")
+    good(capsys, *command, "--map", small_map, "--walk", "1", "--out", tmp_path / "again.csv")
+    good(capsys, *command, "--map", small_map, "--walk", "2", "--out", tmp_path / "other.csv")
+    assert (tmp_path / "again.csv").read_bytes() == out.read_bytes() != (tmp_path / "other.csv").read_bytes()
+    before = {path: path.read_bytes() for path in tmp_path.iterdir()}
+    for path in (out, route, site, small_map):
+        assert "already exists" in refused(capsys, *command, "--map", small_map, "--out", path)
+    new = tmp_path / "new.csv"
+    for options, words in ((["--walk", "0"], "--walk"), (["--width", "5"], "--width"), (["--tx", "1"], "--tx"),
+                           (["--time-sigma", "1"], "--time-sigma"), (["--map", route], "route.csv' is not a map"),
+                           (["--drift-sigma", "-1"], "--drift-sigma must")):
+        assert words in refused(capsys, *command, "--out", new, *options)
+    assert "scan.csv' is not a route" in refused(capsys, "simulate-walk", site, tmp_path / "scan.csv", "--out", new)
+    far = tmp_path / "far.json"
+    good(capsys, "new", far, *SMALL, "--name", "Far")
+    assert "route.csv' is of another site" in refused(capsys, "simulate-walk", far, route, "--out", new)
+    far.unlink()
+    assert {path: path.read_bytes() for path in tmp_path.iterdir()} == before
+
+
+def test_no_output_replaces_a_file_of_the_receiver(site, small_map, tmp_path, capsys):
+    """Each could hold hours of measuring. Only a plan makes way for a plan, and a route for a route."""
+    route = tmp_path / "route.csv"
+    good(capsys, "route", site, "--out", route, "--points", "0,0", "20,0")
+    good(capsys, "plan", site, "--out", tmp_path / "plan.csv")
+    good(capsys, "simulate-walk", site, route, "--out", tmp_path / "walk.csv")
+    good(capsys, "simulate-scan", site, "--out", tmp_path / "scan2.csv")
+    folder = tmp_path / "figures"
+    folder.mkdir()
+    # Whatever else the reader of the recordings accepts, and a version of the future.
+    (folder / "rssi.png").write_bytes(b"\xef\xbb\xbf\r\n\n" + (tmp_path / "walk.csv").read_bytes())
+    (folder / "map_rssi.png").write_bytes(b"#lorasim-scan,2\n")
+    (tmp_path / "odd.csv").write_bytes(b"#lorasim-")
+    before = {path: path.read_bytes() for path in [*tmp_path.iterdir(), *folder.iterdir()] if path.is_file()}
+    scan = tmp_path / "scan.csv"
+    csv_files = [tmp_path / name for name in ("plan.csv", "route.csv", "walk.csv", "scan2.csv", "odd.csv")]
+    for path in csv_files:
+        words = f"{path.name}': a "
+        assert words in refused(capsys, "scan", site, scan, "--csv", path)
+        assert words in refused(capsys, "simulate-live", site, small_map, *WALKS, "--csv", path)
+        assert words in refused(capsys, "map", site, scan, "--out", path)
+        if path.name != "plan.csv":
+            assert words in refused(capsys, "plan", site, "--out", path)
+        if path.name != "route.csv":
+            assert words in refused(capsys, "route", site, "--points", "0,0", "5,5", "--out", path)
+    assert "a walk of the receiver" in refused(capsys, "scan", site, scan, "--figures", folder)
+    assert "a scan of the receiver" in refused(capsys, "map", site, scan, "--out", small_map, "--figures", folder)
+    # A route replaces nothing but a route.
+    (tmp_path / "notes.txt").write_text("notes")
+    for path in (site, small_map, tmp_path / "notes.txt"):
+        refused(capsys, "route", site, "--points", "0,0", "5,5", "--out", path)
+    assert (tmp_path / "notes.txt").read_text() == "notes"
+    assert {path: path.read_bytes() for path in before} == before
+    # Any other file still makes way for a CSV file.
+    good(capsys, "scan", site, scan, "--csv", tmp_path / "notes.txt")
+    good(capsys, "scan", site, scan, "--csv", tmp_path / "notes.txt")
+    good(capsys, "plan", site, "--out", tmp_path / "plan.csv")

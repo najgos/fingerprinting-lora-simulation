@@ -9,17 +9,18 @@ Stage: 3 / 4, contract 3 approved
 Iteration: 1 / 8
 No progress: 0 / 2
 Passing: all of E0, E1 and E2
-Running: builder, iteration 1
+Running: builder, iteration 2
 Lock: cse_01YBX8EenNXh2GxAu7rfpej2, since 2026-12-23 18:49
 Waiting for: none
 
 ## Now
-Iteration 1: task 1 with the builder.
+Iteration 1: task 1 built, with the reviewer.
 
 ## Tasks
-- [ ] 1. left over from stage 2 (entries of NOTES.md "first task(s) of stage 3" and "Stage 2, stage review"); `field route`; walk.csv written
+- [x] 1. left over from stage 2 (entries of NOTES.md "first task(s) of stage 3" and "Stage 2, stage review"); `field route`; walk.csv written
       and read; `field simulate-walk` (E3.K2 but for its last part, which needs `field walk`; the plan and route commands of E3.K6)
-- [ ] 2. `field map --refresh`: the corrected map (E3.K4)
+- [ ] 2. `field map --refresh`: the corrected map (E3.K4); no command of the program overwrites a recording; `simulate-walk` refuses a walk
+      without a whole update
 - [ ] 3. `field walk`: known, live and corrected route, errors, CSV, pictures (E3.K1, K2, K3, K5, K6)
 - [ ] 4. docs/device-files.md: route.csv, walk.csv, replaced passages; README (E3.K7)
 - [ ] 5. cleanup: entries of NOTES.md about code changed on this branch

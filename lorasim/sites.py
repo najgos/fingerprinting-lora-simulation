@@ -77,6 +77,13 @@ class Site:
         """The four (x, y) station positions in m."""
         return _station_positions(self.settings)
 
+    @functools.cached_property
+    def largest_xy(self):
+        """The largest x and y in m in the files of the receiver. They can lie a little outside the area: the plan has
+        it rounded like every coordinate, the map as 32-bit floats."""
+        sizes = (float(self.settings.width_m), float(self.settings.height_m))
+        return tuple(max(size, round(size, 3), round(float(np.float32(size)), 3)) for size in sizes)
+
     @property
     def frame_s(self):
         """Seconds between two frames of one station."""

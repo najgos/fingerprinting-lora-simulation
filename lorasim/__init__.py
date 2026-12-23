@@ -14,10 +14,12 @@ Modules:
 - comparison: the ideal model against each real-world effect alone and all effects together
 - sites: a real site, its file and the plan for the receiver (not re-exported)
 - recordings: the scan of a real site, read from the files of the receiver (not re-exported)
+- routes: the checkpoints of a walk at a real site, for the receiver (not re-exported)
+- walk_recordings: a walk at a real site, read from the file of the receiver (not re-exported)
 - device_map: the map file of the receiver, computed from a scan (not re-exported)
 - live_position: the position as the receiver computes it, the model for its firmware (not re-exported)
-- virtual_receiver: simulated scans of a real site in the form the receiver writes, and its live position on simulated
-  walks, for trials (not re-exported)
+- virtual_receiver: simulated scans and walks at a real site in the form the receiver writes, and its live position on
+  simulated walks, for trials (not re-exported)
 - export: the fingerprint map, a sweep, a comparison, tracked walks and live positions as CSV files
 - figures: matplotlib figures of a result, a sweep, a comparison, a tracked walk, a real scan and its map, saved as PNG
   (``lorasim.figures``, not re-exported)

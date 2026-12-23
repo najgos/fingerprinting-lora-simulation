@@ -1,5 +1,7 @@
-"""The virtual receiver: the form of its scans, levels worked out by hand, and the simulator's world."""
+"""The virtual receiver: the form of its recordings, levels worked out by hand, and the simulator's world."""
 import dataclasses
+import itertools
+import math
 
 import numpy as np
 import pytest
@@ -7,10 +9,12 @@ import pytest
 from lorasim import virtual_receiver
 from lorasim.device_map import make_device_map, parse_device_map
 from lorasim.recordings import read_scan
+from lorasim.routes import make_route
 from lorasim.simulation import Settings, preset_settings, scan_map
 from lorasim.sites import Site
 from lorasim.tracking import track
-from lorasim.virtual_receiver import save_scan, simulate_live, simulate_scan
+from lorasim.virtual_receiver import save_scan, save_walk, simulate_live, simulate_scan, simulate_walk
+from lorasim.walk_recordings import read_walk
 
 QUIET = {"sigma_db": 0.0, "k_factor": "none", "frame_noise_db": 0.0}
 
@@ -93,6 +97,12 @@ def test_no_random_numbers_of_another_module(monkeypatch, tmp_path):
     keys.clear()
     simulate_live(site(), device_map, dataclasses.replace(settings, track_walks=2))
     assert keys & (others | scans) == {(1,), (1, 5), (1, 6)} and len(keys) == 5
+    # The same world for a recorded walk, and random numbers of its own for the walk and for the live position.
+    lives = set(keys)
+    keys.clear()
+    simulate_walk(site(), make_route(site(), [(0, 0), (20, 10)]), settings, 1, device_map)
+    assert keys & (others | scans | lives) == {(1,), (1, 5), (1, 6)}
+    assert keys - lives == {(1, 10, 1), (1, 11, 1)}
 
 
 def test_weak_frames_have_no_row_and_the_levels_stay_in_the_limits_of_the_format(tmp_path):
@@ -119,3 +129,123 @@ def test_too_large_a_scan_is_refused(monkeypatch):
     monkeypatch.setattr(virtual_receiver, "MAX_SCAN_FRAMES", 47)  # 6 nodes x 4 directions x 2 frames are 48
     with pytest.raises(ValueError, match="'Test site' would have 48 frames per station"):
         simulate_scan(site(), Settings())
+
+
+def walk_back(tmp_path, where, points, settings, number=1, device_map=None):
+    """The walk along ``points``, written and read again."""
+    walk = simulate_walk(where, make_route(where, points), settings, number, device_map)
+    save_walk(where, walk, tmp_path / "walk.csv")
+    return read_walk(tmp_path / "walk.csv", where, device_map)
+
+
+def test_levels_of_a_walk_in_free_space_worked_out_by_hand(tmp_path):
+    """The recorded times, the presses and the RSSI fit together: at its known position the receiver reports
+    13 dBm + 2 x 3 dBi - (20 log10(d) + 20 log10(868.1) - 27.55) dB + 3 dB offset, less the body loss."""
+    where = site(width_m=300.0, height_m=100.0, spacing_m=100.0, h_station_m=1.2)
+    settings = dataclasses.replace(preset_settings("free-space"), body_loss_db=10.0, rssi_offset_db=3.0)
+    walk = walk_back(tmp_path, where, [(50, 50), (250, 50), (250, 60), (50, 60)], settings)
+    assert walk.warnings == [] and walk.points_pressed == [1, 2, 3, 4]
+    compared = 0
+    for (x, y), facing, levels in zip(walk.known, walk.facing, walk.rssi, strict=True):
+        assert not math.isnan(x) and not np.isnan(levels).any()
+        for (sx, sy), level in zip(where.stations, levels, strict=True):
+            d = math.dist((x, y), (sx, sy))
+            # Straight ahead nothing is lost, behind 10 dB. The turn at a checkpoint can lie within an update.
+            if min(abs(x - 50), abs(x - 250)) > 6 and d > 60:
+                ahead = (sx - x) / d * (1 if facing == 0 else -1)  # both long lines run along x
+                right = 22 - (20 * math.log10(d) + 58.77 - 27.55) - 10 * (1 - ahead) / 2
+                # At most 3 m off the line at 60 m: 0.4 dB, and the frame up to 3/8 of a cycle from the middle.
+                assert level == pytest.approx(right, abs=1.5)
+                compared += 1
+    assert compared > 200
+
+
+def test_a_walk_keeps_its_speed_and_stands_at_some_checkpoints():
+    where, points = site(width_m=100.0, height_m=100.0), [(0, 0), (50, 0), (50, 40), (20, 80)] * 10
+    presses = [row.split(",") for row in simulate_walk(where, make_route(where, points), Settings()).rows
+               if ",point," in row]
+    pauses, speeds = [], []
+    for a, b in itertools.pairwise(presses):
+        seconds = (int(b[0]) - int(a[0])) / 1000
+        if a[2] == b[2]:
+            pauses.append(seconds)
+        else:
+            speeds.append(math.dist(map(float, a[3:5]), map(float, b[3:5])) / seconds)
+    assert len(speeds) == 39 and 0.6 <= min(speeds) < 0.7 and 1.3 < max(speeds) <= 1.4
+    assert 5 <= len(pauses) <= 18 and 5 <= min(pauses) and max(pauses) <= 30  # 38 checkpoints, 0.3 each: 11.4
+    assert (presses[0][0], presses[0][2], presses[1][2], presses[-1][2], presses[-2][2]) == ("0", "1", "2", "40", "39")
+
+
+def test_while_the_person_stands_the_multipath_stays():
+    """With nothing but multipath and straying, every frame of a station in a pause has the same RSSI."""
+    where = site(width_m=100.0, height_m=100.0)
+    settings = Settings(**{**QUIET, "k_factor": "rayleigh"})
+    rows = [row.split(",") for row in
+            simulate_walk(where, make_route(where, [(0, 0), (50, 0), (50, 40), (20, 80)] * 10), settings).rows]
+    presses = [(int(r[0]), r[2]) for r in rows if r[1] == "point"]
+    frames = [(int(r[0]), r[2], r[5]) for r in rows if r[1] == "frame"]
+    several = 0
+    for (start, a), (end, b) in itertools.pairwise(presses):
+        for station in "1234":
+            levels = [level for ms, s, level in frames if s == station and start <= ms <= end]
+            if len(levels) > 2:
+                assert (len(set(levels)) == 1) == (a == b)
+                several += a == b
+    assert several > 10
+
+
+def test_a_walk_is_in_the_world_of_the_scan(tmp_path):
+    """The shadowing at the nodes passed is that of the scan; it is the only thing that varies here."""
+    where = site(width_m=100.0, height_m=100.0)
+    settings = Settings(**{**QUIET, "sigma_db": 8.0}, seed=3)
+    scan, elsewhere = (read_back(tmp_path, where, dataclasses.replace(settings, seed=seed)) for seed in (3, 4))
+    walk = walk_back(tmp_path, where, [(0, 50), (100, 50), (100, 30), (0, 30)], settings)
+    near = np.hypot(walk.known[:, 0, None] - scan.map_x, walk.known[:, 1, None] - scan.map_y)
+    ok = near.min(axis=1) < 2.5
+    assert ok.sum() >= 15
+    # Independent shadowing differs by 8 x sqrt(2) = 11 dB; over 3 m of a correlation distance of 20 m the same differs
+    # by 11 x sqrt(1 - exp(-3 / 20)) = 4 dB, and the distance to a near station adds a little.
+    same, other = (np.sqrt(np.mean((walk.rssi - s.map_rssi[near.argmin(axis=1)])[ok] ** 2)) for s in (scan, elsewhere))
+    assert same < 6.5 and other > 9
+    # The change since the scan and the one since the refresh walk act as well, and depend on the seed alone.
+    for change in ("time_sigma_db", "drift_sigma_db"):
+        other = walk_back(tmp_path, where, [(0, 50), (100, 50)], dataclasses.replace(settings, **{change: 8.0}))
+        here = walk_back(tmp_path, where, [(0, 50), (100, 50)], settings)
+        assert np.abs(other.rssi - here.rssi).mean() > 2
+
+
+def test_live_rows_of_a_walk(tmp_path):
+    where, settings = site(width_m=40.0, height_m=20.0), preset_settings("realistic")
+    device_map = parse_device_map(make_device_map(where, read_back(tmp_path, where, settings)))
+    points = [(0, 0), (40, 0), (40, 20), (0, 20)]
+    walk = walk_back(tmp_path, where, points, settings, 2, device_map)
+    assert walk.warnings == [] and walk.map_id == device_map.id and np.isfinite(walk.live).all()
+    bare = walk_back(tmp_path, where, points, settings, 2)
+    assert np.array_equal(bare.rssi, walk.rssi, equal_nan=True) and bare.presses == walk.presses
+    assert np.isnan(bare.live).all() and bare.map_id is None
+    # A station that the map does not know is not counted, and gives no position when it is the only one.
+    deaf = dataclasses.replace(device_map, usable=np.array([True, False, False, False]))
+    rows = [row.split(",") for row in simulate_walk(where, make_route(where, points), settings, 2, deaf).rows]
+    assert {row[2] for row in rows if row[1] == "live"} <= {"0", "1"}
+
+
+def test_no_live_row_before_a_station_is_heard(tmp_path):
+    # As in the scan above, -40 dBm: a station is heard over less than about 900 m, here only from the second line on.
+    where = site(width_m=3000.0, height_m=10.0, spacing_m=1500.0, tx_dbm=-40.0,
+                 stations=((3000.0, 0.0), (3000.0, 10.0), (2990.0, 0.0), (2990.0, 10.0)))
+    settings = preset_settings("free-space")
+    device_map = parse_device_map(make_device_map(where, read_back(tmp_path, where, settings)))
+    rows = [row.split(",") for row in
+            simulate_walk(where, make_route(where, [(1800, 5), (2900, 5)]), settings, 1, device_map).rows]
+    heard = next(int(row[0]) for row in rows if row[1] == "frame")
+    live = [int(row[0]) for row in rows if row[1] == "live"]
+    assert heard > 100_000 and live[0] == (heard // 4122 + 1) * 4122
+    assert live == list(range(live[0], int(rows[-1][0]) + 1, 4122))  # and then one for every update
+    with pytest.raises(ValueError, match="no station is heard"):
+        simulate_walk(where, make_route(where, [(0, 5), (100, 5)]), settings)
+
+
+def test_a_walk_longer_than_a_recording_is_refused():
+    where = site(width_m=100_000.0, height_m=10.0, spacing_m=50_000.0)
+    with pytest.raises(ValueError, match="longer than the 24 hours"):
+        simulate_walk(where, make_route(where, [(0, 0), (100_000, 0), (0, 0)]), Settings())
