@@ -9,6 +9,8 @@ This document describes the files a real site needs, exactly enough to write the
 
 **The firmware does not exist yet**, neither for the stations nor for the receiver. Until then `field simulate-scan` writes the scan of a virtual receiver. What this document demands of the firmware is marked as a **duty**; what it leaves open is listed under [Left to the firmware](#left-to-the-firmware). The files for the device map and for the walks are not defined yet.
 
+The facts about the radio chip SX1262 are from memory and marked with **(datasheet)**. Compare them with its datasheet before relying on them.
+
 The files travel as on a USB drive: the receiver shows up on the computer as a disk, and the user copies them.
 
 Words used here: a **node** is a point of the grid where the person stands and measures. A **station** is one of the four transmitters, numbered 1 to 4. A **cycle** is the time in which every station sends one frame. A **measurement** is one node in one body direction.
@@ -73,6 +75,8 @@ All lines are always there, in this order:
 - The nodes are numbered 1, 2, 3, ... in walking order: line by line, every other line backwards. There are at most 40 000.
 - **Duty:** the receiver leads the person through the nodes in this order, at every node through the directions 1 to 4. The program also accepts another order.
 - **Duty:** the receiver refuses a plan whose first line is not exactly `#lorasim-plan,1`.
+- **Duty:** the receiver refuses a plan that was cut while it was copied: one that lacks a line of the table above, whose last line does not end with LF, or whose nodes do not run 1, 2, 3, ... without a gap.
+- **Duty:** a plan cut exactly at the end of a line passes those checks. The receiver therefore shows the number of nodes, and the person compares it with the one `field plan` printed.
 
 ### Which changes need a new scan
 
@@ -140,19 +144,39 @@ The file starts with three lines: the kind and version, the site id, and the nam
 
 - `seq` = cycle counter of the frame - cycle counter of the first cycle of the measurement + 1. All frames of one cycle have the same `seq`, and a lost frame leaves a gap.
 - The frame rows of a measurement may come in any order. Each station has each `seq` at most once, and none above the `seq` of the end.
-- RSSI and SNR are those the radio chip reports for the frame, not corrected and not averaged. For the SX1262 they are `RssiPkt` / -2 and `SnrPkt` / 4 (signed) of the command GetPacketStatus.
+- RSSI and SNR are those the radio chip reports for the frame, not corrected and not averaged. For the SX1262 they are `RssiPkt` / -2 and `SnrPkt` / 4 (signed) of the command GetPacketStatus **(datasheet)**.
 
 ### Duties during a measurement
 
 1. A measurement covers whole cycles. The receiver keeps the time of the cycles from every frame it hears, also between measurements. When the person has pressed the button, it waits for the next cycle to begin; that is the first cycle of the measurement.
-2. It writes the row of the start.
+2. It writes the row of the start and makes sure that it is really in the flash memory (the file is synchronized) before it goes on. After a power cut this row tells which measurement was interrupted.
 3. It writes one row for every frame received, for as many cycles as `#frames` says. A frame of another site, with a wrong checksum or with a `seq` outside 1 to `#frames` gets no row.
 4. After the last cycle it writes the row of the end, with `#frames` as its `seq`. The clock decides when that is, `#frames` x `#period` after the first cycle began: the measurement also ends when nothing is heard. A frame not received gets no row and is not waited for.
 
 - If the receiver has not heard any station since it was switched on, it first listens for one whole cycle. If it still hears nothing, it measures by its own clock. When a frame arrives after all during such a measurement, it begins that measurement again, now in step with the stations.
 - If the cycle counter jumps during a measurement, because the stations were switched off and on, the receiver begins the measurement again.
 - To begin a measurement again, or to repeat an older one, it writes a new start, and all rows follow anew. Nothing is deleted. The latest complete measurement of a node and direction counts.
-- At the end of every measurement at the latest, all its rows are really in the flash memory (the file is synchronized), so that a power cut costs no more than the running measurement.
+- At the end of every measurement at the latest, all its rows are in the flash memory too, so that a power cut costs no more than the running measurement.
+
+### Duties between measurements
+
+**What comes next.** The next measurement is the first node and direction, in the order of the plan, that
+
+- has no complete measurement in **any** recording of this site on the receiver, and
+- is not marked as skipped.
+
+This holds after every measurement, also after a repeated one, and after a power-up. It does not depend on which measurement was the last one in the file. When none is left, the scan is finished, and the receiver shows what was skipped.
+
+- A recording of this site is a file whose first two lines are whole: `#lorasim-scan,1`, and `#site,` with the site id of the plan. The receiver ignores all other files here, as the program refuses them.
+- A measurement is complete when the row of its start is followed by the row of its end, with no other start between them. The row of a start or an end is whole when it has all five commas. A cut one does not count.
+- The recordings stay on the receiver until the scan is finished, also after they were copied to the computer. Without them it would begin at node 1 again. To scan the whole site anew, move all of them off the receiver.
+
+**Skipping.** The person can skip a node or a single direction, e.g. where a tree stands, also while it is being measured. A skip has to survive a power cut, and `scan.csv` has no row for it:
+
+- The receiver keeps the marks, each with node and direction, in a file of its own, together with the site id. The mark is in the flash memory before the receiver goes on to the next measurement.
+- The person can still measure a skipped node and direction later, like repeating an older one. The receiver then first removes the mark and after that writes the start.
+- A skip deletes nothing: a complete measurement made before still counts. The program does not know the marks. It reports a node without a measurement as not measured.
+- When the receiver begins the first recording of a site, it removes the marks left from an earlier scan.
 
 ### Duties after a power cut
 
@@ -162,9 +186,23 @@ To go on with a file:
 
 1. It checks that the first two lines of the file are whole: `#lorasim-scan,1`, and `#site,` with the site id of the plan. If not, it begins a new file: the program refuses a file whose first two lines are damaged, all measurements in it included.
 2. Before anything else it writes a **line end** (LF). The last line may be cut, and the next row must not be glued to it. If the last line was whole, this gives a blank line, which does no harm.
-3. It repeats the interrupted measurement from its start, then goes on with the plan. The interrupted one is the one that follows, in the order of the plan, the last measurement with a start and an end.
 
 A new file gets a new name and all three header lines. An existing recording is never overwritten. The program reads several files as one scan, in the order the user names them, so the names should show the order: `scan-001.csv`, `scan-002.csv`, ...
+
+Where the scan goes on is the same in both cases:
+
+1. **The interrupted measurement first.** The receiver looks for the last whole row of a start in all recordings of this site, taken in their order. If no row of its end follows, that measurement was interrupted. The receiver repeats it from its start, unless it is marked as skipped. It does so also when an older complete measurement of that node and direction exists, because the person was repeating it.
+2. **Then what comes next**, as described above. If no measurement was interrupted, it begins with this.
+
+Three examples, each with the nodes 1 to 50 measured in all directions:
+
+| What happened | Last start | The receiver goes on with |
+|---|---|---|
+| The person repeats node 3 in direction 2 and goes on. The battery is cut at node 51, direction 1. | 51, direction 1, no end | node 51, direction 1 |
+| The battery is cut while node 3 is being repeated in direction 2. | 3, direction 2, no end | node 3, direction 2, then node 51, direction 1 |
+| The battery is cut at node 51, direction 1. The receiver begins a new file, and a second cut comes in its first measurement. | 51, direction 1, no end | node 51, direction 1: the nodes 1 to 50 are complete in the older file |
+
+If the cut comes while the row of a start is being written, that start is lost. A measurement of the plan comes next all the same. A repeat does not: the earlier measurement still counts, and the person asks for the repeat again.
 
 A power cut in the third row of a measurement, and how the file goes on:
 
@@ -203,7 +241,8 @@ Station 3 of the example in cycle 1000 with 3.70 V: `32 A9 3B A7 03 00 00 03 E8 
 
 - If the `#radio` line gives a payload above 10 bytes, zeros follow up to that length. The receiver ignores them. The period was computed for this length.
 - Frequency, spreading factor, bandwidth and Tx power are those of the `#radio` line. The period also assumes: coding rate 4/5, a preamble of 8 symbols, explicit header, checksum (CRC) on, and low data rate optimisation on for symbols longer than 16 ms (SF11 and SF12 at 125 kHz, SF12 at 250 kHz) and off otherwise.
-- The Tx power may have a fraction, and the chip takes whole dBm: round down, never up. If it is outside the range of the chip, refuse the plan. `field new` and `field plan` warn when the power, with the antenna gain of the site file, exceeds the legal limit of the sub-band.
+- The IQ setting is the standard one, not inverted, in all five devices. It does not change the period.
+- The Tx power may have a fraction, and the chip takes whole dBm **(datasheet)**: round down, never up. If it is outside the range of the chip, refuse the plan. `field new` and `field plan` warn when the power, with the antenna gain of the site file, exceeds the legal limit of the sub-band.
 
 **Duties of the stations**
 
@@ -217,6 +256,7 @@ Station 3 of the example in cycle 1000 with 3.70 V: `32 A9 3B A7 03 00 00 03 E8 
 - How a station gets the site id, the radio settings, the period and its number, e.g. from a copy of the plan. When the site id changes, the stations need the new one.
 - The sync word of the radio, the same in all five devices.
 - The buttons and the screen: choosing the plan, showing the node and the direction, starting, repeating and skipping a measurement, warning about a weak battery of a station.
-- The names and folders of the files, and how the receiver finds the last complete measurement after a power-up.
+- The names and folders of the files, and the form of the file with the skip marks.
+- How the receiver keeps track of the complete measurements, as long as the result is the one under [Duties between measurements](#duties-between-measurements), e.g. by reading all recordings of the site at power-up into a table with one bit per node and direction. For the largest plan that table takes 20 kB.
 - That the receiver and the computer never write to the disk at the same time, which would damage its file system.
 - What to do when the memory is full. A row takes about 20 bytes: the default site of 100 m x 100 m, 121 nodes with 5 frames per direction, gives a scan of about 220 kB.

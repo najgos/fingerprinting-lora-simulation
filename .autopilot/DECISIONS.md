@@ -118,7 +118,11 @@ node,direction,station,seq,rssi_dbm,snr_db
   cut may have come in the middle of a line, and the next start must not be glued to it. Then it repeats the
   interrupted measurement from its start: the one of the last whole start row, when no end follows it. Without one it
   goes on with the first node and direction, in the order of the plan, that has no complete measurement in any recording
-  of this site on the receiver and was not skipped by the person. Or it begins a new file. The document states this as a duty of the firmware.
+  of this site on the receiver and was not skipped by the person. Or it begins a new file. The document
+  states all this as duties of the firmware.
+- More firmware duties, in the document: a start row reaches the flash at once; skips are kept in a file of the receiver's
+  own, never in scan.csv; the last start is looked for over all recordings of the site; recordings stay on the receiver
+  until the scan is finished; IQ standard, not inverted. Numbers in a plan never have an exponent.
 - The radio frame, for the firmware (docs/device-files.md, short section): 10 bytes: site id (4), station number (1),
   cycle counter (4), battery in 20 mV steps (1). In one cycle every station sends once. `seq` = cycle - first cycle of
   the measurement + 1; the measurement ends after the planned number of cycles, by the clock when nothing is heard, and

@@ -46,6 +46,16 @@ def test_every_other_line_runs_backwards_and_coordinates_are_rounded():
     assert nodes == [[x, "0.0"] for x in there] + [[x, "10.0"] for x in there[::-1]] + [[x, "20.0"] for x in there]
 
 
+def test_no_number_of_the_plan_has_an_exponent():
+    site = example(tx_dbm=0.00001, stations=((1e17, 0), (-2.5e16, 0), (0, 0.00001), (20, 0.001)))
+    lines = site.plan_lines()
+    assert lines[4:9] == ["#station,1,100000000000000000.0,0.0", "#station,2,-25000000000000000.0,0.0",
+                          "#station,3,0.0,0.0", "#station,4,20.0,0.001", "#radio,868100000,7,125000,0.00001,10"]
+    wide = example(width_m=1e17, height_m=1e17, spacing_m=1e17).plan_lines()
+    assert wide[3] == "#area,100000000000000000.0,100000000000000000.0"
+    assert wide[-1] == "4,0.0,100000000000000000.0"
+
+
 def test_measuring_time_worked_out_by_hand():
     # 41.216 ms on the air at 1 % duty cycle: 4.1216 s; x 6 nodes x 4 directions x 2 frames = 197.8368 s
     assert example().measuring_time_s == pytest.approx(197.8368, abs=1e-9)

@@ -96,7 +96,7 @@ class Site:
     def _radio_line(self):
         s = self.settings
         frequency_hz = round(channel_frequency_mhz(s.sub_band, s.bw_khz) * 1e6)
-        return f"#radio,{frequency_hz},{int(s.sf)},{int(s.bw_khz) * 1000},{float(s.tx_dbm)!r},{s.payload_bytes}"
+        return f"#radio,{frequency_hz},{int(s.sf)},{int(s.bw_khz) * 1000},{_decimal(s.tx_dbm)},{s.payload_bytes}"
 
     def _node_lines(self):
         return [f"{i},{_metres(x)},{_metres(y)}" for i, (x, y) in enumerate(self.nodes, start=1)]
@@ -110,8 +110,13 @@ class Site:
                 "node,x_m,y_m", *self._node_lines()]
 
 
+def _decimal(value):
+    """The digits of ``repr(float(value))``, but never with an exponent: 0.00001, not 1e-05."""
+    return np.format_float_positional(float(value), trim="0")
+
+
 def _metres(value):
-    return repr(round(float(value), 3) + 0.0)  # + 0.0 turns -0.0 into 0.0
+    return _decimal(round(float(value), 3) + 0.0)  # + 0.0 turns -0.0 into 0.0
 
 
 def save_plan(site, path):

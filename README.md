@@ -193,7 +193,7 @@ The commands `python -m lorasim field ...` take a real site from its description
 
 3. Walk through the nodes in the order of the plan. At every node the receiver measures while you face +x, +y, -x and -y in turn, because your body weakens the signal of the stations behind you.
 
-4. Copy the recordings to the computer and read them, all files of the site in the order they were made:
+4. Copy the recordings to the computer and read them, all files of the site in the order they were made. Leave them on the receiver too until the scan is finished: it finds in them what is still to be measured.
 
    ```
    python -m lorasim field scan garden.json scan-001.csv scan-002.csv --csv map.csv --figures figures
