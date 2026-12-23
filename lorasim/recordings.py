@@ -7,6 +7,7 @@ is left out with a warning, never guessed. A file of another kind, version or si
 Fingerprint of a node and station: the mean RSSI of every direction with a received frame, averaged over those
 directions, so that the body of the person weighs the same however many frames were lost behind it.
 """
+import codecs
 import os
 import re
 from dataclasses import dataclass
@@ -65,27 +66,48 @@ class Scan:
 
 def read_scan(site, paths):
     """The :class:`Scan` of ``site`` from its recordings, read in the given order: a later measurement of the same
-    node and direction replaces the earlier one. ValueError, naming the file, for one that is refused."""
+    node and direction replaces the earlier one, unless only the earlier one has frames. A file given twice is read
+    once. ValueError, naming the file, for one that is refused."""
+    once, repeated = [], []
+    for path in paths:
+        same = next((other for other in once if _same_file(path, other)), None)
+        if same is None:
+            once.append(path)
+        elif same not in repeated:
+            repeated.append(same)
+    paths = once
     names = [os.path.basename(path) for path in paths]
     if len(set(names)) < len(names):
         names = [str(path) for path in paths]
     used, warnings = {}, []
     for path, name in zip(paths, names, strict=True):
         found, faults = _read_measurements(read_lines(path, "scan", SCAN_HEADER, site), len(site.nodes))
-        used.update(((m.node, m.direction), m) for m in found)
+        for m in found:
+            before = used.get((m.node, m.direction))
+            if before is None or any(m.frames) or not any(before.frames):
+                used[m.node, m.direction] = m
         warnings += [f"{name}, {fault}" for fault in faults]
     if not used:
         shown = ", ".join(repr(str(path)) for path in paths)
         first = f"; first problem: {warnings[0]}" if warnings else ""
         raise ValueError(f"no complete measurement in {shown}{first}")
+    warnings += [f"{name}: given twice" for path, name in zip(paths, names, strict=True) if path in repeated]
     return _put_together(site, used, warnings)
+
+
+def _same_file(first, second):
+    try:
+        return os.path.samefile(first, second)
+    except OSError:  # one that cannot be read is refused later, with its name
+        return False
 
 
 def read_lines(path, kind, columns, site):
     """The lines after the header of a recording as ``(number, bytes)``, numbered from 1, without blank ones.
 
     ValueError, naming the file, unless it is a recording of this ``kind`` (e.g. ``"scan"``), of format version 1 and
-    of this ``site``. The line with the names of the ``columns`` may be missing: a power cut can take it.
+    of this ``site``. The line with the names of the ``columns`` may be missing: a power cut can take it. A UTF-8
+    byte order mark, which some editors put at the start, is ignored.
     """
     shown = repr(str(path))
     try:
@@ -93,6 +115,7 @@ def read_lines(path, kind, columns, site):
             data = fh.read()
     except OSError as exc:
         raise ValueError(f"cannot read the {kind} {shown}: {os_error_text(exc)}") from None
+    data = data.removeprefix(codecs.BOM_UTF8)
     lines = [(number, line.removesuffix(b"\r")) for number, line in enumerate(data.split(b"\n"), start=1)
              if line.strip(b" \t\r")]
     if not lines:
@@ -240,6 +263,9 @@ def _put_together(site, used, warnings):
     if partial:
         warnings.append(f"not measured in all {DIRECTIONS} directions: {nodes_text(partial)}")
     warnings += [f"station {s} was never received" for s, count in enumerate(received, start=1) if count == 0]
+    silent = nodes[(frames == 0).all(axis=1)].tolist()
+    if silent:
+        warnings.append(f"no station heard: {nodes_text(silent)}")
     places = site.nodes[nodes - 1]
     return Scan(measurements=used, nodes_planned=n_nodes, nodes_missing=missing, nodes_partial=partial,
                 map_nodes=nodes, map_x=places[:, 0], map_y=places[:, 1], map_rssi=rssi, map_frames=frames,

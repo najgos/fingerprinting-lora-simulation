@@ -1,12 +1,14 @@
-"""The terminal commands ``python -m lorasim field ...`` for a real site: its file, the plan and the scan.
+"""The terminal commands ``python -m lorasim field ...`` for a real site: its file, the plan, the scan and the map.
 
 - ``field new`` writes the site file: the area, the stations, the radio, the grid and the frames per direction.
 - ``field plan`` writes the plan the receiver follows: the nodes in walking order.
 - ``field simulate-scan`` writes the recording of a virtual receiver that follows the plan, for trials.
 - ``field scan`` reads the recordings of a scan and reports what was measured, what is missing and what was left out;
   ``--csv PATH`` also writes the fingerprint map, ``--figures DIR`` the figures rssi.png and coverage.png.
+- ``field map`` reads a scan in the same way and writes the map file for the receiver; ``--figures DIR`` also writes the
+  figures map_rssi.png and map_uncertainty.png.
 
-The work is done in ``lorasim.sites``, ``lorasim.virtual_receiver`` and ``lorasim.recordings``.
+The work is done in ``lorasim.sites``, ``lorasim.virtual_receiver``, ``lorasim.recordings`` and ``lorasim.device_map``.
 """
 import json
 import os
@@ -14,14 +16,19 @@ import sys
 from pathlib import PurePath
 
 from lorasim.arguments import UsageError, add_setting_options, argument_type, evaluate_settings, given_settings
+from lorasim.device_map import MAGIC, make_device_map, parse_device_map
 from lorasim.export import save_map_csv
 from lorasim.options import parse_count
 from lorasim.outputs import check_output_file, check_output_folder, real_path, refuse_same_file, write_output
 from lorasim.recordings import read_scan
 from lorasim.reports import (
+    MODEL_ERRORS,
+    device_map_report,
+    format_device_map,
     format_plan,
     format_scan,
     format_virtual_scan,
+    os_error_text,
     plan_report,
     scan_report,
     virtual_scan_report,
@@ -40,8 +47,11 @@ from lorasim.sites import (
 )
 from lorasim.virtual_receiver import save_scan, simulate_scan
 
-# Files written by 'field scan --figures DIR': name -> name of the figure function in lorasim.figures.
+# Files written by 'field scan --figures DIR' and by 'field map --figures DIR': name -> name of the figure function in
+# lorasim.figures.
 FIGURE_FILES = (("rssi.png", "figure_scan_rssi"), ("coverage.png", "figure_scan_coverage"))
+MAP_FIGURE_FILES = (("map_rssi.png", "figure_device_map_rssi"),
+                    ("map_uncertainty.png", "figure_device_map_uncertainty"))
 
 
 def add_field_parser(commands):
@@ -93,14 +103,28 @@ def add_field_parser(commands):
     scan.add_argument("--figures", metavar="DIR",
                       help="also write the figures rssi.png and coverage.png, one map per station, into this folder "
                            "(created with any missing parent folders; existing files are overwritten)")
-    for command in (new, plan, virtual, scan):
+    device_map = parts.add_parser(
+        "map", allow_abbrev=False, help="compute the map file for the receiver from a scan",
+        description="Compute the map file for the receiver from the recordings of a scan: the expected RSSI of every "
+                    "station anywhere in the area, how uncertain it is, and every other number the receiver needs to "
+                    "show the position during a walk. The recordings are read as by 'field scan'.")
+    device_map.add_argument("site", metavar="SITE.json", help="the site file")
+    device_map.add_argument("scans", nargs="+", metavar="SCAN.csv", help="the recordings, in the order they were made")
+    device_map.add_argument("--out", required=True, metavar="PATH",
+                            help="write the map to this file; an existing map file is overwritten, any other existing "
+                                 "file is refused")
+    device_map.add_argument("--figures", metavar="DIR",
+                            help="also write the figures map_rssi.png and map_uncertainty.png, one map per station, "
+                                 "into this folder (created with any missing parent folders; existing files are "
+                                 "overwritten)")
+    for command in (new, plan, virtual, scan, device_map):
         command.add_argument("--json", action="store_true", help="print one JSON object instead of text")
 
 
 def run_field(args):
     """The text a ``field`` command prints."""
     run = {"new": _run_new, "plan": _run_plan, "simulate-scan": _run_simulate_scan,
-           "scan": _run_scan}[args.field_command]
+           "scan": _run_scan, "map": _run_map}[args.field_command]
     return run(args)
 
 
@@ -135,36 +159,74 @@ def _run_scan(args):
     if args.csv is not None:
         _check_output(args.csv, "CSV file", "--csv", inputs)
     if args.figures is not None:
-        _check_figures(args.figures, args.csv, inputs)
+        _check_figures(args.figures, FIGURE_FILES, "--csv", args.csv, inputs)
     site = _read(read_site, args.site)
     scan = _read(read_scan, site, args.scans)
     if args.csv is not None:
         write_output(args.csv, "CSV file", lambda: save_map_csv(scan, args.csv))
     if args.figures is not None:
-        _save_figures(site, scan, args.figures)
+        _save_figures(args.figures, FIGURE_FILES, site, scan)
     return _output(args, scan_report(site, scan), format_scan, site)
 
 
-def _check_figures(folder, csv, inputs):
-    """Refuse, before anything is read, a folder whose figures cannot be written or would replace another file."""
+def _run_map(args):
+    inputs = [args.site, *args.scans]
+    _check_output(args.out, "map", "--out", inputs)
+    _refuse_foreign(args.out)
+    if args.figures is not None:
+        _check_figures(args.figures, MAP_FIGURE_FILES, "--out", args.out, inputs)
+    site = _read(read_site, args.site)
+    scan = _read(read_scan, site, args.scans)
+    try:
+        raw = make_device_map(site, scan)
+    except MODEL_ERRORS as exc:
+        raise UsageError(f"no map can be made from {', '.join(map(repr, args.scans))}: {exc}") from None
+    device_map = parse_device_map(raw)
+    write_output(args.out, "map", lambda: _write_bytes(args.out, raw))
+    if args.figures is not None:
+        _save_figures(args.figures, MAP_FIGURE_FILES, site, scan, device_map)
+    return _output(args, device_map_report(site, scan, device_map), format_device_map, site)
+
+
+def _write_bytes(path, content):
+    with open(path, "wb") as fh:
+        fh.write(content)
+
+
+def _refuse_foreign(path):
+    """Refuse to replace an existing file that is not a map file, whole or damaged."""
+    if not os.path.exists(path):
+        return
+    try:
+        with open(path, "rb") as fh:
+            start = fh.read(len(MAGIC))
+    except OSError as exc:
+        raise UsageError(f"cannot read {path!r}, the file to replace: {os_error_text(exc)}") from None
+    if start != MAGIC:
+        raise UsageError(f"cannot write the map {path!r}: a file that is not a map already exists there")
+
+
+def _check_figures(folder, files, option, output, inputs):
+    """Refuse, before anything is read, a folder whose figures cannot be written or would replace another file, such as
+    the ``output`` of this ``option`` (None without one)."""
     check_output_folder(folder, "figures folder")
-    paths = [os.path.join(folder, name) for name, _ in FIGURE_FILES]
-    # The folder itself too, and those above it: where one does not exist yet, the CSV file would take its place.
-    if csv is not None:
-        if real_path(csv) in {real_path(path) for path in (folder, *paths)}:
-            refuse_same_file("--figures", "--csv", csv)
-        if PurePath(real_path(csv)) in PurePath(real_path(folder)).parents:
-            raise UsageError(f"--csv names {csv!r}, a folder that --figures needs; give it another name")
+    paths = [os.path.join(folder, name) for name, _ in files]
+    # The folder itself too, and those above it: where one does not exist yet, the other output would take its place.
+    if output is not None:
+        if real_path(output) in {real_path(path) for path in (folder, *paths)}:
+            refuse_same_file("--figures", option, output)
+        if PurePath(real_path(output)) in PurePath(real_path(folder)).parents:
+            raise UsageError(f"{option} names {output!r}, a folder that --figures needs; give it another name")
     if os.path.isdir(folder):
         for path in paths:
             _check_output(path, "figure", "--figures", inputs)
 
 
-def _save_figures(site, scan, folder):
+def _save_figures(folder, files, *shown):
     # Imported here so that the commands without figures do not load matplotlib.
     from lorasim import figures
 
-    made = {name: getattr(figures, function)(site, scan) for name, function in FIGURE_FILES}
+    made = {name: getattr(figures, function)(*shown) for name, function in files}
     write_output(folder, "figures folder", lambda: os.makedirs(folder, exist_ok=True))
     for name, figure in made.items():
         path = os.path.join(folder, name)

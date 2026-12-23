@@ -14,6 +14,7 @@ Modules:
 - comparison: the ideal model against each real-world effect alone and all effects together
 - sites: a real site, its file and the plan for the receiver (not re-exported)
 - recordings: the scan of a real site, read from the files of the receiver (not re-exported)
+- device_map: the map file of the receiver, computed from a scan (not re-exported)
 - virtual_receiver: simulated scans of a real site in the form the receiver writes, for trials (not re-exported)
 - export: the fingerprint map, a sweep, a comparison and tracked walks as CSV files
 - figures: matplotlib figures of a result, a sweep, a comparison and a tracked walk, saved as PNG

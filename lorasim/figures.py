@@ -1,4 +1,5 @@
-"""Figures of a simulation, a sweep, a comparison, a tracked walk and a real scan, as matplotlib ``Figure`` objects.
+"""Figures of a simulation, a sweep, a comparison, a tracked walk, a real scan and the map of the receiver, as
+matplotlib ``Figure`` objects.
 
 ``matplotlib.pyplot`` is never imported and the global backend is never changed: every figure is a plain
 ``matplotlib.figure.Figure`` and :func:`save_figure` renders it through ``FigureCanvasAgg``. No window can open,
@@ -300,6 +301,53 @@ def _figure_scan(site, scan, values, title, label, vmin, vmax, extend):
     shown = [(handle, text) for needed, handle, text in entries if needed]
     if shown:
         fig.legend(*zip(*shown, strict=True), loc="outside lower center", ncols=len(shown))
+    return fig
+
+
+def figure_device_map_rssi(site, scan, device_map):
+    """The expected RSSI in the map file of the receiver (:class:`~lorasim.device_map.DeviceMap`), one panel per
+    station, with the nodes of the scan it was made from."""
+    values = np.where(device_map.usable[:, None, None], device_map.rssi, np.nan)
+    return _figure_device_map(site, scan, device_map, values, "Expected RSSI (one colour scale, 1st-99th percentile)",
+                              "RSSI (dBm)", "both")
+
+
+def figure_device_map_uncertainty(site, scan, device_map):
+    """The standard deviation of the expected RSSI in the map file, as :func:`figure_device_map_rssi`."""
+    values = np.where(device_map.usable[:, None, None], np.sqrt(device_map.variance), np.nan)
+    return _figure_device_map(site, scan, device_map, values, "Uncertainty: standard deviation of the expected RSSI "
+                              "(one colour scale, 1st-99th percentile)", "std. dev. (dB)", "both")
+
+
+def _figure_device_map(site, scan, device_map, values, title, label, extend):
+    """:func:`_station_maps` of the cells ``values`` (4, rows, columns), nan for a station that is not usable."""
+    _, ny, nx = values.shape
+    x, y = np.meshgrid(np.linspace(0.0, device_map.width_m, nx), np.linspace(0.0, device_map.height_m, ny))
+    result = SimpleNamespace(map_x=x.ravel(), map_y=y.ravel(), stations=device_map.stations,
+                             spacing_x_m=device_map.width_m / (nx - 1), spacing_y_m=device_map.height_m / (ny - 1))
+    fig = _station_maps(result, values.reshape(len(values), -1).T, f"{site.name}: map {device_map.id}\n{title}", label,
+                        *_rssi_scale(values[device_map.usable]), extend, top_in=SCAN_TOP_IN)
+    dot = {"linestyle": "none", "marker": "o", "markeredgecolor": "white", "markeredgewidth": 0.6}
+    whole = {**dot, "markersize": 3.5, "color": "#6f6f6f"}
+    partial = {**dot, "markersize": 5, "color": PARTIAL_COLOUR, "markeredgewidth": 1.0}
+    is_partial = np.isin(scan.map_nodes, scan.nodes_partial)
+    for i, ax in enumerate([ax for ax in fig.axes if ax.images]):
+        ax.patch.set(**HATCH)
+        heard = scan.map_frames[:, i] > 0
+        for chosen, look in ((heard & ~is_partial, whole), (heard & is_partial, partial)):
+            ax.plot(scan.map_x[chosen], scan.map_y[chosen], zorder=1.9, **look)
+        # The cells end just outside the area, so the marks at its edge reach over the frame. The layout must not make
+        # room for them: it would shrink the panels.
+        x, y = device_map.stations[i]
+        inside = 0 <= x <= device_map.width_m and 0 <= y <= device_map.height_m
+        for line in ax.lines[0 if inside else 1:]:
+            line.set_clip_on(False)
+            line.set_in_layout(False)
+    entries = [(True, Line2D([], [], **whole), "node where the station was heard"),
+               (is_partial.any(), Line2D([], [], **partial), "the same, not measured in all 4 directions"),
+               (not device_map.usable.all(), Patch(**HATCH), "station not usable")]
+    shown = [(handle, text) for needed, handle, text in entries if needed]
+    fig.legend(*zip(*shown, strict=True), loc="outside lower center", ncols=len(shown))
     return fig
 
 

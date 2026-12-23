@@ -1,0 +1,220 @@
+"""The map file of the receiver, map.bin: everything the live position needs, computed from the scan of a real site.
+
+:func:`make_device_map` gives the bytes of the file, :func:`parse_device_map` and :func:`read_device_map` what they say.
+The receiver knows only this file, so every number of its calculation is in it. The numbers are those of
+``lorasim.tracking`` without a refresh walk, with two differences:
+
+- The noise of one update comes from the raw frames (:func:`_noise`): in a scan the receiver stands still and turns by
+  quarters, so the scatter within a direction is far too small, and the guess of :class:`~lorasim.radiomap.RadioMap`
+  assumes a scan in random directions.
+- A node where a station was not heard in all directions counts less (:func:`_weights`).
+"""
+import math
+import struct
+import zlib
+from dataclasses import dataclass
+
+import numpy as np
+
+from lorasim.radiomap import RadioMap, _lattice
+from lorasim.reports import os_error_text
+from lorasim.simulation import N_STATIONS
+from lorasim.sites import DIRECTIONS
+from lorasim.tracking import MAX_BODY_LOSS_DB, OFFSET_SD_DB, UNKNOWN_CHANGE_SHARE, leg_s, particle_noise_db2
+from lorasim.walks import update_timing
+
+MAGIC, VERSION = b"LMAP", 1
+PARTICLES, PARTICLE_RANGE = 2000, (100, 10_000)
+CELLS, CELL_RANGE = 5000, (2500, 10_000)  # aimed at, and allowed
+STEPS_PER_DB = 100  # the grids are in 0.01 dBm and 0.01 dB²
+
+_HEADER = struct.Struct("<4sHHIIff8fHHBBHIIBBHI7f20x")
+_CHECKSUM = struct.Struct("<I")
+_MIN_SCATTER_DB2 = 0.02  # the 0.5 dB steps of the reported RSSI: 0.25 / 12
+
+
+@dataclass(frozen=True)
+class DeviceMap:
+    """What a map file says."""
+
+    id: str  # the checksum, 8 lowercase hex digits
+    size: int  # bytes of the file
+    site_id: str
+    width_m: float
+    height_m: float
+    stations: np.ndarray  # (4, 2) m
+    usable: np.ndarray  # (4,) bool
+    refreshed: bool  # corrected by a refresh walk
+    particles: int
+    frequency_hz: int
+    bandwidth_hz: int
+    sf: int
+    payload_bytes: int
+    frames: int  # of a station averaged in one update
+    period_ms: int  # between two frames of one station
+    correlation_m: float
+    noise_db2: float  # of one update, for a particle
+    offset_db: float
+    offset_sd_db: float
+    body_loss_db: tuple  # lowest and highest value; mean and standard deviation if refreshed
+    leg_s: float
+    rssi: np.ndarray  # (4, rows, columns) dBm, row by row from y = 0; 0 for a station that is not usable
+    variance: np.ndarray  # the same, dB²
+
+
+def make_device_map(site, scan):
+    """The bytes of the map file of a :class:`~lorasim.sites.Site` from its :class:`~lorasim.recordings.Scan`.
+
+    ValueError without any received frame, or when a number does not fit into the file.
+    """
+    if not scan.map_frames.any():
+        raise ValueError("no station was heard in any measurement")
+    s = site.settings
+    width, height = float(s.width_m), float(s.height_m)
+    stations = np.array(site.stations, dtype=float)
+    mean, scatter, cosine = _directions(scan, stations)
+    slope, between, noise = _noise(mean, scatter, cosine)
+    # Extreme but valid settings may overflow inside numpy; the numbers are checked below instead.
+    nx, ny = _raster(width, height)
+    with np.errstate(over="ignore", divide="ignore", invalid="ignore", under="ignore"):
+        radio_map = RadioMap(stations, width, height, scan.map_x, scan.map_y, scan.map_rssi, scan.map_frames,
+                             lambda: None, _weights(mean, cosine, slope, between), (nx, ny))
+        unknown = UNKNOWN_CHANGE_SHARE * radio_map.scan_variance
+        # The guess is that for a fingerprint of weight 1: of one direction.
+        noise = particle_noise_db2(radio_map.noise_db2 if noise is None else noise,
+                                   radio_map.scan_variance + unknown, radio_map.correlation_m)
+        usable = radio_map.usable[:, None]
+        rssi = np.rint(radio_map.mean * usable * STEPS_PER_DB)
+        variance = np.rint((radio_map.variance + unknown) * usable * STEPS_PER_DB)
+        floats = np.array([width, height, *stations.ravel(), radio_map.correlation_m, noise, 0.0, OFFSET_SD_DB,
+                           0.0, MAX_BODY_LOSS_DB, leg_s(width, height)], dtype=np.float32)
+    if not (np.isfinite(rssi).all() and np.isfinite(variance).all() and np.isfinite(floats).all()
+            and floats[[0, 1, 10]].min() > 0):
+        raise ValueError("the size of the area, a station position or the RSSI is too large or too small for the map")
+    if site.period_ms >= 2**32:
+        raise ValueError(f"the period of {site.period_ms / 1000:.4g} s between two frames of a station is too long for "
+                         "the map")
+    body = (np.clip(rssi, -2**15, 2**15 - 1).astype("<i2").tobytes()
+            + np.minimum(variance, 2**16 - 1).astype("<u2").tobytes())
+    head = _HEADER.pack(
+        MAGIC, VERSION, _HEADER.size, _HEADER.size + len(body) + _CHECKSUM.size, int(site.id, 16),
+        *floats[:10].tolist(), nx, ny, sum(1 << int(j) for j in np.flatnonzero(radio_map.usable)), 0, PARTICLES,
+        site.frequency_hz, int(s.bw_khz) * 1000, int(s.sf), int(s.payload_bytes), update_timing(s)[1], site.period_ms,
+        *floats[10:].tolist())
+    return head + body + _CHECKSUM.pack(zlib.crc32(head + body))
+
+
+def _raster(width, height):
+    """Columns and rows of the grids: about square cells, but on a very long area still enough of them."""
+    if width < height:
+        return _raster(height, width)[::-1]
+    nx, ny = _lattice(width, height, CELLS)
+    ny = max(2, ny)
+    return min(max(nx, math.ceil(CELL_RANGE[0] / ny)), CELLS // ny), ny
+
+
+def _directions(scan, stations):
+    """Per measured node, direction and station: the mean RSSI and the mean squared deviation from it, both nan where
+    the station was not heard, and the cosine of the angle between the direction and the way to the station (0 at the
+    station itself)."""
+    mean, scatter = np.full((2, len(scan.map_nodes), DIRECTIONS, N_STATIONS), np.nan)
+    row = {int(node): i for i, node in enumerate(scan.map_nodes)}
+    for (node, direction), measurement in scan.measurements.items():
+        for j, frames in enumerate(measurement.frames):
+            if frames:
+                levels = [level for level, _ in frames.values()]
+                m = sum(levels) / len(levels)
+                mean[row[node], direction - 1, j] = m
+                scatter[row[node], direction - 1, j] = sum((level - m) ** 2 for level in levels) / len(levels)
+    dx, dy = stations[:, 0] - scan.map_x[:, None], stations[:, 1] - scan.map_y[:, None]
+    d = np.hypot(dx, dy)
+    cos, sin = dx / np.where(d == 0, 1.0, d), dy / np.where(d == 0, 1.0, d)
+    return mean, scatter, np.stack([cos, sin, -cos, -sin], axis=1)
+
+
+def _noise(mean, scatter, cosine):
+    """``(slope, between, noise)`` from the nodes and stations heard in all directions; noise None without any.
+
+    A mean RSSI of a direction differs from the mean of its node by slope · cosine (the body; the slope is half the
+    body loss, one for all) and by a rest of the variance ``between``, with 3 degrees of freedom per node and station.
+    The noise of one frame is that rest plus the scatter of the frames within a direction. ``between`` holds a share
+    1/n of the scatter within already, n frames per direction, and the mean squared deviation is short by the same.
+    It serves for an update of several frames too: dividing it by their number gave worse positions in trials.
+    """
+    whole = np.isfinite(mean).all(axis=1)
+    if not whole.any():
+        return 0.0, 1.0, None
+    x = np.moveaxis(cosine, 1, 2)[whole]  # (nodes and stations, directions)
+    y = np.moveaxis(mean, 1, 2)[whole]
+    y = y - y.mean(axis=1, keepdims=True)
+    square = float((x * x).sum())
+    slope = float((x * y).sum()) / square if square > 0 else 0.0
+    between = float(((y - slope * x) ** 2).sum()) / ((DIRECTIONS - 1) * len(y) - (square > 0))
+    return slope, between, between + float(np.moveaxis(scatter, 1, 2)[whole].mean())
+
+
+def _weights(mean, cosine, slope, between):
+    """How many directions the fingerprint of every node and station is worth: 4 when heard in all of them, less than
+    heard otherwise. The mean of a few directions scatters more, and it keeps a part of the body loss, which only all
+    directions together average out."""
+    heard = np.isfinite(mean)
+    count = np.maximum(heard.sum(axis=1), 1)  # 1 where never heard: such a node is left out later
+    body = slope * np.where(heard, cosine, 0.0).sum(axis=1) / count
+    between = max(between, _MIN_SCATTER_DB2)
+    return np.where(count == DIRECTIONS, DIRECTIONS, between / (between / count + body ** 2))
+
+
+def parse_device_map(raw):
+    """The :class:`DeviceMap` in the bytes of a map file; ValueError with the reason if they are none."""
+    if raw[:4] != MAGIC:
+        raise ValueError("is not a map for the receiver")
+    version = int.from_bytes(raw[4:6], "little")
+    if len(raw) >= 6 and version != VERSION:
+        raise ValueError(f"has format version {version}; this program reads version {VERSION}")
+    if len(raw) < _HEADER.size + _CHECKSUM.size:
+        raise ValueError(f"is damaged: it was cut after {len(raw)} bytes")
+    (_, _, header, size, site, width, height, *numbers) = _HEADER.unpack_from(raw)
+    if size != len(raw):
+        raise ValueError(f"is damaged: it has {len(raw)} bytes instead of {size}")
+    checksum = _CHECKSUM.unpack_from(raw, size - _CHECKSUM.size)[0]
+    if checksum != zlib.crc32(raw[:-_CHECKSUM.size]):
+        raise ValueError("is damaged: its checksum is wrong")
+    stations, numbers = np.array(numbers[:8]).reshape(N_STATIONS, 2), numbers[8:]
+    nx, ny, usable, flags, particles, frequency, bandwidth, sf, payload, frames, period, *numbers = numbers
+    correlation, noise, offset, offset_sd, low, high, leg = numbers
+    cells = N_STATIONS * nx * ny
+    if not (header == _HEADER.size and size == header + 4 * cells + _CHECKSUM.size and min(nx, ny) >= 2
+            and CELL_RANGE[0] <= nx * ny <= CELL_RANGE[1] and PARTICLE_RANGE[0] <= particles <= PARTICLE_RANGE[1]
+            and frames > 0 and period > 0 and np.isfinite([width, height, *stations.ravel(), *numbers]).all()
+            and min(width, height, correlation, noise, leg) > 0 and min(offset_sd, low, high) >= 0):
+        raise ValueError("holds numbers that are not allowed")
+
+    def grid(kind, start):
+        return np.frombuffer(raw, kind, cells, start).reshape(N_STATIONS, ny, nx) / STEPS_PER_DB
+
+    return DeviceMap(
+        id=f"{checksum:08x}", size=size, site_id=f"{site:08x}", width_m=width, height_m=height, stations=stations,
+        usable=np.array([bool(usable >> j & 1) for j in range(N_STATIONS)]), refreshed=bool(flags & 1),
+        particles=particles, frequency_hz=frequency, bandwidth_hz=bandwidth, sf=sf, payload_bytes=payload,
+        frames=frames, period_ms=period, correlation_m=correlation, noise_db2=noise, offset_db=offset,
+        offset_sd_db=offset_sd, body_loss_db=(low, high), leg_s=leg, rssi=grid("<i2", header),
+        variance=grid("<u2", header + 2 * cells))
+
+
+def read_device_map(path, site):
+    """The :class:`DeviceMap` of the map file at ``path``; ValueError, naming the file, if it cannot be read, is none
+    or is not a map of this ``site``."""
+    shown = repr(str(path))
+    try:
+        with open(path, "rb") as fh:
+            raw = fh.read()
+    except OSError as exc:
+        raise ValueError(f"cannot read the map {shown}: {os_error_text(exc)}") from None
+    try:
+        device_map = parse_device_map(raw)
+    except ValueError as exc:
+        raise ValueError(f"{shown} {exc}") from None
+    if device_map.site_id != site.id:
+        raise ValueError(f"the map {shown} is of another site: its site id is {device_map.site_id}, that of "
+                         f"{site.name!r} is {site.id}")
+    return device_map

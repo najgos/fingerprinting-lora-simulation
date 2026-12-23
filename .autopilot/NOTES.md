@@ -22,3 +22,6 @@
 - For the final report: the existing tracking probably assumes too little noise; 16 dB2 lowered the error further (8.9 m).
 - For the final report: the memory of the XIAO ESP32-S3 (512 kB internal, 8 MB external) is from memory, compare the data sheet.
 - Large sites gain from more particles: 200 x 200 m 14.7 m with 2000, 12.3 m with 5000.
+- Stage 2, cleanup: docstring of `RadioMap` (line 80): noise in inverse proportion to the weight holds only within a group of
+  stations; say so or normalize by one common mean.
+- Stage 2, cleanup: `device_map._MIN_SCATTER_DB2` repeats `radiomap._MIN_VARIANCE`.

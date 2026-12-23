@@ -86,7 +86,8 @@ def test_refused_names(name):
 
 @pytest.mark.parametrize("change", [
     {"frames": 0}, {"frames": 1001}, {"frames": 2.0}, {"width_m": 0.0}, {"payload_bytes": 9}, {"spacing_m": 0.01},
-    {"sub_band": "869.4-869.65", "bw_khz": 500}, {"stations": ((0, 0),)}])
+    {"sub_band": "869.4-869.65", "bw_khz": 500}, {"stations": ((0, 0),)},
+    {"gap_ms": 1e308}, {"gap_ms": 4.5e307}])  # a period that is not finite in s, or only in the ms of the plan
 def test_refused_values(change):
     with pytest.raises(ValueError):
         example(**change)
@@ -103,6 +104,12 @@ def test_the_site_file_reads_back(tmp_path):
     with pytest.raises(FileExistsError):
         save_site(example(), path)
     assert path.read_bytes() == before
+
+
+def test_a_byte_order_mark_is_ignored(tmp_path):
+    save_site(example(), tmp_path / "site.json")
+    (tmp_path / "marked.json").write_bytes(b"\xef\xbb\xbf" + (tmp_path / "site.json").read_bytes())
+    assert read_site(tmp_path / "marked.json") == example()
 
 
 def test_a_site_file_holds_every_setting_of_the_site():

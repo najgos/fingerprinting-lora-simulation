@@ -160,6 +160,42 @@ def test_a_missing_file_and_a_folder(tmp_path):
         assert path.name in str(refusal.value)
 
 
+def test_a_silent_measurement_replaces_none_with_frames(tmp_path):
+    silent = ["1,1,0,0,,", "1,1,0,2,,"]
+    assert read(tmp_path, [*GOOD, *silent]).measurements[1, 1].frames[0] == {1: (-70.0, 8.5)}
+    assert read(tmp_path, [*silent, *GOOD]).measurements[1, 1].frames[0] == {1: (-70.0, 8.5)}
+    a, b = write(tmp_path / "a.csv", GOOD), write(tmp_path / "b.csv", silent)
+    assert read_scan(SITE, [a, b]).map_frames.tolist() == [[1, 0, 0, 0]]
+
+
+def test_nodes_where_no_station_was_heard_are_named_and_count_as_measured(tmp_path):
+    lines = [f"{node},{d},0,{seq},," for node in (3, 2) for d in range(1, 5) for seq in (0, 2)]
+    # Node 1 has frames in direction 1 and is silent in direction 2.
+    scan = read(tmp_path, [*GOOD, "1,2,0,0,,", "1,2,0,2,,", *lines])
+    assert scan.map_nodes.tolist() == [1, 2, 3] and scan.nodes_missing == [4, 5, 6] and scan.nodes_partial == [1]
+    assert [w for w in scan.warnings if "heard" in w] == ["no station heard: nodes 2, 3"]
+    assert scan.map_rssi[1].tolist() == [-140] * 4 and scan.frames_expected == 20
+
+
+def test_a_file_given_twice_is_read_once(tmp_path, monkeypatch):
+    monkeypatch.chdir(tmp_path)
+    a = write(tmp_path / "a.csv", [*GOOD, "x"])
+    b = write(tmp_path / "b.csv", GOOD)
+    scan = read_scan(SITE, [a, b, "a.csv", tmp_path / "." / "a.csv"])
+    assert faults(scan) == ["a.csv, line 7: 1 column instead of 6; left out up to the next start"]
+    assert [w for w in scan.warnings if "twice" in w] == ["a.csv: given twice"]
+    assert scan.frames_received == [1, 0, 0, 0] and scan.frames_expected == 2
+    with pytest.raises(ValueError, match="cannot read the scan .*none.csv"):
+        read_scan(SITE, ["none.csv", "none.csv"])
+
+
+def test_a_byte_order_mark_is_ignored(tmp_path):
+    path = write(tmp_path / "scan.csv", [*GOOD, "x"])
+    path.write_bytes(b"\xef\xbb\xbf" + path.read_bytes())
+    scan = read_scan(SITE, [path])
+    assert scan.frames_received == [1, 0, 0, 0] and "line 7:" in faults(scan)[0]
+
+
 def test_long_lists_of_nodes_are_cut():
     assert nodes_text([2]) == "node 2"
     assert nodes_text(list(range(1, 21))).endswith(", 19, 20")

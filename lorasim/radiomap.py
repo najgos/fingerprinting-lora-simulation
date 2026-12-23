@@ -74,7 +74,7 @@ class _Scan:
     """The Gaussian process of the stations that were received at the same places."""
 
     def __init__(self, x, y, averaged, rssi, stations):
-        # averaged: fingerprints behind every point
+        # averaged: fingerprints behind every point, or the sum of their weights
         self.x, self.y, self.rssi, self.stations = x, y, rssi, stations
         self.averaged = averaged.mean()
         self.noise_share = self.averaged / averaged  # a mean of more fingerprints is less noisy
@@ -116,17 +116,21 @@ class RadioMap:
     ``usable`` tells which stations the scan received at all; the others have no map. ``correlation_m`` is the
     distance over which errors of the map are alike, ``noise_db2`` the noise variance of one measurement: a guess
     from the scan, which includes the body, until :meth:`refresh` has measured it.
+
+    ``weight`` (optional, positive, like ``frames``): the noise variance of a fingerprint is in inverse proportion to
+    it, and ``noise_db2`` is then that of a fingerprint of weight 1. ``shape`` (optional) is the raster, columns and
+    rows, at least 2 each.
     """
 
-    def __init__(self, stations, width_m, height_m, x, y, rssi, frames, stop):
+    def __init__(self, stations, width_m, height_m, x, y, rssi, frames, stop, weight=None, shape=None):
         self.stations = stations
         self._size = width_m, height_m
-        nx, ny = (max(2, n) for n in _lattice(width_m, height_m, MAX_CELLS))
+        nx, ny = shape or (max(2, n) for n in _lattice(width_m, height_m, MAX_CELLS))
         self._shape = nx, ny
         gx, gy = np.meshgrid(np.linspace(0.0, width_m, nx), np.linspace(0.0, height_m, ny))
         self._x, self._y = gx.ravel(), gy.ravel()
         self.usable = (frames > 0).any(axis=0)
-        self._groups = self._group(x, y, rssi, frames)
+        self._groups = self._group(x, y, rssi, np.where(frames > 0, 1.0 if weight is None else weight, 0.0))
         self.correlation_m, self.noise_db2, self.scan_variance = math.hypot(width_m, height_m), 1.0, 1.0
         self.change_db2 = None
         self.offset_db = self.offset_sd_db = self.body_loss_db = None
@@ -140,8 +144,9 @@ class RadioMap:
             self._draw(stop)
             self._round()
 
-    def _group(self, x, y, rssi, frames):
-        """One :class:`_Scan` per set of stations received at the same places: ``[(station indices, scan)]``."""
+    def _group(self, x, y, rssi, weight):
+        """One :class:`_Scan` per set of stations with the same weights, 0 where a station was not received:
+        ``[(station indices, scan)]``."""
         cell = np.arange(x.size)
         if x.size > MAX_POINTS:
             nx, ny = _lattice(*self._size, MAX_POINTS)
@@ -149,17 +154,19 @@ class RadioMap:
                     + nx * np.clip(np.floor(y / self._size[1] * ny), 0, ny - 1)).astype(int)
         same = {}
         for j in np.flatnonzero(self.usable):
-            same.setdefault((frames[:, j] > 0).tobytes(), []).append(j)
+            same.setdefault(weight[:, j].tobytes(), []).append(j)
         groups = []
         for members in same.values():
-            ok = frames[:, members[0]] > 0
-            cells, inverse, count = np.unique(cell[ok], return_inverse=True, return_counts=True)
+            ok = weight[:, members[0]] > 0
+            w = weight[ok, members[0]]
+            inverse = np.unique(cell[ok], return_inverse=True)[1]
+            count = np.bincount(inverse, w)
 
-            def average(values, inverse=inverse, count=count):
-                return np.bincount(inverse, values, minlength=count.size) / count
+            def average(values, w=w, inverse=inverse, count=count):
+                return np.bincount(inverse, w * values) / count
 
             groups.append((np.array(members), _Scan(
-                average(x[ok]), average(y[ok]), count.astype(float),
+                average(x[ok]), average(y[ok]), count,
                 np.column_stack([average(rssi[ok, j]) for j in members]), self.stations[members])))
         return groups
 

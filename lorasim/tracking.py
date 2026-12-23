@@ -136,6 +136,17 @@ def particle_count(width_m, height_m):
     return round(min(PARTICLES * max(width_m * height_m / PARTICLES_AREA_M2, 1.0), MAX_PARTICLES))
 
 
+def leg_s(width_m, height_m):
+    """Mean seconds of a straight leg of a walk on an area of this size."""
+    return min(MAX_LEG_S, 0.25 * (width_m + height_m))
+
+
+def particle_noise_db2(noise_db2, field_db2, correlation_m):
+    """The noise variance of one update for a particle: that of the RSSI and what the terrain, of the variance
+    ``field_db2``, differs between the particle and the person."""
+    return max(noise_db2 + 2.0 * field_db2 * (1.0 - math.exp(-PARTICLE_GAP_M / correlation_m)), MIN_NOISE_DB2)
+
+
 def _check_rssi(rssi, name):
     rssi = np.asarray(rssi, dtype=float)
     if np.isinf(rssi).any():
@@ -152,7 +163,7 @@ class _Walk:
         self._map, self._size, self._rng = radio_map, size, rng
         self._steps = min(MAX_STEPS, math.ceil(interval_s / STEP_S))
         self._step_s = min(interval_s / self._steps, STEP_S)
-        self._leg_s = min(MAX_LEG_S, 0.25 * (size[0] + size[1]))
+        self._leg_s = leg_s(*size)
         n = particle_count(*size)
         self._x, self._y = rng.uniform(0.0, size[0], n), rng.uniform(0.0, size[1], n)
         self._direction, self._speed = rng.uniform(-math.pi, math.pi, n), rng.uniform(*SPEED_MPS, n)
@@ -169,8 +180,7 @@ class _Walk:
             unknown = LATER_CHANGE_SHARE * m.change_db2
             field = m.scan_variance + m.change_db2
         self._offset, self._half_loss = offset, half_loss
-        noise = m.noise_db2 + 2.0 * field * (1.0 - math.exp(-PARTICLE_GAP_M / m.correlation_m))
-        self._noise = max(noise, MIN_NOISE_DB2)
+        self._noise = particle_noise_db2(m.noise_db2, field, m.correlation_m)
         self._variance = m.variance + unknown
         self._error = np.zeros((N_STATIONS, n))  # Kalman filter of the map error: mean and variance
         self._error_var = None

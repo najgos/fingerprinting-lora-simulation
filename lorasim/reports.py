@@ -169,6 +169,38 @@ def scan_report(site, scan):
     }
 
 
+def device_map_report(site, scan, device_map):
+    """Values of a :class:`~lorasim.device_map.DeviceMap` made from a scan as a dict with the JSON keys of
+    ``field map``."""
+    _, ny, nx = device_map.rssi.shape
+    unusable = [station for station, usable in enumerate(device_map.usable, start=1) if not usable]
+    return {
+        "site": site.id,
+        "map": device_map.id,
+        "bytes": device_map.size,
+        "cells": [nx, ny],
+        "particles": device_map.particles,
+        "usable_stations": [station for station in range(1, len(device_map.usable) + 1) if station not in unusable],
+        "nodes_measured": len(scan.map_nodes),
+        "warnings": [*scan.warnings, *(f"the map cannot use station {station}: the scan has no frame of it"
+                                       for station in unusable)],
+    }
+
+
+def format_device_map(site, report):
+    """Readable text with units for the values of :func:`device_map_report`; warnings on 'warning:' lines."""
+    nx, ny = report["cells"]
+    stations = ", ".join(str(station) for station in report["usable_stations"])
+    return "\n".join([
+        f"Site:            {site.name} (id {report['site']})",
+        f"Map:             id {report['map']}, {report['bytes'] / 1000:.1f} kB, {nx} x {ny} cells",
+        f"Stations:        {stations}",
+        f"Nodes:           {report['nodes_measured']} of {len(site.nodes)} measured",
+        f"Live position:   {report['particles']} particles",
+        *(f"warning: {text}" for text in report["warnings"]),
+    ])
+
+
 def format_scan(site, report):
     """Readable text with units for the values of :func:`scan_report`; warnings on 'warning:' lines."""
     partial = len(report["nodes_partial"])

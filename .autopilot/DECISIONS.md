@@ -52,6 +52,13 @@ Measured in the 12 worlds of E2.K5, several random streams each; the existing tr
   their average; one common slope on the cosine; 3 degrees of freedom per node and station. The scatter within a
   direction alone (0.8 dB2) is far too small, because the receiver stands still: the error is then 16 to 21 % above the
   existing tracking. Nodes with fewer directions are left out; without any whole node the existing guess of `RadioMap` is used.
+- With several frames per update the noise of one frame is not divided by their number (8 worlds, 5 frames: 9.0 m undivided,
+  10.4 m divided).
+- Partial nodes: weight 4 for a node and station heard in 4 directions, else v / (v/m + (slope x mean cosine)^2): m directions
+  heard, v the scatter between directions, slope half the body loss. Only the variance grows, the RSSI is not corrected.
+- Grid: about 5000 square cells; very long areas get 2 rows and at least 2500 cells.
+- `device_map`: `make_device_map(site, scan)` gives the bytes, `parse_device_map(raw)` reads them, `read_device_map(path, site)` also
+  refuses. `RadioMap` has optional `weight` and `shape`; without them it gives the old numbers.
 - Receiver state: 64 bytes per particle, resampled in place with a u16 copy count. Estimated, not measured: 157 additions and
   multiplications per particle and update, some 55 ms for 2000 particles; memory is the limit, not time. The memory of the
   board (512 kB internal, 8 MB external) is from memory, to be compared with the data sheet.
@@ -212,8 +219,11 @@ Little-endian. Header of 128 bytes, then the grids, then the checksum:
 scan, and one for every station the map cannot use). Pictures `map_rssi.png` and `map_uncertainty.png`. No usable station:
 refused. `--out` may overwrite any file that starts with `LMAP`, also a damaged map or that of another site; any other existing
 file is refused. A site of 441 nodes takes at most 20 s, 100 to 10,000 particles are allowed. The noise variance is worked out from
-the raw frames, see "Live position" below. Partial nodes count with a larger variance than whole ones:
+the raw frames, see "Live position" above. Partial nodes count with a larger variance than whole ones:
 with 1 direction of 4, along a whole row of nodes of the default site, at least 1.08 times that of a whole row.
+Fewer than 10 nodes where a station was heard cannot show how much the terrain varies: the variance of the terrain is then at
+least 16 dB2 for that station (4 dB, an assumption), with the warning `only 4 nodes heard station 2: the uncertainty is assumed`.
+The new map is written beside the old one and replaces it only when it is complete.
 
 `field simulate-live SITE.json MAP.bin [options] [--csv FILE]`: simulated walks and the live position of the virtual receiver,
 which gets nothing but the map file and the RSSI. Options: those of `simulate-scan` (`--preset`, `--seed`, ...), the group

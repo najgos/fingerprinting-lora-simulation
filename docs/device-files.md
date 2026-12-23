@@ -220,8 +220,10 @@ A power cut in the third row of a measurement, and how the file goes on:
 - A line that breaks a rule spoils its measurement: a wrong number of columns, something that is not a number, a value out of range, an unknown node, another node or direction than the start said, a frame that comes twice. Everything up to the next start is left out.
 - After an end only a start or a blank line may follow. Anything else is left out in the same way, up to the next start. Blank lines are ignored everywhere.
 - The third line, with the names of the columns, may be missing. If it is cut, it is left out like any other faulty line.
-- The same node and direction measured again, later in the file or in a later file, replaces the earlier measurement. An unfinished one replaces nothing.
-- Everything left out is reported with the name of the file, the number of the line and the reason. Nodes that were not measured, or not in all four directions, and stations never received are reported too.
+- The same node and direction measured again, later in the file or in a later file, replaces the earlier measurement. An unfinished one replaces nothing. One in which no station was heard does not replace one with frames.
+- Everything left out is reported with the name of the file, the number of the line and the reason. Nodes that were not measured, or not in all four directions, stations never received and nodes where no station was heard in any direction are reported too. A node without any frame still counts as measured.
+- A file given twice in one command is read once, in its first place, and reported.
+- A UTF-8 byte order mark at the start of the file (`EF BB BF`) is ignored: some editors on Windows add one when the file is saved. The receiver never writes one.
 - Refused as a whole: a file that cannot be read, one of another kind, version or site, and recordings that hold no complete measurement at all. One refused file stops the whole command.
 - A file whose first two lines were cut by a power cut is refused too. It holds no measurement, because the receiver goes on in a new file. The user leaves it out of the command.
 

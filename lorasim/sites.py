@@ -59,6 +59,9 @@ class Site:
                              f"{s.payload_bytes}")
         channel_frequency_mhz(s.sub_band, s.bw_khz)  # refuses a channel wider than the sub-band
         _ = self.nodes  # refuses too many
+        if not (math.isfinite(1000.0 * self.frame_s) and math.isfinite(self.measuring_time_s)):
+            raise ValueError("the time between two frames of one station is too large to compute; gap_ms "
+                             f"{float(s.gap_ms):g} is too long")
 
     @functools.cached_property
     def nodes(self):
@@ -80,6 +83,15 @@ class Site:
         return update_timing(self.settings)[0]
 
     @property
+    def period_ms(self):
+        """The same time in whole ms, rounded up, as in the files of the receiver."""
+        return math.ceil(round(self.frame_s * 1000, 6))  # rounded first, so that 412.0000000001 stays 412
+
+    @property
+    def frequency_hz(self):
+        return round(channel_frequency_mhz(self.settings.sub_band, self.settings.bw_khz) * 1e6)
+
+    @property
     def measuring_time_s(self):
         """Seconds of measuring at all nodes in all directions, without walking and turning."""
         return len(self.nodes) * DIRECTIONS * self.frames_per_direction * self.frame_s
@@ -95,18 +107,16 @@ class Site:
 
     def _radio_line(self):
         s = self.settings
-        frequency_hz = round(channel_frequency_mhz(s.sub_band, s.bw_khz) * 1e6)
-        return f"#radio,{frequency_hz},{int(s.sf)},{int(s.bw_khz) * 1000},{_decimal(s.tx_dbm)},{s.payload_bytes}"
+        return f"#radio,{self.frequency_hz},{int(s.sf)},{int(s.bw_khz) * 1000},{_decimal(s.tx_dbm)},{s.payload_bytes}"
 
     def _node_lines(self):
         return [f"{i},{_metres(x)},{_metres(y)}" for i, (x, y) in enumerate(self.nodes, start=1)]
 
     def plan_lines(self):
         """The lines of the plan for the receiver."""
-        period_ms = math.ceil(round(self.frame_s * 1000, 6))  # rounded first, so that 412.0000000001 stays 412
         return ["#lorasim-plan,1", f"#site,{self.id}", *self._name_and_area(),
                 *(f"#station,{i},{_metres(x)},{_metres(y)}" for i, (x, y) in enumerate(self.stations, start=1)),
-                self._radio_line(), f"#period,{period_ms}", f"#frames,{self.frames_per_direction}",
+                self._radio_line(), f"#period,{self.period_ms}", f"#frames,{self.frames_per_direction}",
                 "node,x_m,y_m", *self._node_lines()]
 
 
@@ -138,7 +148,7 @@ def read_site(path):
     """The :class:`Site` of a site file; ValueError naming the file if it cannot be read or is none."""
     shown = repr(str(path))
     try:
-        with open(path, encoding="utf-8") as fh:
+        with open(path, encoding="utf-8-sig") as fh:  # some editors put a byte order mark at the start
             content = json.load(fh)
     except OSError as exc:
         raise ValueError(f"cannot read the site file {shown}: {os_error_text(exc)}") from None

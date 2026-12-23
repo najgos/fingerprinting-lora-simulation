@@ -1,4 +1,4 @@
-"""The terminal commands ``field new``, ``field plan``, ``field simulate-scan`` and ``field scan``."""
+"""The terminal commands ``field new``, ``field plan``, ``field simulate-scan``, ``field scan`` and ``field map``."""
 import csv
 import json
 import os
@@ -73,7 +73,8 @@ def test_new_keeps_an_existing_file_and_names_the_option(site, tmp_path, capsys)
     assert site.read_bytes() == before
     for bad, words in ((["--width", "0"], "--width must be"), (["--payload", "9"], "--payload must be at least 10"),
                        (["--frames-per-direction", "1001"], "frames per direction"), (["--name", ""], "the name"),
-                       (["--sf", "13"], "--sf"), (["--preset", "realistic"], "--preset"),
+                       (["--sf", "13"], "--sf"), (["--gap", "1e308"], "--gap"),
+                       (["--preset", "realistic"], "--preset"),
                        (["--sub-band", "869.4-869.65", "--bw", "500"], "does not fit")):
         assert words in refused(capsys, "new", tmp_path / "bad.json", *SMALL, *bad)
     assert "--name" in refused(capsys, "new", tmp_path / "bad.json")
@@ -193,3 +194,60 @@ def test_scan_figures(site, tmp_path, capsys):
     before = (folder / "rssi.png").read_bytes()
     assert "coverage.png" in refused(capsys, "scan", site, scan, "--figures", folder, "--csv", tmp_path / "map.csv")
     assert (folder / "rssi.png").read_bytes() == before and not (tmp_path / "map.csv").exists()
+
+
+def test_map(site, tmp_path, capsys):
+    scan, out = recording(tmp_path / "scan.csv", site_id(capsys, site), nodes=(1, 2, 4)), tmp_path / "map.bin"
+    report = json.loads(good(capsys, "map", site, scan, "--out", out, "--json"))
+    raw = out.read_bytes()
+    nx, ny = report["cells"]
+    assert report == {"site": site_id(capsys, site), "map": raw[:-5:-1].hex(), "bytes": len(raw), "cells": [nx, ny],
+                      "particles": 2000, "usable_stations": [1, 2, 3, 4], "nodes_measured": 3,
+                      "warnings": ["not measured: nodes 3, 5, 6"]}
+    assert len(raw) == 128 + 16 * nx * ny + 4
+    text = good(capsys, "map", site, scan, "--out", out, "--figures", tmp_path / "figures")
+    assert f"id {report['map']}" in text and "3 of 6 measured" in text and "warning: not measured: nodes 3" in text
+    assert out.read_bytes() == raw and sorted(os.listdir(tmp_path / "figures")) == ["map_rssi.png",
+                                                                                    "map_uncertainty.png"]
+    # A station the scan never received.
+    lines = scan.read_text(encoding="ascii").splitlines()
+    scan.write_text("\n".join(line for line in lines if line.split(",")[2:3] != ["3"]), encoding="ascii")
+    report = json.loads(good(capsys, "map", site, scan, "--out", out, "--json"))
+    assert report["usable_stations"] == [1, 2, 4]
+    assert report["warnings"][1:] == ["station 3 was never received",
+                                      "the map cannot use station 3: the scan has no frame of it"]
+
+
+def test_a_map_replaces_only_a_map(site, tmp_path, capsys):
+    scan = recording(tmp_path / "scan.csv", site_id(capsys, site))
+    out = tmp_path / "map.bin"
+    good(capsys, "map", site, scan, "--out", out)
+    raw = out.read_bytes()
+    out.write_bytes(b"LMAP, damaged")
+    good(capsys, "map", site, scan, "--out", out)
+    assert out.read_bytes() == raw
+    for content in (b"Dear diary", b"", b"LMA"):
+        out.write_bytes(content)
+        assert "map.bin': a file that is not a map" in refused(capsys, "map", site, scan, "--out", out)
+        assert out.read_bytes() == content
+    before = site.read_bytes(), scan.read_bytes()
+    for path in (site, scan):
+        assert "a file this command reads" in refused(capsys, "map", site, scan, "--out", path)
+    assert (site.read_bytes(), scan.read_bytes()) == before
+
+
+def test_a_refused_map_writes_nothing(site, tmp_path, capsys):
+    out, folder = tmp_path / "map.bin", tmp_path / "figures"
+    silent = tmp_path / "silent.csv"
+    silent.write_text(f"#lorasim-scan,1\n#site,{site_id(capsys, site)}\n1,1,0,0,,\n1,1,0,2,,\n", encoding="ascii")
+    options = "--out", out, "--figures", folder
+    message = refused(capsys, "map", site, silent, *options)
+    assert "silent.csv" in message and "no station was heard" in message
+    assert "missing.csv" in refused(capsys, "map", site, tmp_path / "missing.csv", *options)
+    scan = recording(tmp_path / "map_rssi.png", site_id(capsys, site))
+    before = scan.read_bytes()
+    assert "a file this command reads" in refused(capsys, "map", site, scan, "--out", out, "--figures", tmp_path)
+    assert "name the same file" in refused(capsys, "map", site, scan, "--out", folder, "--figures", folder)
+    assert "a folder that --figures needs" in refused(capsys, "map", site, scan, "--out", folder, "--figures",
+                                                      folder / "deep")
+    assert scan.read_bytes() == before and not out.exists() and not folder.exists()

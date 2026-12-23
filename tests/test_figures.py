@@ -1,6 +1,7 @@
 """Tests of the figures: artists and their data, unit labels, PNG size, identical renders, no pyplot."""
 import subprocess
 import sys
+import warnings
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -11,8 +12,11 @@ from matplotlib.backends.backend_agg import FigureCanvasAgg
 from matplotlib.colors import to_rgb
 
 from lorasim import Settings, SweepResult, simulate, sweep
+from lorasim.device_map import make_device_map, parse_device_map
 from lorasim.figures import (
     figure_coverage,
+    figure_device_map_rssi,
+    figure_device_map_uncertainty,
     figure_errors,
     figure_map,
     figure_rssi,
@@ -183,6 +187,36 @@ def test_figures_of_a_whole_scan_and_of_one_without_any_frame(tmp_path):
         fig = figure(site, nothing)
         save_figure(fig, tmp_path / "x.png")
     assert (tmp_path / "x.png").stat().st_size > 5000
+
+
+def test_figures_of_the_device_map(tmp_path):
+    site, scan = partial_scan(tmp_path)
+    device_map = parse_device_map(make_device_map(site, scan))
+    _, ny, nx = device_map.rssi.shape
+    for figure, shown in ((figure_device_map_rssi, device_map.rssi),
+                          (figure_device_map_uncertainty, np.sqrt(device_map.variance))):
+        fig = figure(site, scan, device_map)
+        panels = [ax for ax in fig.axes if ax.images]
+        assert all(np.array_equal(ax.images[0].get_array(), grid) for ax, grid in zip(panels, shown, strict=True))
+        assert panels[0].images[0].get_extent() == pytest.approx(
+            [-10 / (nx - 1), 20 + 10 / (nx - 1), -5 / (ny - 1), 10 + 5 / (ny - 1)])
+        # The station, node 4 (whole) and node 2 (partial), which never heard station 3.
+        assert [line.get_xydata().tolist() for line in panels[0].lines] == [[[0, 0]], [[20, 10]], [[10, 0]]]
+        assert [line.get_xydata().tolist() for line in panels[2].lines] == [[[0, 10]], [[20, 10]], []]
+        legend = [text.get_text() for text in fig.legends[0].get_texts()]
+        assert legend == ["node where the station was heard", "the same, not measured in all 4 directions"]
+        assert device_map.id in fig.get_suptitle()
+    # A station that is not usable has no values and does not set the colours.
+    save_scan(site, [row for row in simulate_scan(site, Settings()) if row.split(",")[2] != "2"], tmp_path / "scan.csv")
+    scan = read_scan(site, [tmp_path / "scan.csv"])
+    device_map = parse_device_map(make_device_map(site, scan))
+    fig = figure_device_map_rssi(site, scan, device_map)
+    images = [ax.images[0] for ax in fig.axes if ax.images]
+    assert np.isnan(np.ma.filled(images[1].get_array(), np.nan)).all() and images[0].get_clim()[1] < 0
+    assert fig.legends[0].get_texts()[-1].get_text() == "station not usable"
+    with warnings.catch_warnings():
+        warnings.simplefilter("error")  # matplotlib warns when the layout does not fit
+        save_figure(fig, tmp_path / "x.png")
 
 
 def test_errors_cdf_and_markers(result):
