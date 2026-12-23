@@ -11,6 +11,7 @@ The work is done in ``lorasim.sites``, ``lorasim.virtual_receiver`` and ``lorasi
 import json
 import os
 import sys
+from pathlib import PurePath
 
 from lorasim.arguments import UsageError, add_setting_options, argument_type, evaluate_settings, given_settings
 from lorasim.export import save_map_csv
@@ -25,7 +26,7 @@ from lorasim.reports import (
     scan_report,
     virtual_scan_report,
 )
-from lorasim.simulation import Settings
+from lorasim.simulation import MAX_PAYLOAD_BYTES, Settings
 from lorasim.sites import (
     DEFAULT_FRAMES,
     DEFAULT_SPACING_M,
@@ -51,14 +52,15 @@ def add_field_parser(commands):
     parts = field.add_subparsers(dest="field_command", metavar="COMMAND", required=True, title="commands")
     new = parts.add_parser(
         "new", allow_abbrev=False, help="write the site file: area, stations, radio and grid",
-        description="Describe a site: its name, area, stations, radio, grid and frames per body direction. The radio "
-                    f"frame needs a payload of at least {MIN_PAYLOAD_BYTES} bytes. The other field commands read this "
-                    "file.")
+        description="Describe a site: its name, area, stations, radio, grid and frames per body direction. The other "
+                    "field commands read this file.")
     new.add_argument("site", metavar="SITE.json", help="the site file to write; an existing file is refused")
     new.add_argument("--name", required=True, metavar="TEXT",
                      help="the name of the site, different for every site: 1 to 40 of the characters A-Z a-z 0-9 "
                           "space - _")
-    add_setting_options(new, Settings(spacing_m=DEFAULT_SPACING_M), SITE_GROUPS, preset=False)
+    add_setting_options(new, Settings(spacing_m=DEFAULT_SPACING_M), SITE_GROUPS, preset=False,
+                        help_texts={"payload_bytes": f"payload in bytes, {MIN_PAYLOAD_BYTES}-{MAX_PAYLOAD_BYTES}; the "
+                                                     f"radio frame needs {MIN_PAYLOAD_BYTES}"})
     new.add_argument("--frames-per-direction", type=argument_type(parse_count), default=DEFAULT_FRAMES, metavar="N",
                      help="frames of every station at a node in each of the 4 body directions, 1 to "
                           f"{MAX_FRAMES} (default: {DEFAULT_FRAMES})")
@@ -147,9 +149,12 @@ def _check_figures(folder, csv, inputs):
     """Refuse, before anything is read, a folder whose figures cannot be written or would replace another file."""
     check_output_folder(folder, "figures folder")
     paths = [os.path.join(folder, name) for name, _ in FIGURE_FILES]
-    # The folder itself too: where it does not exist yet, the CSV file would take its place.
-    if csv is not None and real_path(csv) in {real_path(path) for path in (folder, *paths)}:
-        refuse_same_file("--figures", "--csv", csv)
+    # The folder itself too, and those above it: where one does not exist yet, the CSV file would take its place.
+    if csv is not None:
+        if real_path(csv) in {real_path(path) for path in (folder, *paths)}:
+            refuse_same_file("--figures", "--csv", csv)
+        if PurePath(real_path(csv)) in PurePath(real_path(folder)).parents:
+            raise UsageError(f"--csv names {csv!r}, a folder that --figures needs; give it another name")
     if os.path.isdir(folder):
         for path in paths:
             _check_output(path, "figure", "--figures", inputs)

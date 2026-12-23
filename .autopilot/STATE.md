@@ -4,17 +4,18 @@ Program folder: the repository root (cloud session)
 Branch: claude/eager-bell-tli4ux
 Push: yes
 Conversation language: Polish
-Phase: loop
+Phase: closing
 Stage: 1 / 4, contract 1 approved (holds stages 0 and 1)
 Iteration: 5 / 8
 No progress: 0 / 2
 Passing: all of E0 and E1
-Running: builder, iteration 5
+Running: stage reviewer, stage 1
 Lock: cse_01YBX8EenNXh2GxAu7rfpej2, since 2026-12-23 13:11
 Waiting for: none
 
 ## Now
-Iteration 5: builder on the cleanup, the entries "Stage 1, cleanup" of NOTES.md. Then close the stage.
+Closing stage 1: tests/old-data/stage-1 made, full check, stage review running. Then commit "Stage 1 closed", write
+the contract of stage 2 and ask for approval of both.
 
 ## Tasks
 - [x] site file, plan, reading a scan, report, CSV map (E1.K1, K3, K4, K5)
@@ -27,7 +28,7 @@ Iteration 5: builder on the cleanup, the entries "Stage 1, cleanup" of NOTES.md.
 - [x] BLOCKING: docs/device-files.md: resuming after a power-up is wrong once a measurement was repeated or skipped, or
   when a new file was begun (rule now in Interface, scan.csv)
 - [x] the three "iteration 4" entries of NOTES.md
-- [ ] cleanup
+- [x] cleanup
 
 ## What failed
 

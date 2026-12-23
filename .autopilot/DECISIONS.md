@@ -28,7 +28,7 @@ Test command: `.venv/bin/python -m pytest -q` (Windows: .venv/Scripts/python) wi
   propagation options the later walks take place in the same world as the scan.
 - Modules: `sites` (site, id, plan), `recordings` (reading recordings), `field_commands` (terminal), `outputs` (checks of
   output files, shared with `__main__`). The window later calls the first two, never the commands.
-- `add_setting_options(parser, defaults, groups, preset)` gives a subset of the setting options, `given_settings(args)` reads
+- `add_setting_options(parser, defaults, groups, preset, fields, help_texts)` gives a subset of the setting options, `given_settings(args)` reads
   it. `Site.settings` is a normal `Settings`; the virtual receiver copies only its `SITE_FIELDS` over the preset.
 - `Scan.measurements[(node, direction)]` keeps the raw frames as `{seq: (RSSI, SNR)}` per station;
   `recordings.read_lines(path, kind, columns, site)` checks the header of any recording, for the walks too.
@@ -120,7 +120,8 @@ node,direction,station,seq,rssi_dbm,snr_db
   goes on with the first node and direction, in the order of the plan, that has no complete measurement in any recording
   of this site on the receiver and was not skipped by the person. Or it begins a new file. The document
   states all this as duties of the firmware.
-- More firmware duties, in the document: a start row reaches the flash at once; skips are kept in a file of the receiver's
+- More firmware duties, in the document: a start row reaches the flash while waiting for the cycle, or the measurement
+  starts one cycle later; skips are kept in a file of the receiver's
   own, never in scan.csv; the last start is looked for over all recordings of the site; recordings stay on the receiver
   until the scan is finished; IQ standard, not inverted. Numbers in a plan never have an exponent.
 - The radio frame, for the firmware (docs/device-files.md, short section): 10 bytes: site id (4), station number (1),

@@ -149,7 +149,7 @@ The file starts with three lines: the kind and version, the site id, and the nam
 ### Duties during a measurement
 
 1. A measurement covers whole cycles. The receiver keeps the time of the cycles from every frame it hears, also between measurements. When the person has pressed the button, it waits for the next cycle to begin; that is the first cycle of the measurement.
-2. It writes the row of the start and makes sure that it is really in the flash memory (the file is synchronized) before it goes on. After a power cut this row tells which measurement was interrupted.
+2. While it waits for that cycle, it writes the row of the start and makes sure that it is really in the flash memory (the file is synchronized). This takes time, so it must be done before the cycle begins, or frames could be missed. If it is not done in time, the cycle after that is the first one of the measurement. After a power cut this row tells which measurement was interrupted.
 3. It writes one row for every frame received, for as many cycles as `#frames` says. A frame of another site, with a wrong checksum or with a `seq` outside 1 to `#frames` gets no row.
 4. After the last cycle it writes the row of the end, with `#frames` as its `seq`. The clock decides when that is, `#frames` x `#period` after the first cycle began: the measurement also ends when nothing is heard. A frame not received gets no row and is not waited for.
 
@@ -176,7 +176,7 @@ This holds after every measurement, also after a repeated one, and after a power
 - The receiver keeps the marks, each with node and direction, in a file of its own, together with the site id. The mark is in the flash memory before the receiver goes on to the next measurement.
 - The person can still measure a skipped node and direction later, like repeating an older one. The receiver then first removes the mark and after that writes the start.
 - A skip deletes nothing: a complete measurement made before still counts. The program does not know the marks. It reports a node without a measurement as not measured.
-- When the receiver begins the first recording of a site, it removes the marks left from an earlier scan.
+- Marks left from an earlier scan of the site must not count in a new one. When there is no recording of this site on the receiver, it therefore does three things in this order: it removes all marks of the site, it creates the new file and synchronizes its three header lines, and only then does it accept a skip. If a power cut comes before the header is whole, there is still no recording, and it begins with the first of the three again.
 
 ### Duties after a power cut
 
@@ -202,7 +202,7 @@ Three examples, each with the nodes 1 to 50 measured in all directions:
 | The battery is cut while node 3 is being repeated in direction 2. | 3, direction 2, no end | node 3, direction 2, then node 51, direction 1 |
 | The battery is cut at node 51, direction 1. The receiver begins a new file, and a second cut comes in its first measurement. | 51, direction 1, no end | node 51, direction 1: the nodes 1 to 50 are complete in the older file |
 
-If the cut comes while the row of a start is being written, that start is lost. A measurement of the plan comes next all the same. A repeat does not: the earlier measurement still counts, and the person asks for the repeat again.
+If the cut comes while the row of a start is being written, that start is lost. A measurement of the plan comes next all the same. A repeat comes back only if it had been started before: then its earlier start is the last whole one, without an end, and the receiver resumes it. This happens when the receiver was just beginning the repeat again, e.g. because the cycle counter had jumped. Otherwise the earlier measurement still counts, and the person asks for the repeat again.
 
 A power cut in the third row of a measurement, and how the file goes on:
 
@@ -222,7 +222,8 @@ A power cut in the third row of a measurement, and how the file goes on:
 - The third line, with the names of the columns, may be missing. If it is cut, it is left out like any other faulty line.
 - The same node and direction measured again, later in the file or in a later file, replaces the earlier measurement. An unfinished one replaces nothing.
 - Everything left out is reported with the name of the file, the number of the line and the reason. Nodes that were not measured, or not in all four directions, and stations never received are reported too.
-- Refused as a whole: a file that cannot be read, one of another kind, version or site, and recordings that hold no complete measurement at all.
+- Refused as a whole: a file that cannot be read, one of another kind, version or site, and recordings that hold no complete measurement at all. One refused file stops the whole command.
+- A file whose first two lines were cut by a power cut is refused too. It holds no measurement, because the receiver goes on in a new file. The user leaves it out of the command.
 
 From the frames of one node and one station the program takes the mean RSSI in every direction, and then the mean of those directions. In the example, station 3 at node 1 has -58.0 dBm in direction 1 and (-51.0 - 51.5) / 2 = -51.25 dBm in direction 2, together -54.625 dBm.
 

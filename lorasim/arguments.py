@@ -55,10 +55,11 @@ def argument_type(parse):
     return convert
 
 
-def add_setting_options(parser, defaults=None, groups=None, preset=True, fields=()):
+def add_setting_options(parser, defaults=None, groups=None, preset=True, fields=(), help_texts=None):
     """The options of the settings, shared by 'evaluate', 'sweep', 'compare', 'track' and 'window':
     --preset and one per field. The 'field' commands take only some ``groups`` of the table and single ``fields`` of
-    the others; ``defaults`` (``Settings``) are the values the help names."""
+    the others; ``defaults`` (``Settings``) are the values the help names, ``help_texts`` gives
+    single fields another help than the table."""
     if preset:
         parser.add_argument("--preset", choices=tuple(PRESETS), default="open-two-ray",
                             help="starting settings (default: open-two-ray; free-space: log-distance with n = 2, "
@@ -69,7 +70,8 @@ def add_setting_options(parser, defaults=None, groups=None, preset=True, fields=
         if groups is not None and row.group not in groups and row.field not in fields:
             continue
         default = getattr(defaults, row.field)
-        text = f"{row.help} (default: {row.none_text if default is None else default})".replace("%", "%%")
+        help_text = (help_texts or {}).get(row.field, row.help)
+        text = f"{help_text} (default: {row.none_text if default is None else default})".replace("%", "%%")
         if row.kind == CHOICE:
             parser.add_argument(row.option, dest=row.field, type=row.parse, choices=row.choices, help=text)
         else:

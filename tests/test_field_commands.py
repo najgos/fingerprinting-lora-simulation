@@ -81,6 +81,13 @@ def test_new_keeps_an_existing_file_and_names_the_option(site, tmp_path, capsys)
     assert os.listdir(tmp_path) == ["site.json"]
 
 
+def test_the_help_of_new_gives_the_smallest_payload(capsys):
+    with pytest.raises(SystemExit):
+        main(["field", "new", "--help"])
+    # 10 bytes: site id 4, station 1, cycle counter 4, battery 1
+    assert "payload in bytes, 10-255" in " ".join(capsys.readouterr().out.split())
+
+
 def test_an_input_is_never_overwritten(site, tmp_path, capsys, monkeypatch):
     scan = recording(tmp_path / "scan.csv", site_id(capsys, site))
     os.link(scan, tmp_path / "link.csv")
@@ -175,6 +182,8 @@ def test_scan_figures(site, tmp_path, capsys):
         assert "name the same file" in refused(capsys, "scan", site, scan, "--figures", folder, "--csv", folder / name)
     other = tmp_path / "other"
     assert "name the same file" in refused(capsys, "scan", site, scan, "--figures", other, "--csv", other)
+    for deep in (other / "figures", other / "a" / ".." / "b" / "figures"):
+        assert "a folder that --figures needs" in refused(capsys, "scan", site, scan, "--figures", deep, "--csv", other)
     assert "is not a folder" in refused(capsys, "scan", site, scan, "--figures", scan, "--csv", tmp_path / "map.csv")
     assert "missing.csv" in refused(capsys, "scan", site, tmp_path / "missing.csv", "--figures", other)
     assert not other.exists() and not (tmp_path / "map.csv").exists()

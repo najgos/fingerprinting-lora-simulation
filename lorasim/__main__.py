@@ -42,11 +42,7 @@ from lorasim.arguments import Parser, UsageError, add_setting_options, argument_
 from lorasim.comparison import EFFECTS
 from lorasim.field_commands import add_field_parser, run_field
 from lorasim.options import SETTING_OPTIONS, name_settings, parse_count, parse_number, parse_payload
-from lorasim.outputs import check_output_file as _check_output_file
-from lorasim.outputs import check_output_folder as _check_output_folder
-from lorasim.outputs import real_path as _real_path
-from lorasim.outputs import refuse_same_file as _refuse_same_file
-from lorasim.outputs import write_output as _write
+from lorasim.outputs import check_output_file, check_output_folder, real_path, refuse_same_file, write_output
 from lorasim.propagation import GROUND_WATER, MODELS, path_loss_db
 from lorasim.radio import BANDWIDTHS_KHZ, SPREADING_FACTORS, SUB_BANDS, channel_frequency_mhz
 from lorasim.reports import MODEL_ERRORS, evaluate_report, format_evaluate, os_error_text, refresh_text
@@ -61,6 +57,8 @@ FIGURE_FILES = (("map.png", "figure_map"), ("rssi.png", "figure_rssi"), ("errors
 _number = argument_type(parse_number)
 _integer = argument_type(parse_count)
 _payload = argument_type(parse_payload)
+
+_check_output_file = check_output_file  # not used here: the tests of commit a7eb699 import this name
 
 
 def _positive(text):
@@ -298,11 +296,11 @@ def _save_figures(result, folder):
     # Imported here so that the commands without figures do not load matplotlib.
     from lorasim import figures
 
-    _write(folder, "figures folder", lambda: os.makedirs(folder, exist_ok=True))
+    write_output(folder, "figures folder", lambda: os.makedirs(folder, exist_ok=True))
     for name, function in FIGURE_FILES:
         path = os.path.join(folder, name)
         figure = getattr(figures, function)(result)
-        _write(path, "figure", lambda figure=figure, path=path: figures.save_figure(figure, path))
+        write_output(path, "figure", lambda figure=figure, path=path: figures.save_figure(figure, path))
 
 
 def _check_table_outputs(args):
@@ -313,16 +311,16 @@ def _check_table_outputs(args):
         path = getattr(args, option[2:].replace("-", "_"), None)  # only 'track' has --time-png
         if path is None:
             continue
-        _check_output_file(path, what)
-        first = options.setdefault(_real_path(path), option)
+        check_output_file(path, what)
+        first = options.setdefault(real_path(path), option)
         if first != option:
-            _refuse_same_file(first, option, path)
+            refuse_same_file(first, option, path)
 
 
 def _save_table_outputs(args, save_csv, make_figure):
     """Write the files of --csv, with ``save_csv(path)``, and --png, with the figure ``make_figure(figures)``."""
     if args.csv is not None:
-        _write(args.csv, "CSV file", lambda: save_csv(args.csv))
+        write_output(args.csv, "CSV file", lambda: save_csv(args.csv))
     if args.png is not None:
         _save_png(args.png, make_figure)
 
@@ -332,7 +330,7 @@ def _save_png(path, make_figure):
     # Imported here so that the commands without figures do not load matplotlib.
     from lorasim import figures
 
-    _write(path, "PNG file", lambda: figures.save_figure(make_figure(figures), path))
+    write_output(path, "PNG file", lambda: figures.save_figure(make_figure(figures), path))
 
 
 def _table_lines(headers, rows, first="<"):
@@ -349,16 +347,16 @@ def _table_lines(headers, rows, first="<"):
 def _run_evaluate(args):
     settings = evaluate_settings(args)
     if args.csv is not None:
-        _check_output_file(args.csv, "CSV file")
+        check_output_file(args.csv, "CSV file")
     if args.figures is not None:
-        _check_output_folder(args.figures, "figures folder")
+        check_output_folder(args.figures, "figures folder")
         # The folder itself too: where it does not exist yet, the CSV file would take its place.
-        taken = {_real_path(os.path.join(args.figures, name)) for name in ("", *(name for name, _ in FIGURE_FILES))}
-        if args.csv is not None and _real_path(args.csv) in taken:
-            _refuse_same_file("--figures", "--csv", args.csv)
+        taken = {real_path(os.path.join(args.figures, name)) for name in ("", *(name for name, _ in FIGURE_FILES))}
+        if args.csv is not None and real_path(args.csv) in taken:
+            refuse_same_file("--figures", "--csv", args.csv)
     result = simulate(settings)
     if args.csv is not None:
-        _write(args.csv, "CSV file", lambda: save_map_csv(result, args.csv))
+        write_output(args.csv, "CSV file", lambda: save_map_csv(result, args.csv))
     if args.figures is not None:
         _save_figures(result, args.figures)
     report = evaluate_report(settings, result)
@@ -512,7 +510,7 @@ def _run_track(args):
 def _run_window(args):
     evaluate_settings(args)  # refused options before Qt starts
     if args.screenshot is not None:
-        _check_output_file(args.screenshot, "screenshot")
+        check_output_file(args.screenshot, "screenshot")
     # Imported here so that the other commands do not load Qt.
     from lorasim.window import open_window
 
@@ -543,7 +541,7 @@ def main(argv=None):
         names = {row.field: row.option for row in SETTING_OPTIONS if row.field != getattr(args, "param", None)}
         fail(name_settings(str(exc), names) or type(exc).__name__)
     except OSError as exc:
-        # Any other OSError (the write paths go through _write), still without the system's localized text.
+        # Any other OSError (the write paths go through write_output), still without the system's localized text.
         fail(os_error_text(exc))
     if args.command == "window":
         return output  # the exit code of the window; it prints nothing

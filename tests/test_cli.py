@@ -871,10 +871,10 @@ def test_window_screenshot_names_the_option_in_a_refusal(tmp_path):
 
 
 def test_checking_an_output_path_leaves_the_files_as_they_are(tmp_path):
-    from lorasim.__main__ import _check_output_file
+    from lorasim.outputs import check_output_file
 
     old = tmp_path / "old.csv"
     old.write_text("mine", encoding="utf-8")
-    _check_output_file(str(old), "CSV file")
-    _check_output_file(str(tmp_path / "new.csv"), "CSV file")
+    check_output_file(str(old), "CSV file")
+    check_output_file(str(tmp_path / "new.csv"), "CSV file")
     assert old.read_text(encoding="utf-8") == "mine" and os.listdir(tmp_path) == ["old.csv"]

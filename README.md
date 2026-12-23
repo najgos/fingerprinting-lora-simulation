@@ -201,6 +201,8 @@ The commands `python -m lorasim field ...` take a real site from its description
 
    The report names the nodes that are missing or not measured in all directions, the frame loss of every station, and every line that was left out and why, e.g. after a power cut. `--csv` writes the RSSI map, `--figures` the pictures `rssi.png` and `coverage.png`. Measure what is missing and read all files again: a later measurement of a node and direction replaces the earlier one.
 
+   If the program refuses a recording because it is empty or because its first or second line is cut, a power cut hit the receiver just as it began that file. It holds no measurement: leave it out and run the command again with the other files.
+
 A scan belongs to its site: the program refuses that of another one. If a station moves, scan again under a new site name.
 
 ### A practice run without hardware
