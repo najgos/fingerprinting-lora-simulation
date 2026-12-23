@@ -34,6 +34,8 @@ Test command: `.venv/bin/python -m pytest -q` (Windows: .venv/Scripts/python) wi
   `recordings.read_lines(path, kind, columns, site)` checks the header of any recording, for the walks too.
 - The computation of the site id is pinned by a test: changing it would make existing scans unreadable.
 - The CSV map has exact node coordinates like `evaluate --csv`; the plan has them rounded.
+- Random streams: default_rng([seed, 8]) is the virtual receiver's; numpy pads with zeros, so [seed, 7] = [seed, 7, 0]. 5, 6 and
+  7 are taken. A test compares the keys.
 - `virtual_receiver.simulate_scan(site, settings)`: shadowing fields of default_rng(seed) as in `simulate` and
   `simulate_walks`; multipath new for every direction (a quarter turn moves the receiver by about a wavelength); no change
   over time and no receiver offset in the scan, as in `simulate`. SNR -32 to 31.75 dB in steps of 0.25 (from memory of
@@ -56,7 +58,7 @@ default 5, 1 to 1000. `--payload` below 10 is refused: the radio frame needs 10 
 `field plan SITE.json --out plan.csv` writes the plan (an existing file is overwritten).
 JSON: `site` (id), `nodes`, `frames_per_direction`, `warnings`, `measuring_time_s` = nodes x 4 directions x frames x period.
 The period is the time between two frames of one station, as `lorasim.walks.update_timing` gives it.
-`warnings`: the text of `evaluate` when the Tx power exceeds the e.r.p. limit of the sub-band; the readable report shows
+`warnings`: the text of `evaluate`, without its ending about the result, when the Tx power exceeds the e.r.p. limit of the sub-band; the readable report shows
 it too, because the plan sets the power of real transmitters.
 
 `field simulate-scan SITE.json --out scan.csv [options]`: the virtual receiver. Options: `--preset`, `--seed`, `--body-loss`
@@ -114,11 +116,16 @@ node,direction,station,seq,rssi_dbm,snr_db
   sent, each at most once per station; RSSI -200 to 20 dBm, SNR -50 to 50 dB. A frame not received has no row.
 - One file has one header. After every power-up the receiver, when it goes on with a file, first writes a line end: the
   cut may have come in the middle of a line, and the next start must not be glued to it. Then it repeats the
-  interrupted measurement from its start. Or it begins a new file. The document states this as a duty of the firmware.
+  interrupted measurement from its start: the one of the last whole start row, when no end follows it. Without one it
+  goes on with the first node and direction, in the order of the plan, that has no complete measurement in any recording
+  of this site on the receiver and was not skipped by the person. Or it begins a new file. The document states this as a duty of the firmware.
 - The radio frame, for the firmware (docs/device-files.md, short section): 10 bytes: site id (4), station number (1),
   cycle counter (4), battery in 20 mV steps (1). In one cycle every station sends once. `seq` = cycle - first cycle of
   the measurement + 1; the measurement ends after the planned number of cycles, by the clock when nothing is heard, and
-  that number is the `seq` of its end. How the stations keep their turns is left to the firmware.
+  that number is the `seq` of its end. Site id in the order of its hex digits, cycle counter highest byte first, zeros up
+  to the payload length. A measurement covers whole cycles; a receiver that has heard nothing since power-up listens for
+  one cycle, then measures by its own clock, and starts again if a frame arrives or the counter jumps. Tx power is
+  rounded down to whole dBm. How the stations keep their turns is left to the firmware.
 - Direction: 1 = facing along +x, 2 = +y, 3 = -x, 4 = -y.
 - Only a measurement with both its start and its end counts. A new start before the end leaves out the unfinished one,
   all its frames included (the battery was cut), and begins anew.

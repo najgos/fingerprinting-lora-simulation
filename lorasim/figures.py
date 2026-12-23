@@ -293,7 +293,7 @@ def _figure_scan(site, scan, values, title, label, vmin, vmax, extend):
         ax.patch.set(**HATCH)
         ax.imshow(np.where(silent[:, i], 1.0, np.nan).reshape(ny, nx), origin="lower", interpolation="nearest",
                   extent=ax.images[0].get_extent(), cmap=ListedColormap([NO_FRAME_COLOUR]))
-        ax.plot(*partial.T, **dot)
+        ax.plot(*partial.T, zorder=1.9, **dot)  # below the station (2), which may stand at such a node
     entries = [(not measured.all(), Patch(**HATCH), "not measured"),
                (silent.any(), Patch(facecolor=NO_FRAME_COLOUR), "measured, no frame received"),
                (len(partial) > 0, Line2D([], [], **dot), "not measured in all 4 directions")]

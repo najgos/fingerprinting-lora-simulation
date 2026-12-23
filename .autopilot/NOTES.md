@@ -14,3 +14,10 @@
 - Stage 1, iteration 3: the dot of a partial node is drawn over the station triangle; draw the station on top.
 - Stage 1, cleanup: `--csv out --figures out/fig` with `out` missing writes the CSV and then fails; `evaluate` does the
   same (older code, only the field commands are ours to change).
+- Stage 1, cleanup: docs/device-files.md gives three SX1262 facts from memory (RssiPkt / -2, SnrPkt / 4, whole-dBm power);
+  the document must say that they are to be compared with the datasheet.
+- Stage 1, iteration 4, document: a plan cut while copying is not noticed. Duties: the last line ends with LF, nodes run
+  1, 2, 3 ... without a gap, the receiver shows the number of nodes for comparison with `field plan`.
+- Stage 1, iteration 4: absurd accepted values are written with an exponent (`--tx 0.00001`, `--stations 1e17,0 ...`), which
+  the document rules out.
+- Stage 1, iteration 4, document: the IQ setting is missing in the list of radio settings.

@@ -158,6 +158,8 @@ def test_scan_figures_show_what_is_missing(tmp_path):
     assert [ax.lines[-1].get_xydata().tolist() for ax in panels] == [[[10.0, 0.0]]] * 4  # node 2 is partial
     assert legend == ["not measured", "measured, no frame received", "not measured in all 4 directions"]
     assert "2 of 6 nodes measured" in fig.get_suptitle()
+    # The first line is the station: it is drawn above the dots, as at a node with a station both are in one place.
+    assert all(ax.lines[0].get_zorder() > ax.lines[-1].get_zorder() for ax in panels)
 
     panels, values, silent, legend = scan_panels(figure_scan_coverage(site, scan))
     # One of two frames in every direction measured, also where only 3 were.

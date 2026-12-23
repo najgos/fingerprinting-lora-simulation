@@ -75,7 +75,7 @@ def add_field_parser(commands):
                     "site file, also with --preset. The same seed and options give the same scan.")
     virtual.add_argument("site", metavar="SITE.json", help="the site file")
     virtual.add_argument("--out", required=True, metavar="PATH",
-                         help="write the scan to this CSV file (an existing file is overwritten)")
+                         help="write the scan to this CSV file; an existing file is refused, it could be a real scan")
     add_setting_options(virtual, groups=("Path loss", "Shadowing", "Multipath and frame noise"),
                         fields=("seed", "body_loss_db"))
     scan = parts.add_parser(
@@ -103,8 +103,7 @@ def run_field(args):
 
 
 def _run_new(args):
-    if os.path.lexists(args.site):
-        raise UsageError(f"cannot write the site file {args.site!r}: it already exists")
+    _refuse_existing(args.site, "site file")
     site = Site(args.name, Settings(**{"spacing_m": DEFAULT_SPACING_M, **given_settings(args)}),
                 args.frames_per_direction)
     check_output_file(args.site, "site file")
@@ -121,7 +120,8 @@ def _run_plan(args):
 
 def _run_simulate_scan(args):
     settings = evaluate_settings(args)
-    _check_output(args.out, "scan", "--out", [args.site])
+    _refuse_existing(args.out, "scan")
+    check_output_file(args.out, "scan")
     site = _read(read_site, args.site)
     rows = simulate_scan(site, settings)
     write_output(args.out, "scan", lambda: save_scan(site, rows, args.out))
@@ -164,6 +164,11 @@ def _save_figures(site, scan, folder):
     for name, figure in made.items():
         path = os.path.join(folder, name)
         write_output(path, "figure", lambda figure=figure, path=path: figures.save_figure(figure, path))
+
+
+def _refuse_existing(path, what):
+    if os.path.lexists(path):
+        raise UsageError(f"cannot write the {what} {path!r}: it already exists")
 
 
 def _check_output(path, what, option, inputs):

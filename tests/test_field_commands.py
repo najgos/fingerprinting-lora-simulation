@@ -135,7 +135,9 @@ def test_a_plan_with_too_much_power_warns(site, tmp_path, capsys):
     # 15 dBm + 3 dBi - 2.15 dB = 15.85 dBm = 38.5 mW
     assert len(warnings) == 1 and "e.r.p. 38.5 mW" in warnings[0] and "exceeds the 25 mW limit" in warnings[0]
     assert main(["evaluate", "--tx", "15", "--spacing", "50", "--json"]) == 0
-    assert json.loads(capsys.readouterr().out)["warnings"] == warnings
+    # A plan computes no result, it sets the power of real transmitters.
+    assert json.loads(capsys.readouterr().out)["warnings"] == [warnings[0] + "; the result is computed anyway"]
+    assert "computed" not in good(capsys, "new", tmp_path / "loud2.json", *SMALL, "--tx", "15")
     assert f"warning: {warnings[0]}" in good(capsys, *plan)
     # The 10 % sub-band allows 500 mW.
     good(capsys, "new", tmp_path / "other.json", *SMALL, "--tx", "15", "--sub-band", "869.4-869.65")
@@ -148,14 +150,16 @@ def test_simulate_scan(site, tmp_path, capsys):
     # 6 nodes x 4 directions x (start + end + 2 frames of 4 stations)
     assert report == {"site": site_id(capsys, site), "nodes": 6, "rows": 240}
     assert len(out.read_bytes().split(b"\n")) == 3 + 240 + 1
-    assert "240" in good(capsys, "simulate-scan", site, "--out", out)
+    assert "240" in good(capsys, "simulate-scan", site, "--out", tmp_path / "again.csv")
     assert json.loads(good(capsys, "scan", site, out, "--json"))["warnings"] == []
     before = site.read_bytes(), out.read_bytes()
-    assert "a file this command reads" in refused(capsys, "simulate-scan", site, "--out", site)
+    # An existing file could be a real scan of hours.
+    for path in (out, site):
+        assert f"{path.name}': it already exists" in refused(capsys, "simulate-scan", site, "--out", path)
     for bad, words in ((["--sigma", "-1"], "--sigma must not be negative"), (["--n", "3"], "--model log-distance"),
                        (["--width", "50"], "--width"), (["--seed", "-1"], "--seed must be")):
-        assert words in refused(capsys, "simulate-scan", site, "--out", out, *bad)
-    assert (site.read_bytes(), out.read_bytes()) == before
+        assert words in refused(capsys, "simulate-scan", site, "--out", tmp_path / "new.csv", *bad)
+    assert (site.read_bytes(), out.read_bytes()) == before and not (tmp_path / "new.csv").exists()
 
 
 def test_scan_figures(site, tmp_path, capsys):

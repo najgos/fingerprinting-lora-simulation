@@ -8,7 +8,8 @@ in front of the body, so a quarter turn moves it by about a wavelength: every di
 The shadowing fields are those ``lorasim.simulation`` and ``lorasim.walks`` draw for the same seed and propagation
 settings, so later walks take place in the world of the scan. The settings that describe what happens after the scan
 (the change over time, the receiver offset) do not act here. The multipath and the frame noise come from
-``numpy.random.default_rng([seed, 7])``, station by station, first the multipath, then the noise.
+``numpy.random.default_rng([seed, 8])``, station by station, first the multipath, then the noise. The 8 is used nowhere
+else: 5 and 6 make the simulated world, 7 belongs to the tracker (numpy takes [seed, 7] and [seed, 7, 0] as the same).
 """
 import dataclasses
 import math
@@ -63,7 +64,7 @@ def _receive(site, s):
     facings = [math.pi / 2 * i for i in range(DIRECTIONS)]
     mean = np.stack([mean - _body_loss_db(float(s.body_loss_db), x, y, site.stations, facing) for facing in facings],
                     axis=1).reshape(-1, N_STATIONS)
-    rng = np.random.default_rng([int(s.seed), 7])
+    rng = np.random.default_rng([int(s.seed), 8])
     power = np.stack([_frame_power_dbm(s, mean[:, j], site.frames_per_direction, 1, rng) for j in range(N_STATIONS)],
                      axis=2)
     received = power - noise_dbm >= SNR_LIMIT_DB[int(s.sf)]

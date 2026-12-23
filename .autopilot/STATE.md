@@ -6,24 +6,27 @@ Push: yes
 Conversation language: Polish
 Phase: loop
 Stage: 1 / 4, contract 1 approved (holds stages 0 and 1)
-Iteration: 3 / 8
+Iteration: 4 / 8
 No progress: 0 / 2
-Passing: all of E0; E1.K1 to E1.K6
-Running: builder, iteration 3
+Passing: all of E0 and E1
+Running: builder, iteration 4
 Lock: cse_01YBX8EenNXh2GxAu7rfpej2, since 2026-12-23 13:11
 Waiting for: none
 
 ## Now
-Iteration 3: builder on the document, README and the three small tasks; then cleanup.
+Iteration 4: builder on the BLOCKING task and three notes; then cleanup.
 
 ## Tasks
 - [x] site file, plan, reading a scan, report, CSV map (E1.K1, K3, K4, K5)
 - [x] virtual receiver, pictures, speed (E1.K2, K6)
 - [x] `field plan` warns about a Tx power above the e.r.p. limit (Interface)
-- [ ] `simulate-scan` refuses an existing file (Interface)
-- [ ] random stream [seed, 7] of the virtual receiver equals [seed, 7, 0] of the tracker's first walk: use another number
-- [ ] e.r.p. warning of a plan without "the result is computed anyway"
-- [ ] docs/device-files.md, README (E1.K7)
+- [x] `simulate-scan` refuses an existing file (Interface)
+- [x] random stream [seed, 7] of the virtual receiver equals [seed, 7, 0] of the tracker's first walk: use another number
+- [x] e.r.p. warning of a plan without "the result is computed anyway"
+- [x] docs/device-files.md, README (E1.K7)
+- [ ] BLOCKING: docs/device-files.md: resuming after a power-up is wrong once a measurement was repeated or skipped, or
+  when a new file was begun (rule now in Interface, scan.csv)
+- [ ] the three "iteration 4" entries of NOTES.md
 - [ ] cleanup
 
 ## What failed

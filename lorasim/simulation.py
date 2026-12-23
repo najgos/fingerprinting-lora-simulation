@@ -452,7 +452,7 @@ def erp_check(s):
     if erp_mw > limit_mw:
         warnings.append(f"e.r.p. {erp_mw:.1f} mW (Tx {float(s.tx_dbm):g} dBm + {float(s.gain_dbi):g} dBi "
                         f"- {ERP_BELOW_EIRP_DB} dB) exceeds the {limit_mw:g} mW limit of the "
-                        f"{s.sub_band} MHz sub-band (ERC/REC 70-03); the result is computed anyway")
+                        f"{s.sub_band} MHz sub-band (ERC/REC 70-03)")
     return erp_mw, limit_mw, warnings
 
 
@@ -574,6 +574,7 @@ def _simulate(s):
     per_hour = math.floor(min(3600.0 * band.duty_cycle / (s.loc_frames * t_air), 3600.0 / localization_time))
 
     erp_mw, erp_limit_mw, warnings = erp_check(s)
+    warnings = [f"{text}; the result is computed anyway" for text in warnings]
 
     return SimulationResult(
         map_x=map_x, map_y=map_y, map_rssi=map_rssi, map_frames=map_frames,

@@ -8,6 +8,7 @@ from lorasim import virtual_receiver
 from lorasim.recordings import read_scan
 from lorasim.simulation import Settings, preset_settings, scan_map
 from lorasim.sites import Site
+from lorasim.tracking import track
 from lorasim.virtual_receiver import save_scan, simulate_scan
 
 QUIET = {"sigma_db": 0.0, "k_factor": "none", "frame_noise_db": 0.0}
@@ -63,6 +64,28 @@ def test_the_seed_repeats_the_scan():
     first = simulate_scan(site(), realistic)
     assert simulate_scan(site(), dataclasses.replace(realistic)) == first
     assert simulate_scan(site(), dataclasses.replace(realistic, seed=2)) != first
+
+
+def test_no_random_numbers_of_another_module(monkeypatch):
+    """Only the shadowing fields of the seed are shared. numpy pads a key with zeros: [1, 7] is [1, 7, 0]."""
+    keys, make = set(), np.random.default_rng
+
+    def recorded(key):
+        key = np.atleast_1d(key).tolist()
+        while key and key[-1] == 0:
+            key.pop()
+        keys.add(tuple(key))
+        return make(key)
+
+    monkeypatch.setattr(np.random, "default_rng", recorded)
+    settings = dataclasses.replace(preset_settings("realistic"), width_m=30.0, height_m=30.0, spacing_m=10.0,
+                                   track_walks=1, track_minutes=1.0, seed=1)
+    track(settings)
+    others = set(keys)
+    assert (1, 7) in others
+    keys.clear()
+    simulate_scan(site(), settings)
+    assert keys & others == {(1,)} and len(keys) == 2
 
 
 def test_weak_frames_have_no_row_and_the_levels_stay_in_the_limits_of_the_format(tmp_path):
