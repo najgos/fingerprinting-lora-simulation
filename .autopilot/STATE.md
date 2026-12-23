@@ -10,7 +10,7 @@ Iteration: 1 / 8
 No progress: 0 / 2
 Passing: E0.K1, E0.K2, E0.K3, E0.K4
 Running: builder, iteration 1
-Lock: none
+Lock: cse_01YBX8EenNXh2GxAu7rfpej2, since 2026-12-23 13:11
 Waiting for: none
 
 ## Now
