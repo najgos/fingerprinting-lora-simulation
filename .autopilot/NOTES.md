@@ -24,10 +24,7 @@
   noise from raw frames must still apply afterwards (`RadioMap.refresh` works from its own numbers).
 - Stage 3 contract: E3.K5 alone does not notice recordings without straying or with a larger change since the refresh walk; E3.K2 checks
   that the options act.
-- Stage 3, for the reviewers: E3.K4 checks several frames per update only by the number of updates (`field walk` and `field map --refresh`
-  must share the reading code); E3.K7 does not notice when the two replaced passages stay in docs/device-files.md.
 - Stage 3: `simulate-walk` is slow for long walks on fast radio settings (3.3 h at one frame per 0.2 s: 79 s).
-- For task 4 of stage 3: docs/device-files.md, "Updates", step 3: before the first finished update of a walk nothing is made up.
 - Stage 3: `simulate_checkpoint_walk` computes every frame moment for all 4 stations and throws three quarters away (walks.py:404).
 - Stage 3: `read_route` accepts a route without its column line and a last line without a line end; refuse both (routes.py:113).
 - Stage 3: `simulate-walk --frame-share` has no effect (the share acts only in the scan); its help should say so.
@@ -40,9 +37,16 @@
 - Stage 3, cleanup: `--refresh` given twice uses the last walk without a message: refuse it.
 - Stage 3, cleanup: the help "existing files are overwritten" (`__main__`, `field_commands`) does not say that files of the receiver are refused.
 - Stage 3: a 24 h recording needs 418 s and 0.69 GB (300 x 300 m, 870,000 rows), probably because `read_walk` keeps rows as objects.
-- For task 4 of stage 3: README line 172 ("does not read recorded walks yet") is wrong now.
 - Stage 3, cleanup: `duration_text` (reports.py:62) and `format_plan` (:148) have two rules for minutes and hours.
 - Stage 3, cleanup: errors.png: the hatching "known position missing" covers the grey shade "first 60 s, not counted".
 - Stage 3, cleanup: walk.png: the number of a checkpoint close to a station covers the station's name.
 - Stage 3, cleanup: `field walk` checks the map before its first progress message (field_commands.py:363): about 36 s of silence for 24 h.
 - Stage 3, cleanup: a wrapped title line of walk.png can fill the whole width without a margin (figures.py:749).
+- Stage 3: the virtual receiver writes an SNR of 31.75 dB near a station (explained in the document); real values have to show. Final report.
+- Stage 3, cleanup, docs/device-files.md: the refresh route shown (`--lines 5`, line 360) is too short: refused with 12 of 20 updates; `--lines 3`
+  works. Say in "The refresh walk" that 20 updates are at least 20 x T of walking (82 s by default).
+- Stage 3, cleanup, docs/device-files.md:607: a receiver without a map works F out itself and can differ from the map by one (period 445 ms): say
+  that `field walk` refuses such a recording and that the actual walk should be recorded with the map.
+- Stage 3, cleanup, docs/device-files.md:576: a walk ended before cycle 0 began: write no `end` (or time 0); the walk is too short.
+- Stage 3, cleanup, docs/device-files.md:175: "jumps" in the scan section should link to the rule of the walk section (more than one cycle).
+- Stage 3, cleanup, docs/device-files.md:664: add "except as described in The clock of a walk".

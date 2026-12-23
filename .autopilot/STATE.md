@@ -6,15 +6,15 @@ Push: yes
 Conversation language: Polish
 Phase: loop
 Stage: 3 / 4, contract 3 approved
-Iteration: 4 / 8
+Iteration: 5 / 8
 No progress: 0 / 2
-Passing: all of E0, E1 and E2; E3.K1 to K6
-Running: builder, iteration 5
+Passing: all of E0 to E3
+Running: builder, iteration 6
 Lock: cse_01YBX8EenNXh2GxAu7rfpej2, since 2026-12-23 18:49
 Waiting for: none
 
 ## Now
-Iteration 4: the BLOCKING task and the entries "Stage 3, field walk" (removed from NOTES.md) built, with the reviewer.
+Iteration 5: task 4 built, with the reviewer.
 
 ## Tasks
 - [x] 1. left over from stage 2 (entries of NOTES.md "first task(s) of stage 3" and "Stage 2, stage review"); `field route`; walk.csv written
@@ -23,7 +23,7 @@ Iteration 4: the BLOCKING task and the entries "Stage 3, field walk" (removed fr
       without a whole update
 - [x] 3. `field walk`: known, live and corrected route, errors, CSV, pictures (E3.K1, K2, K3, K5, K6)
 - [x] BLOCKING: corrected positions too far from every frame, and the misleading texts and pictures of `field walk`
-- [ ] 4. docs/device-files.md: route.csv, walk.csv, replaced passages; README (E3.K7)
+- [x] 4. docs/device-files.md: route.csv, walk.csv, replaced passages; README (E3.K7)
 - [ ] 5. cleanup: entries of NOTES.md about code changed on this branch
 
 ## What failed

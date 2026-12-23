@@ -7,8 +7,10 @@ This document describes the files a real site needs, exactly enough to write the
 | `plan.csv` | the program, `field plan` | the receiver | the site, the radio settings and the points to measure, in walking order |
 | `scan.csv` | the receiver | the program, `field scan` and `field map` | every frame received at those points |
 | `map.bin` | the program, `field map` | the receiver | everything the receiver needs to show the position during a walk |
+| `route.csv` | the program, `field route` | the receiver | the checkpoints of a walk, in walking order |
+| `walk.csv` | the receiver | the program, `field walk` and `field map --refresh` | one walk: every frame received, the button presses at the checkpoints and the positions shown |
 
-**The firmware does not exist yet**, neither for the stations nor for the receiver. Until then `field simulate-scan` writes the scan of a virtual receiver, and `field simulate-live` follows simulated walks with a map. What this document demands of the firmware is marked as a **duty**; what it leaves open is listed under [Left to the firmware](#left-to-the-firmware). The files that record a walk are not defined yet; the [live position](#live-position) works without them.
+**The firmware does not exist yet**, neither for the stations nor for the receiver. Until then `field simulate-scan` and `field simulate-walk` write the recordings of a virtual receiver, and `field simulate-live` follows simulated walks with a map. What this document demands of the firmware is marked as a **duty** or stands in a section with that word in its title; what it leaves open is listed under [Left to the firmware](#left-to-the-firmware).
 
 Not every number here is equally certain. These marks tell where a number comes from:
 
@@ -18,19 +20,26 @@ Not every number here is equally certain. These marks tell where a number comes 
 
 What people do on a walk is assumed, and the text says so there. Everything else is a definition.
 
-The files travel as on a USB drive: the receiver shows up on the computer as a disk, and the user copies them.
+The files travel as on a USB drive: the receiver shows up on the computer as a disk, and the user copies them. A whole site takes these steps:
 
-Words used here: a **node** is a point of the grid where the person stands and measures. A **station** is one of the four transmitters, numbered 1 to 4. A **cycle** is the time in which every station sends one frame. A **measurement** is one node in one body direction.
+1. `plan.csv` goes to the receiver. The person scans the site, and `scan.csv` goes to the computer.
+2. `map.bin` goes to the receiver.
+3. Optional, shortly before the actual walk, the [refresh walk](#the-refresh-walk): a `route.csv` with lines across the area goes to the receiver, the person walks along them, and that `walk.csv` goes to the computer. The program corrects the map with it, and the new `map.bin` goes to the receiver. The refresh walk needs no map, so step 2 can wait until then.
+4. The `route.csv` of the actual walk goes to the receiver. The person walks, and `walk.csv` goes to the computer.
+
+The program never writes over a recording: `scan.csv` and `walk.csv` are safe from it on both sides. It does write over an older plan, route or map when the user names it as the output.
+
+Words used here: a **node** is a point of the grid where the person stands and measures. A **station** is one of the four transmitters, numbered 1 to 4. A **cycle** is the time in which every station sends one frame. A **measurement** is one node in one body direction. A **checkpoint** is a known point on the way of a walk, where the person presses a button. An **update** is one or a few cycles in a row, after which the receiver shows a new position.
 
 ## Rules for the text files
 
-They hold for `plan.csv` and `scan.csv`.
+They hold for `plan.csv`, `scan.csv`, `route.csv` and `walk.csv`.
 
 - Plain ASCII text. Every line ends with LF (byte `0A`). The program also reads CR LF.
 - Columns are separated by a comma, without spaces and without quotes.
 - Numbers have a decimal point, no exponent, no plus sign and no thousands separator: `-61.5`, `9.0`, `12`.
 - The first line gives the kind of the file and the version of its format, now 1. A file of another kind or version is refused.
-- The second line gives the **site id**, 8 lowercase hex digits. The receiver copies it from the plan. The program refuses a scan with another site id.
+- The second line gives the **site id**, 8 lowercase hex digits. The receiver copies it from the plan, or for a walk with a map from the map. The program refuses a recording with another site id.
 
 ## plan.csv
 
@@ -264,12 +273,14 @@ Station 3 of the example in cycle 1000 with 3.70 V: `32 A9 3B A7 03 00 00 03 E8 
 
 ## map.bin
 
-The map holds everything the receiver needs to show the position during a walk: the area, the stations, the radio settings, the expected RSSI of every station anywhere in the area, how uncertain it is, and the numbers of the calculation. The receiver needs no plan and no scan for a walk. The commands that write the map:
+The map holds everything the receiver needs to show the position during a walk: the area, the stations, the radio settings, the expected RSSI of every station anywhere in the area, how uncertain it is, and the numbers of the calculation. For a walk with a map the receiver needs no plan and no scan. The commands that write the map:
 
 ```
 python -m lorasim field scan example.json scan-001.csv scan-002.csv
 python -m lorasim field map example.json scan-001.csv scan-002.csv --out map.bin
 ```
+
+With `--refresh walk-001.csv` the second command also corrects the map by a [refresh walk](#the-refresh-walk).
 
 The file may have any name; it is called `map.bin` here. It is binary: a header of 128 bytes, two groups of grids, and a checksum. All numbers are little-endian (lowest byte first). `u8`, `u16` and `u32` are whole numbers without sign of 1, 2 and 4 bytes, `i16` is one with sign of 2 bytes (two's complement), `f32` is a 32-bit IEEE 754 float.
 
@@ -312,7 +323,7 @@ The file may have any name; it is called `map.bin` here. It is binary: a header 
 - The expected RSSI is the mean over all body directions, for a receiver without an offset. The variance holds the uncertainty of the map and an allowance for changes of the site since the scan.
 - **Size.** The format allows 2500 to 10,000 cells, 40,132 to 160,132 bytes. The program writes at most 5000 cells, so at most 80,132 bytes.
 - **CRC-32** is the one of ZIP and PNG files: polynomial 0x04C11DB7, computed lowest bit first (0xEDB88320), start value and final XOR 0xFFFFFFFF. The nine characters `123456789` give 0xCBF43926.
-- The **map id** is this checksum as 8 lowercase hex digits. `field map` prints it. Any change to the map gives another map id, also one that leaves the site id as it is, such as a corrected station position or a further scan.
+- The **map id** is this checksum as 8 lowercase hex digits. `field map` prints it. Any change to the map gives another map id, also one that leaves the site id as it is, such as a corrected station position, a further scan or a refresh walk.
 
 ### Duties when a map is loaded
 
@@ -333,6 +344,310 @@ The receiver checks the map every time it loads it, at the latest when a walk st
 - **Duty:** it checks the bytes that it then uses, i.e. it reads the file into the memory first and checks it there.
 - Without a plan the receiver cannot see that a map is of another site. No wrong position comes from it, because frames with another site id than that of the map are never used. If it receives only such frames, it says that the map and the stations are of different sites.
 
+## route.csv
+
+A walk leads along a route of numbered checkpoints: known points that the person walks to one after the other, straight from each to the next. At every checkpoint they press a button. From the presses the program knows where the person really was. A route for the example site with three checkpoints:
+
+```csv route
+#lorasim-route,1
+#site,32a93ba7
+point,x_m,y_m
+1,0.0,0.0
+2,20.0,0.0
+3,20.0,10.0
+```
+
+The command that writes it. The second form writes a route for a [refresh walk](#the-refresh-walk): parallel lines over the whole area, here at most 5 m apart, with a checkpoint at both ends of each:
+
+```
+python -m lorasim field route example.json --points 0,0 20,0 20,10 --out route.csv
+python -m lorasim field route example.json --lines 5 --out refresh-route.csv
+```
+
+The file starts with three lines: the kind and version, the site id, and the names of the columns. Then comes one line per checkpoint: its number, x and y in m, rounded to 0.001 m.
+
+- The checkpoints are numbered 1, 2, 3, ... in walking order. There are 2 to 999.
+- They lie inside the area, its edges included. Two that follow each other are at least 1 m apart. The same place may come again later in the route.
+- **Duty:** the receiver refuses a route whose first line is not exactly `#lorasim-route,1`, and one of another site: its site id must be the one of the map in use, or without a map the one of the plan.
+- **Duty:** it refuses a route that was cut while it was copied: one that lacks one of the first three lines, whose last line does not end with LF, whose checkpoints do not run 1, 2, 3, ... without a gap, or that has fewer than 2 of them.
+- **Duty:** a route cut exactly at the end of a line passes those checks. The receiver therefore shows the number of checkpoints, and the person compares it with the one `field route` printed.
+- The receiver may hold several routes; the person chooses one before the walk.
+- A walk without a route is allowed too. It has no presses, so the program shows where the person went but cannot say how far that is from the truth.
+
+## walk.csv
+
+One file is one walk. The recording of a walk along the route above, with the map of the example site:
+
+```csv walk
+#lorasim-walk,1
+#site,32a93ba7
+#map,b180432f
+#period,4122
+#update,1
+time_ms,event,number,x_m,y_m,rssi_dbm,snr_db
+0,point,1,0.0,0.0,,
+515,frame,1,,,-10.5,31.75
+1545,frame,2,,,-35.5,31.75
+2576,frame,3,,,-32.5,31.75
+3606,frame,4,,,-28.5,31.75
+4122,live,4,2.575,2.06,,
+4637,frame,1,,,-29.5,31.75
+5667,frame,2,,,-36.0,31.75
+6698,frame,3,,,-31.5,31.75
+7728,frame,4,,,-29.0,31.75
+8244,live,4,4.085,2.387,,
+8759,frame,1,,,-28.5,31.75
+9789,frame,2,,,-29.5,31.75
+10820,frame,3,,,-38.5,31.75
+11850,frame,4,,,-24.0,31.75
+12366,live,4,7.009,2.705,,
+12881,frame,1,,,-34.0,31.75
+13911,frame,2,,,-23.5,31.75
+14942,frame,3,,,-36.0,31.75
+15972,frame,4,,,-31.5,31.75
+16488,live,4,9.599,2.891,,
+17003,frame,1,,,-35.0,31.75
+18033,frame,2,,,-17.5,31.75
+19064,frame,3,,,-36.0,31.75
+20094,frame,4,,,-31.5,31.75
+20096,point,2,20.0,0.0,,
+20610,live,4,12.494,2.48,,
+21125,frame,1,,,-45.5,31.75
+22155,frame,2,,,-18.0,31.75
+23186,frame,3,,,-29.5,31.75
+24216,frame,4,,,-30.0,31.75
+24732,live,4,14.891,2.461,,
+25247,frame,1,,,-46.0,31.75
+26277,frame,2,,,-15.0,31.75
+27308,frame,3,,,-28.5,31.75
+28338,frame,4,,,-28.0,31.75
+28854,live,4,16.189,2.156,,
+29369,frame,1,,,-47.5,31.75
+29453,point,2,20.0,0.0,,
+30399,frame,2,,,-18.0,31.75
+31430,frame,3,,,-34.0,31.75
+32460,frame,4,,,-31.5,31.75
+32976,live,4,16.388,1.977,,
+33491,frame,1,,,-44.5,31.75
+34521,frame,2,,,-31.0,31.75
+35552,frame,3,,,-33.0,31.75
+36582,frame,4,,,-24.5,31.75
+36816,point,3,20.0,10.0,,
+36816,end,,,,,
+```
+
+It is the walk of a virtual receiver, written by these commands:
+
+```
+python -m lorasim field simulate-scan example.json --out scan.csv
+python -m lorasim field map example.json scan.csv --out map.bin
+python -m lorasim field simulate-walk example.json route.csv --map map.bin --walk 13 --out walk.csv
+```
+
+On another computer the last digits may differ, and with them the map id. What it shows:
+
+- The person stands at checkpoint 1 at the very beginning, reaches checkpoint 2 after 20.096 s, waits there until 29.453 s, and ends the walk at checkpoint 3.
+- A cycle lasts 4122 ms, and an update is one cycle. The walk has 8 whole updates; the ninth is cut short by the end, so it has frames but no live position.
+- The virtual stations send in the order of their numbers, each in the middle of its own quarter of the cycle: 515, 1545, 2576 and 3606 ms after the cycle began.
+- Every frame was received here. A frame not received has no row, and the live position of its update then counts one station less.
+- The SNR is always 31.75 dB because the stations are near: it is the largest value that fits into the byte in which the chip reports it **(datasheet)**.
+
+### Header
+
+The file starts with six lines, always all of them and in this order:
+
+| Line | Values |
+|---|---|
+| `#lorasim-walk,1` | kind and version |
+| `#site` | site id |
+| `#map` | [map id](#mapbin) of the map in use, 8 lowercase hex digits, or `none` for a walk without a map |
+| `#period` | length of a cycle in ms: the number at offset 76 of the map, without a map `#period` of the plan |
+| `#update` | F, the cycles in one update: the number at offset 74 of the map. Without a map see below |
+| `time_ms,event,number,x_m,y_m,rssi_dbm,snr_db` | the names of the columns below |
+
+Without a map the receiver works out F from the period: 2000 divided by the period in ms, rounded to a whole number, but at least 1. A half is rounded to the even number. In C++ that is `max(1L, lrintf(2000.0f / period))`. An update then lasts about 2 s, or one cycle if a cycle is longer:
+
+| Period, ms | 2000 / period | F |
+|---|---|---|
+| 4122 | 0.49 | 1 |
+| 1000 | 2 | 2 |
+| 800 | 2.5 | 2 |
+| 445 | 4.49 | 4 |
+
+A map holds F worked out before the period was rounded to whole ms, which in rare cases is one more or less. With a map the receiver therefore always takes F from it.
+
+### Rows
+
+Every row below the header has seven columns: the time, the event, and five that depend on it. A cell not named here is empty, but its comma is there.
+
+| Event | `number` | `x_m`, `y_m` | `rssi_dbm`, `snr_db` | When |
+|---|---|---|---|---|
+| `frame` | station, 1 to 4 | empty | RSSI, -200 to 20, and SNR, -50 to 50 | a frame was received |
+| `point` | checkpoint, 1 to 999 | those of the checkpoint | empty | the person pressed the button at a checkpoint |
+| `undo` | checkpoint whose press is taken back | empty | empty | the person took back the latest press |
+| `live` | stations heard in the update, 0 to 4 | the position shown, m | empty | an update has been calculated |
+| `end` | empty | empty | empty | the person ended the walk |
+
+- `time_ms` is a whole number of ms since cycle 0 of the walk began, 0 to 86,400,000 (24 hours). [The clock of a walk](#the-clock-of-a-walk) says how to work it out.
+- **frame:** RSSI and SNR are those of `scan.csv`, as the chip reports them. Every station has at most one row per cycle. A frame gets a row when its checksum is right, its site id is the one in the header and its station number is 1 to 4, also when the map cannot use that station. Every frame has a row of its own, also when an update averages several.
+- **point:** number, x and y are copied from the route exactly as they stand there, so all presses of a checkpoint have the same coordinates.
+- **live:** `time_ms` is the end of the update, (k + 1) · F · period for update k, not the time when the calculation was ready. `number` counts only stations that are usable according to the map. The position is written in m with up to 3 decimals. It lies inside the area, also after rounding: with fewer decimals than the area has, limit it once more. There is one row for every update, from the first one on in which a usable station was heard; later updates without any have a row with the number 0. Without a map there are no `live` rows. If the position is not a finite number, the update has none either.
+- The rows may stand in any order, except that `end` is the last line, and that `point` and `undo` rows of the same time stand in the order in which they happened. A `live` row may therefore come below frames of the next update.
+
+### The clock of a walk
+
+The receiver keeps two things during a walk: the number c of the running **cycle**, and the moment of its own clock when that cycle began. The time now, for every row but `frame` and `live`, is
+
+time_ms = c · period + p, where p is the time since the cycle began, at least 0 and at most period - 1.
+
+When the cycle has lasted `period` ms, the next one begins: c goes up by 1, and the moment by `period`. So the cycles go on when nothing is heard.
+
+**Cycle 0** is the first whole cycle that begins after the person started the walk and after the receiver has heard a station of the site since it was switched on. A station heard before counts, e.g. on an earlier walk, if the receiver has kept the time of the cycles since. The receiver remembers the cycle counter that belongs to cycle 0. While it waits for cycle 0, frames get no row, but every one it hears tells it anew when that cycle begins and which counter it has.
+
+**Every frame corrects the clock.** Its cycle is n = its cycle counter - the counter of cycle 0. The turn of its station ends a known time after the beginning of a cycle, call it D, so its cycle began D before the frame was completely received.
+
+| n is | Meaning | What the receiver does |
+|---|---|---|
+| c | nothing special | |
+| c + 1 | its clock is a little slow, cycle n has begun already | it goes on to cycle n first. If this ends an update, the update is calculated without this frame |
+| c - 1 | its clock is a little fast, cycle n is still running | c stays: it never goes down. If n is -1, the walk had not begun, and the frame gets no row |
+| anything else | the counter has jumped, see below | |
+
+Then it corrects the moment when cycle c began. After a frame with n = c - 1 this moment is still to come, and p stays 0 until then. The row of the frame gets the time
+
+n · period + the time from the beginning of cycle n to the end of its reception, at least 0 and at most period - 1.
+
+So the row always says the cycle of the stations, whatever the clock of the receiver did, and the clock never drifts away from the stations. If the update of cycle n has already been calculated, the frame still gets its row, but the position does not use it.
+
+The program sorts presses by their time. A correction can set the clock back by some ms, so a `point`, `undo` or `end` row whose time would be smaller than that of an earlier `point`, `undo` or `live` row gets that time instead. The time of `end` must also not be smaller than that of any `frame` row.
+
+#### When the counter jumps
+
+A difference of more than one cycle is no error of the clock: even one that is wrong by 100 ms in 1000 s needs 10,000 cycles without any frame to be off by one. The stations were switched off and on, and their counter began anew. The walk goes on:
+
+1. The receiver works out when the cycle of that frame began: t = c · period + the time since cycle c began - D, still by its old clock.
+2. This cycle gets the next whole number after t / period, that is floor(t / period) + 1. It is c or c + 1.
+3. If it is c + 1, the receiver goes on to it as after any other cycle, and calculates the update that this may end.
+4. From now on n is counted from the new counter: the counter of cycle 0 becomes the counter of the frame minus the number from step 2. It can be negative or wrap around, which does no harm in 32 bits. The frame gets its row and corrects the clock as above.
+
+Example with a period of 4122 ms: cycle 10 has lasted 2780 ms when a frame of station 2 with a new counter arrives, and D is 1545 ms. Its cycle began at t = 41,220 + 2780 - 1545 = 42,455, which is 10.3 cycles. It becomes cycle 11, and the row of the frame gets the time 11 · 4122 + 1545 = 46,887.
+
+No cycle number is left out or used twice, no frame is discarded, and the updates keep their borders. While the stations were off, the clock went on and calculated the updates without any station heard. Only `time_ms` gains less than one cycle at every jump.
+
+### Buttons
+
+The receiver shows the number of the next checkpoint. At the beginning of a walk it is checkpoint 1. The person needs four commands:
+
+| Command | When the person uses it | Row | Next checkpoint afterwards |
+|---|---|---|---|
+| next checkpoint | on reaching it | `point` with its number | the one after it |
+| same checkpoint, I walk on | on leaving a checkpoint after a pause there | `point` with the number of the latest press that counts | stays |
+| skip the next checkpoint | it cannot be reached | none: its number is missing in the file | the one after it |
+| undo | the latest press was a mistake | `undo` with the number of that press | the one after the latest press that still counts, or checkpoint 1 when none does |
+
+- A press **counts** until it is taken back. Every undo takes back the latest press that still counts, so several in a row take back several presses. Taking back the second press at a checkpoint leaves the first one.
+- After an undo, checkpoints skipped since the latest press that still counts have to be skipped again.
+- When no press counts, "same checkpoint" and "undo" do nothing and write no row. When there is no next checkpoint, "next" and "skip" do nothing, and the receiver says that the route is finished. The walk goes on until the person ends it.
+- The numbers of the presses that count therefore never go down. The receiver has to remember all of them, because the person may take back one after the other.
+- **Duty:** the receiver accepts these commands only after cycle 0 has begun, and shows that it has.
+- **Duty:** it shows what every press did: the checkpoint pressed, skipped or taken back, and the next one.
+- A checkpoint pressed three times or more means that the person stood there from the first press to the last.
+
+A press by mistake halfway to checkpoint 2, taken back and repeated in the right place:
+
+```csv undo
+0,point,1,0.0,0.0,,
+11200,point,2,20.0,0.0,,
+12900,undo,2,,,,
+20096,point,2,20.0,0.0,,
+```
+
+### When a row is written
+
+| Row | Written | In the flash memory (the file is synchronized) |
+|---|---|---|
+| the six lines of the header | when the person starts the walk | before cycle 0 begins. If it is not done in time, the cycle after that is cycle 0 |
+| `frame`, `point`, `undo` | when it happens | at the end of its update at the latest |
+| `live` | when the update has been calculated | at the end of the next update at the latest |
+| `end` | when the person ends the walk, after all other rows | at once |
+
+- **Duty:** every walk gets a new file with a new name. An existing recording is never overwritten. The names should show the order: `walk-001.csv`, `walk-002.csv`, ...
+- **Duty:** the receiver goes on receiving while it writes, synchronizes and calculates.
+- **Duty:** when the person ends the walk, the receiver finishes the calculation that is running and writes its `live` row. Then it writes `end`, with the time of the button, or the time of the latest row if that is larger. Only when `end` is in the flash memory does it say that the walk is saved. An update that is not over is not calculated; its frames stay in the file.
+- **Duty:** a walk ends at 86,400,000 ms at the latest. The receiver then ends it by itself, with an `end` row of this time.
+- If the person ends the walk before the first update is over, the receiver says that the walk is too short: the program refuses the file.
+
+### After a power cut in a walk
+
+A walk is over when the power is cut, because the clock of the receiver is lost. This is unlike a scan. **Duty:** after a power-up the receiver never goes on with the file of a walk and writes nothing into it. It keeps the file: everything up to the last synchronized row is good, and the program reads it.
+
+To walk on, the person starts a new walk with a new file. It begins with new particles and with checkpoint 1; they skip the checkpoints that are behind them. If the power was cut before the whole header was in the flash memory, the file holds nothing, and the program refuses it. The user leaves it out.
+
+### The refresh walk
+
+After the scan the site changes, and the receiver offset and the body loss of the person are not known. The refresh walk finds all this: shortly before the actual walk the person walks once along known lines across the area. The program corrects the map with that recording:
+
+```
+python -m lorasim field map example.json scan.csv --refresh walk-001.csv --out map.bin
+```
+
+The recording has the same form, and every duty above holds. What differs from the actual walk:
+
+| | Refresh walk | Actual walk |
+|---|---|---|
+| Purpose | corrects the map | shows the position; the program improves and checks it afterwards |
+| Route | lines over the whole area, `field route --lines` | any, `field route --points` |
+| Map | not needed. Without one the receiver takes the site id, the radio settings and the period from the plan, and the file has `#map,none` and no `live` rows | the latest one, with the site id, the radio settings, the period and F |
+| Read by | `field map --refresh` | `field walk` |
+
+- The refresh walk may also be recorded with an older map of the site. The program then ignores the live positions.
+- The same person carries the same receiver as on the actual walk, in front of the body and at the same height. They look where they walk: the program takes the direction of the line for the direction of the body.
+- The program uses the updates whose middle lies on the way between two checkpoints pressed one after the other and in which a station known from the scan was heard. Pauses at a checkpoint do not count. It needs at least 20 such updates.
+- The corrected map has a new map id, and bit 0 at offset 61 is 1. The receiver uses it like any other map.
+- An actual walk without a map is possible too: the receiver then shows no position, and `field walk` works out the route afterwards. The file must have the F of the map given to `field walk`.
+
+### What the program does with a walk
+
+**The known position.** Between two presses that count and follow each other in time, the position of the person is taken as follows:
+
+- both at the same checkpoint: the person stood there,
+- at a checkpoint and the one with the next number: the person walked the straight line between them at **even pace**,
+- anything else, e.g. because a checkpoint was skipped: unknown.
+
+Before the first press and after the last one it is unknown too. The program never guesses it. This is why the person must press on arriving, press again before walking on after a pause, walk straight, and not stop between two checkpoints.
+
+For every update the program takes the known position in its middle, (k + 0.5) · F · period, and compares with it the live position of that update and the corrected one. In the example the middle of update 7 is at 7.5 · 4122 = 30,915 ms. It lies between the presses at 29,453 ms (checkpoint 2, second press) and 36,816 ms (checkpoint 3). The share of the way is (30,915 - 29,453) / (36,816 - 29,453) = 1462 / 7363 = 0.1986, so the known position is x = 20 m, y = 0.1986 · 10 m = 1.986 m. The live position of this update stands in the row with the time 8 · 4122 = 32,976: it is 3.61 m away.
+
+**The corrected route.** `field walk` works out the route anew from the map and all `frame` rows, with the later frames helping the earlier positions. It uses neither the presses nor the live positions.
+
+**The end of a walk.** The walk has as many updates as fit whole before its `end`. Without an `end` it ends with the cycle of its last frame.
+
+**Faulty rows.** A row that breaks a rule is left out alone, and the others count. The program reports the name of the file, the number of the line and the reason. Each of these rows would be faulty in the example:
+
+| Row added to the example | Fault |
+|---|---|
+| `5000,frame,1,,,-60.0` | not seven columns |
+| `5000.5,frame,1,,,-60.0,9.5` | the time is not a whole number from 0 to 86,400,000 |
+| `5000,pause,,,,,` | an unknown event |
+| `9000,frame,5,,,-60.0,9.5` | the number is out of its range |
+| `36000,point,1000,20.0,10.0,,` | the number is out of its range |
+| `35000,frame,4,,,-200.5,9.5` | the RSSI is out of its range, or the SNR |
+| `35000,frame,4,20.0,5.0,-60.0,9.5` | a cell is filled that must be empty |
+| `36000,point,3,20.0,10.1,,` | the position is outside the area |
+| `5000,frame,1,,,-60.0,9.5` | a second frame of the station in the cycle |
+| `35000,live,4,18.0,3.0,,` | the time is not the end of an update |
+| `32976,live,4,18.0,3.0,,` | a second position of the update |
+| `36000,point,1,0.0,0.0,,` | a smaller number than an earlier press that counts |
+| `25000,point,2,19.0,0.0,,` | other coordinates than the press before at the same checkpoint |
+| `30000,undo,3,,,,` | the latest press before it that counts has another number, or there is none |
+| `36817,frame,1,,,-60.0,9.5` | later than the end |
+
+Also left out: every row below `end`, `live` rows in a file with `#map,none`, and a last line without a line end, because the battery was cut in it. Of two rows of which only one may stand there, the first line counts. Blank lines and a byte order mark are ignored, as in a scan.
+
+**Warnings.** The program reads the walk, but also reports a walk without an `end`, checkpoints not pressed between the first and the last pressed one, and in `field walk` a recording made with another map than the one given.
+
+**Refused as a whole:** a file that cannot be read, one of another kind, version or site, one whose header lacks a line or has a faulty one, and a walk without any good `frame` row, without a whole update, or without a frame in a whole update. The period must be the one of the map given to `field walk`, or for `field map --refresh` the one of the site; so must F, where `field map --refresh` accepts both the F of a map of the site and the one worked out from the period.
+
 ## Live position
 
 This section gives the whole calculation of the position on the receiver, from the frames to the coordinates. It needs `map.bin`, the RSSI of the frames, random numbers and a clock, nothing else: no compass, no step counter, no GPS and no start position.
@@ -345,25 +660,23 @@ An **update** covers F whole cycles in a row, F being the frames per update at o
 
 T = F · period / 1000 seconds.
 
-1. For the walk the receiver sets the radio as the map says, with the further settings listed in [The radio frame](#the-radio-frame). It follows the cycles of the stations as during a scan.
-2. It uses a frame when its checksum is right, its site id is the one of the map and its station number is 1 to 4.
+1. For the walk the receiver sets the radio as the map says, with the further settings listed in [The radio frame](#the-radio-frame). It numbers the cycles as described under [The clock of a walk](#the-clock-of-a-walk). Update k, from 0, covers the cycles k · F to (k + 1) · F - 1.
+2. It uses a frame when its checksum is right, its site id is the one of the map and its station number is 1 to 4. These are the frames with a row in `walk.csv`.
 3. For every station it takes the mean of the RSSI, in dBm, of the frames received in the update: their sum divided by the number received, not by F. The RSSI is the one the chip reports, as in `scan.csv`, without any correction. Example with F = 2: -60.0 and -61.0 give -60.5; with only -62.0 received it is -62.0.
 4. A station without any frame in the update is **not heard**. It gets no replacement value, neither the last RSSI nor a very low one.
 5. At the end of the F cycles, by the clock, the calculation below runs once and gives one position. It must be finished before the next update ends, and meanwhile the receiver keeps receiving the frames of the next one.
 
-**Duty:** every update stands for the time T, so none may be left out, also when no station was heard. When the cycles begin anew, e.g. because the cycle counter jumped, it does this:
+**Duty:** every update stands for the time T, so each is calculated exactly once and in order, also when no station was heard in it. The clock ends the updates, not the frames, so there is never an update to make up, and none is calculated for the time before cycle 0.
 
-1. It discards the frames already collected in the running update.
-2. The next update begins with the next whole cycle.
-3. For every whole T between the end of the last finished update and the beginning of that next one, it calculates one update without any station heard. A remainder shorter than T is ignored.
+That holds when the cycle counter jumps too, because the stations were switched off and on. The receiver then discards no frame and begins no new series of updates: the new cycles go on with the next cycle number of the walk, as described under [When the counter jumps](#when-the-counter-jumps), and the running update ends after its last cycle as always.
 
 The position belongs to the middle of the update. It is therefore T/2 old when the update ends.
 
 ### The start of a walk
 
-The receiver draws all particles anew at the start of every walk, as described under [Step 0](#step-0-new-particles). The first update is the first F whole cycles after that. If no station has been heard since the receiver was switched on, it listens for one whole cycle first and then goes by its own clock, as in a scan.
+The receiver draws all particles anew at the start of every walk, as described under [Step 0](#step-0-new-particles). The first update covers the cycles 0 to F - 1. Cycle 0 is the first whole cycle after a station was heard. Unlike a scan, a walk never starts by the clock of the receiver alone: until a station is heard, it waits.
 
-The particles start all over the area, so nobody has to say where the walk begins. It takes a while until they have found the person: the errors given below leave out the first 60 s. Before any station was heard the position is just about the middle of the area. **Duty:** the receiver shows no position before the first station was heard, and shows with every position how many stations were heard in the update. For both, only stations that are usable according to the map count: the calculation ignores the others.
+The particles start all over the area, so nobody has to say where the walk begins. It takes a while until they have found the person: the errors given below leave out the first 60 s. Before any station was heard the position is just about the middle of the area. **Duty:** the receiver shows no position before the end of the first update in which a station was heard, and shows with every position how many stations were heard in the update. For both, only stations that are usable according to the map count: the calculation ignores the others. If the first updates have none, they are calculated all the same.
 
 The person carries the same receiver as in the scan, in front of the body, at the same height, and looks where they walk. The calculation relies on it.
 
@@ -388,7 +701,7 @@ s is the number of a station, 1 to 4, and c that of a cell, from 0, as in the se
 | rssi[s][c] | from 128 | expected RSSI of station s in cell c, dBm: the i16 / 100 |
 | variance[s][c] | from 128 + 8 nx ny | its variance, dB²: the u16 / 100 |
 
-The program computes L, R, the RSSI and its variance from the scan. The receiver offset (now the mean 0 and the standard deviation 5 dB), the body loss (now 0 to 15 dB) and the leg (now 0.25 s for every metre of W + H, at most 120 s) are assumptions of the program. The receiver takes them from the map all the same and does not build them in: a later version of the program may write others.
+The program computes L, R, the RSSI and its variance from the scan. The leg (now 0.25 s for every metre of W + H, at most 120 s) is an assumption of the program. So are the receiver offset (now the mean 0 and the standard deviation 5 dB) and the body loss (now 0 to 15 dB) without a refresh walk; with one, the program finds both on that walk. The receiver takes them from the map all the same and does not build them in: a later version of the program may write others.
 
 ### Constants of the firmware
 
@@ -640,6 +953,8 @@ All of these are **(simulated)**: 12 simulated sites of 100 m x 100 m with a nod
 
 On 12 simulated sites of 200 m x 200 m, with the same grid and walks, it was 15.2 m with 2000 particles and 13.9 m with 5000. Both are means over 20 runs of every walk, each with other random numbers for the particles; chance still moves such a mean by about 0.3 m. Between 2500 and 10,000 cells there was no measurable difference.
 
+A refresh walk lowers the error: along lines 20 m apart, on 12 simulated sites of 100 m x 100 m with 2 walks of about 10 minutes each, the mean error was 7.7 m with 2000 particles.
+
 ### Worked example
 
 This example checks a port of the calculation without random numbers: **every `U()` is 0.5 and every `Z()` is 0.** It is one update of two particles, not the first one of a walk. The values are rounded to 4 decimals; a port with 32-bit floats should meet them within 0.001.
@@ -734,12 +1049,12 @@ A separate example for step 5, with five particles: the weights are 0.1, 1, 0, 0
 
 ## Left to the firmware
 
-- How the four stations keep their turns and share the cycle counter, also after one of them was switched off and on.
+- How the four stations keep their turns and share the cycle counter, also after one of them was switched off and on. The turn of a station must lie at a fixed place in the cycle that the receiver knows, because the receiver works out from it when a cycle began. The last turn should end well before the cycle does, e.g. 20 ms: if the clock of the receiver is ahead by more than that, the update is over before the frame has arrived, and the live position misses it.
 - How a station gets the site id, the radio settings, the period and its number, e.g. from a copy of the plan. When the site id changes, the stations need the new one.
 - The sync word of the radio, the same in all five devices.
-- The buttons and the screen: choosing the plan or the map, showing the node and the direction, starting, repeating and skipping a measurement, starting and ending a walk, drawing the position, warning about a weak battery of a station.
+- The buttons and the screen: choosing the plan or the map, showing the node and the direction, starting, repeating and skipping a measurement, choosing the route, starting and ending a walk, which button does what on a walk, ignoring the bouncing of a button, drawing the position, warning about a weak battery of a station.
 - The names and folders of the files, and the form of the file with the skip marks.
 - How the receiver keeps track of the complete measurements, as long as the result is the one under [Duties between measurements](#duties-between-measurements), e.g. by reading all recordings of the site at power-up into a table with one bit per node and direction. For the largest plan that table takes 20 kB.
 - The generator of the random numbers, and how the receiver goes on receiving frames during the calculation of the live position.
 - That the receiver and the computer never write to the disk at the same time, which would damage its file system.
-- What to do when the memory is full. A row takes about 20 bytes: the default site of 100 m x 100 m, 121 nodes with 5 frames per direction, gives a scan of about 220 kB.
+- What to do when the memory is full. A row takes about 20 bytes: the default site of 100 m x 100 m, 121 nodes with 5 frames per direction, gives a scan of about 220 kB. An hour of a walk with the default radio settings gives about 140 kB.

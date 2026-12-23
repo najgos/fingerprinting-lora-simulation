@@ -63,6 +63,9 @@ tracking), 1.09 with the whole walk; 2000 particles with 60 s gave 1.14 and fail
   the walk cannot tell it from the offset. `refresh.updates` counts updates in which a station usable in the map was heard.
 - `field walk` runs the receiver's model (`virtual_receiver.live_positions`) over the recorded RSSI and refuses the map when a position is not
   finite, as `simulate-live` does. The check sits in the command: the window (stage 4) needs it too.
+- Rules for the firmware (in the document): a frame one cycle off the receiver's clock corrects the clock, more than one is a counter jump; the
+  new cycle then gets floor(t / period) + 1. Cycle numbers never go down. A frame of an update already calculated is recorded, but not used
+  live. `point`, `undo` and `end` never get a smaller time than earlier rows. A live row is in flash by the end of the next update.
 - The one check against overwriting recordings is `outputs.device_kind`.
 - One reader for both commands: `walk_recordings.read_walk(path, site, device_map=None)` returns a `Walk` (per update RSSI, known position,
   direction, live position; nan = no value). On the way = `facing` is finite. Without a map the timing of the site counts, with one the map's.

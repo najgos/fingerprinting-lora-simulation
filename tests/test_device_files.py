@@ -8,13 +8,16 @@ from pathlib import Path
 import numpy as np
 import pytest
 
-from lorasim import live_position
-from lorasim.device_map import CELLS, PARTICLES, DeviceMap, make_device_map, parse_device_map
+from lorasim import live_position, recordings, routes
+from lorasim.device_map import CELLS, MIN_REFRESH_UPDATES, PARTICLES, DeviceMap, make_device_map, parse_device_map
 from lorasim.live_position import PARTICLE, LivePosition
 from lorasim.recordings import read_scan
+from lorasim.routes import make_route, read_route, save_route
 from lorasim.simulation import Settings
 from lorasim.sites import Site
-from lorasim.virtual_receiver import save_scan, simulate_scan
+from lorasim.virtual_receiver import save_scan, save_walk, simulate_scan, simulate_walk
+from lorasim.walk_recordings import read_walk
+from lorasim.walks import update_timing
 
 DOCUMENT = (Path(__file__).resolve().parent.parent / "docs" / "device-files.md").read_text(encoding="utf-8")
 EXAMPLE = Site("example", Settings(width_m=20.0, height_m=10.0, spacing_m=10.0), 2)
@@ -208,3 +211,132 @@ def test_the_worked_example_of_the_resampling():
 def test_the_memory():
     assert (PARTICLE.itemsize * PARTICLES, 2 * PARTICLES, 16 * CELLS) == (128_000, 4000, 80_000)
     assert [row[-1] for row in table("What | Bytes").values()] == ["128 kB", "4 kB", "80 kB", "212 kB"]
+
+
+def write(path, lines):
+    path.write_text("\n".join(lines) + "\n", encoding="ascii", newline="\n")
+    return path
+
+
+def walk_of(tmp_path, lines, site=EXAMPLE):
+    return read_walk(write(tmp_path / "walk.csv", lines), site)
+
+
+@pytest.fixture(scope="module")
+def example_route():
+    return make_route(EXAMPLE, [(0, 0), (20, 0), (20, 10)])
+
+
+def test_the_route(tmp_path, example_route):
+    save_route(EXAMPLE, example_route, tmp_path / "route.csv")
+    assert (tmp_path / "route.csv").read_bytes().decode("ascii").splitlines() == block("csv route")
+    read = read_route(write(tmp_path / "copy.csv", block("csv route")), EXAMPLE)
+    assert read.points.tolist() == [[0, 0], [20, 0], [20, 10]]
+    assert (routes.MAX_POINTS, routes.MIN_STEP_M) == (999, 1)
+    assert "There are 2 to 999." in DOCUMENT and "at least 1 m apart" in DOCUMENT
+
+
+def test_the_walk_is_what_the_virtual_receiver_writes(tmp_path, example_route):
+    """By the commands in the text. Other processors round other digits, so the map id and the positions are compared
+    only roughly: the seed gives the same particles everywhere."""
+    assert "simulate-walk example.json route.csv --map map.bin --walk 13 --out walk.csv" in DOCUMENT
+    save_scan(EXAMPLE, simulate_scan(EXAMPLE, Settings()), tmp_path / "scan.csv")
+    device_map = parse_device_map(make_device_map(EXAMPLE, read_scan(EXAMPLE, [tmp_path / "scan.csv"])))
+    save_walk(EXAMPLE, simulate_walk(EXAMPLE, example_route, Settings(), 13, device_map), tmp_path / "written.csv")
+    written, shown = (tmp_path / "written.csv").read_text(encoding="ascii").splitlines(), block("csv walk")
+    assert [line for line in written[:6] if line[:5] != "#map,"] == [line for line in shown[:6] if line[:5] != "#map,"]
+    assert re.fullmatch("#map,[0-9a-f]{8}", shown[2]) and len(written) == len(shown)
+    for ours, theirs in zip(written[6:], shown[6:], strict=True):
+        ours, theirs = ours.split(","), theirs.split(",")
+        assert ours[:3] == theirs[:3]
+        assert [bool(cell) for cell in ours] == [bool(cell) for cell in theirs]
+        # One step of the RSSI; a rounding can change which particles are copied, and then the mean of all a little.
+        near = 2.0 if ours[1] == "live" else 0.5
+        assert [float(c) for c in ours[3:] if c] == pytest.approx([float(c) for c in theirs[3:] if c], abs=near)
+
+
+def test_the_walk_fits_together(tmp_path):
+    walk = walk_of(tmp_path, block("csv walk"))
+    assert walk.warnings == [] and walk.points_pressed == [1, 2, 3]
+    assert walk.duration_s == 36.816 and walk.rssi.shape == (8, 4)  # 36816 / 4122 = 8.93 cycles
+    assert np.isfinite(walk.rssi).all() and np.isfinite(walk.live).all() and np.isfinite(walk.known).all()
+    rows = [row.split(",") for row in block("csv walk")[6:]]
+    assert {row[1] for row in rows} == {"frame", "point", "live", "end"}
+    assert [int(row[0]) for row in rows] == sorted(int(row[0]) for row in rows)
+    # Every cycle has the stations in their turns, at the places given in the text.
+    assert "515, 1545, 2576 and 3606 ms after the cycle began" in DOCUMENT
+    assert [(int(row[0]), row[2]) for row in rows if row[1] == "frame"] == [
+        (4122 * cycle + place, station) for cycle in range(9)
+        for place, station in ((515, "1"), (1545, "2"), (2576, "3"), (3606, "4"))]
+    assert [(row[0], row[2]) for row in rows if row[1] == "live"] == [(str(4122 * k), "4") for k in range(1, 9)]
+
+
+def test_the_known_position_worked_out_in_the_text(tmp_path):
+    """Middle of update 7: 1462 of the 7363 ms between the presses at 29,453 and 36,816 ms, on 10 m along y."""
+    walk = walk_of(tmp_path, block("csv walk"))
+    assert "= 1462 / 7363 = 0.1986, so the known position is x = 20 m, y = 0.1986 · 10 m = 1.986 m" in DOCUMENT
+    assert [press[:2] for press in walk.presses[-2:]] == [(29453, 2), (36816, 3)]
+    assert walk.time_s[7] == pytest.approx(30.915) and "7.5 · 4122 = 30,915 ms" in DOCUMENT
+    assert walk.known[7].tolist() == pytest.approx([20, 1.986], abs=5e-4)
+    assert walk.known[5].tolist() == [20, 0]  # 22.671 s, in the pause at checkpoint 2
+    assert math.dist(walk.live[7], walk.known[7]) == pytest.approx(3.61, abs=0.005) and "it is 3.61 m away" in DOCUMENT
+
+
+def test_the_undo(tmp_path):
+    lines = block("csv walk")
+    walk = walk_of(tmp_path, [*lines[:6], *block("csv undo"), *(row for row in lines[6:] if ",point," not in row)])
+    assert walk.warnings == [] and [press[:2] for press in walk.presses] == [(0, 1), (20096, 2)]
+
+
+def test_every_faulty_row_of_the_table_is_left_out(tmp_path):
+    lines, words = block("csv walk"), []
+    for row in table("Row added to the example"):
+        walk = walk_of(tmp_path, [*lines[:-1], row.strip("`"), lines[-1]])
+        (warning,) = walk.warnings
+        assert warning.startswith(f"walk.csv, line {len(lines)}: ") and warning.endswith("; left out"), row
+        words.append(warning.split(": ", 1)[1].removesuffix("; left out"))
+    for word, reason in zip(("6 columns", "time_ms must be", "unknown event",
+                             "station must be a whole number from 1 to 4",
+                             "checkpoint must be a whole number from 1 to 999",
+                             "RSSI must be a number from -200 to 20", "frame with a position", "y_m must be",
+                             "a second frame of station 1 in the cycle",
+                             "at another time than the end of an update", "a second live position of the update",
+                             "checkpoint 1 pressed after checkpoint 2", "checkpoint 2 at another place",
+                             "undo of checkpoint 3", "later than the end of the walk"), words, strict=True):
+        assert word in reason
+    # What the text below the table adds.
+    below = walk_of(tmp_path, [*lines, "36816,frame,1,,,-60.0,9.5"])
+    assert below.warnings == [f"walk.csv, line {len(lines) + 1}: below the end of the walk; left out"]
+    assert len(walk_of(tmp_path, [*lines[:2], "#map,none", *lines[3:]]).warnings) == 8
+
+
+def test_the_ranges_of_a_walk():
+    assert f"0 to {routes.MAX_WALK_MS:,} (24 hours)" in DOCUMENT and routes.MAX_WALK_MS == 24 * 3600 * 1000
+    rows = table("Event")
+    assert recordings.RSSI_RANGE_DBM == (-200, 20) and recordings.SNR_RANGE_DB == (-50, 50)
+    assert rows["`frame`"][:3] == ["station, 1 to 4", "empty", "RSSI, -200 to 20, and SNR, -50 to 50"]
+    assert rows["`point`"][0] == f"checkpoint, 1 to {routes.MAX_POINTS}"
+    assert f"at least {MIN_REFRESH_UPDATES} such updates" in DOCUMENT
+
+
+# Gap after a frame of 41.216 ms, with 4 frames in a cycle.
+@pytest.mark.parametrize(("period", "gap_ms"), [(1000, 208.784), (800, 158.784), (445, 69.859)])
+def test_the_frames_per_update_without_a_map(tmp_path, period, gap_ms):
+    rows = table("Period, ms")
+    assert list(rows) == ["4122", "1000", "800", "445"] and rows["4122"][1] == "1" == block("csv walk")[4][-1]
+    site = Site("example", Settings(width_m=20.0, height_m=10.0, spacing_m=10.0, gap_ms=gap_ms,
+                                    sub_band="869.4-869.65"), 2)
+    assert site.period_ms == period
+    frames = int(rows[str(period)][1])
+    lines = ["#lorasim-walk,1", f"#site,{site.id}", "#map,none", f"#period,{period}", f"#update,{frames}",
+             block("csv walk")[5], "515,frame,1,,,-60.0,9.5", "9000,end,,,,,"]
+    assert walk_of(tmp_path, lines, site).frames == frames
+    # The one case of the table in which a map holds another number: the text says that one more or less is possible.
+    assert update_timing(site.settings)[1] == {1000: 2, 800: 2, 445: 5}[period]
+
+
+def test_a_jump_of_the_counter_worked_out_in_the_text():
+    period, cycle, lasted, turn = 4122, 10, 2780, 1545
+    began = cycle * period + lasted - turn
+    assert began == 42455 and "= 42,455, which is 10.3 cycles. It becomes cycle 11" in DOCUMENT
+    assert (began // period + 1) * period + turn == 46887 and "11 · 4122 + 1545 = 46,887" in DOCUMENT
