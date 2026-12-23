@@ -7,7 +7,7 @@ import numpy as np
 import pytest
 
 from lorasim import Cancelled, Settings, free_space_loss_db, preset_settings, reported_rssi, simulate, station_shadows
-from lorasim.walks import STRAY_M, _stray, check_walks, simulate_walks, update_timing
+from lorasim.walks import STRAY_M, _Receiver, _stray, _world, check_walks, simulate_walks, update_timing
 
 NOISE_125_6 = -174 + 10 * math.log10(125e3) + 6
 CORNERS = ((0.0, 0.0), (100.0, 0.0), (0.0, 100.0), (100.0, 100.0))
@@ -260,3 +260,16 @@ def test_refusal_names_a_gap_that_is_enough():
 def test_power_too_large_to_compute_is_refused():
     with pytest.raises(ValueError, match="drift_sigma_db"):
         simulate_walks(free_space(drift_sigma_db=1.7e308, track_walks=1))
+
+
+def test_a_frame_of_one_station_is_the_one_among_those_of_all():
+    """Computed alone, to save time, a frame has the same random numbers and power, whatever the others are."""
+    s = preset_settings("realistic")
+    rng = np.random.default_rng(1)
+    x, y, facing = rng.uniform(0, 100, (3, 5000))
+    stays, senders = rng.random(5000) < 0.3, rng.integers(0, 4, 5000)
+    since_scan, drift = _world(s, np.random.default_rng([1, 6]))
+    every, one = (_Receiver(s, np.random.default_rng(2)).frames(x, y, facing, stays, [*since_scan, drift], *chosen)
+                  for chosen in ((), (senders,)))
+    for values, single in zip(every, one, strict=True):
+        assert single.shape == (5000, 1) and np.array_equal(single[:, 0], values[np.arange(5000), senders])

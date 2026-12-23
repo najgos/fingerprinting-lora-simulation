@@ -15,8 +15,9 @@ from lorasim.device_map import (
     map_warnings,
     parse_device_map,
     read_device_map,
-    refresh_updates,
+    refresh_walk,
 )
+from lorasim.radiomap import RadioMap
 from lorasim.recordings import read_scan
 from lorasim.routes import make_route
 from lorasim.simulation import Settings, preset_settings
@@ -250,10 +251,15 @@ def lines(site, offset=0.0, body_loss=0.0, rows=(10.0, 30.0, 50.0), step_m=2.0, 
                 live=np.full(known.shape, np.nan), known=known, facing=facing)
 
 
+def corrected(site, scan, walk):
+    """The bytes of the map corrected by the whole ``walk``."""
+    return make_device_map(site, scan, refresh_walk(scan, walk))
+
+
 def test_a_refresh_walk_gives_the_offset_and_the_body_loss(tmp_path):
     scan = scan_of(tmp_path, LARGE, preset_settings("free-space"))
     before = parse_device_map(make_device_map(LARGE, scan))
-    raw = make_device_map(LARGE, scan, lines(LARGE, offset=8.0, body_loss=10.0))
+    raw = corrected(LARGE, scan, lines(LARGE, offset=8.0, body_loss=10.0))
     m = parse_device_map(raw)
     assert m.refreshed and raw[61] == 1 and m.id != before.id and raw[:61] == make_device_map(LARGE, scan)[:61]
     # The scan had no body: 8 dB more and 10 dB behind the body are 3 dB more on average and 5 dB either way.
@@ -267,14 +273,16 @@ def test_a_refresh_walk_gives_the_offset_and_the_body_loss(tmp_path):
     walk.facing[7], walk.known[7] = np.nan, np.nan
     walk.rssi[[3, 7]] += 40
     walk.rssi[11], walk.rssi[12, :3] = np.nan, np.nan
-    assert np.flatnonzero(~refresh_updates(scan, walk)).tolist() == [3, 7, 11]
-    assert parse_device_map(make_device_map(LARGE, scan, walk)).offset_db == pytest.approx(3, abs=0.3)
+    used = refresh_walk(scan, walk)
+    assert np.array_equal(np.column_stack([used.x, used.y]), np.delete(walk.known, [3, 7, 11], axis=0))
+    assert np.array_equal(used.rssi, np.delete(walk.rssi, [3, 7, 11], axis=0), equal_nan=True)
+    assert parse_device_map(corrected(LARGE, scan, walk)).offset_db == pytest.approx(3, abs=0.3)
 
 
 def test_a_refresh_walk_corrects_the_map_where_the_site_changed(tmp_path):
     scan = scan_of(tmp_path, LARGE, preset_settings("free-space"))
     changed = lines(LARGE, change=lambda x, y: np.where(x > 60, -8.0, 0.0)[:, None] * [1, 0, 0, 0])
-    same, m = (parse_device_map(make_device_map(LARGE, scan, walk)) for walk in (lines(LARGE), changed))
+    same, m = (parse_device_map(corrected(LARGE, scan, walk)) for walk in (lines(LARGE), changed))
     x, y = np.linspace(0, 100, m.rssi.shape[2]), np.linspace(0, 60, m.rssi.shape[1])
     near = (np.abs(y - 30) < 20) & (np.abs(y - 20) > 6) & (np.abs(y - 40) > 6)  # less is corrected between the lines
     change = (m.rssi - same.rssi)[:, near]
@@ -288,13 +296,13 @@ def test_the_uncertainty_of_few_nodes_stays_after_a_refresh_walk(tmp_path):
     something about its surroundings only."""
     heard = {1: NODES_LARGE, 2: range(1, 10), 3: range(1, 11), 4: NODES_LARGE}
     scan = scan_of(tmp_path, LARGE, preset_settings("free-space"), lambda n, d, s: s == 0 or n in heard[s])
-    m = parse_device_map(make_device_map(LARGE, scan, lines(LARGE, rows=(10.0,))))
+    m = parse_device_map(corrected(LARGE, scan, lines(LARGE, rows=(10.0,))))
     far = np.linspace(0, 60, m.rssi.shape[1]) > 50
     assert m.refreshed and m.variance[1][far].mean() > 4 and m.variance[[0, 2, 3]][:, far].max() < 0.5
     assert m.variance[1][~far].min() < 1  # seen by the walk
     # The walk does see how much the terrain varies, but the noise of a particle holds a share of the assumed one.
-    whole = parse_device_map(make_device_map(LARGE, scan_of(tmp_path, LARGE, preset_settings("free-space")),
-                                             lines(LARGE, rows=(10.0,))))
+    whole = parse_device_map(corrected(LARGE, scan_of(tmp_path, LARGE, preset_settings("free-space")),
+                                       lines(LARGE, rows=(10.0,))))
     assert m.noise_db2 >= whole.noise_db2
 
 
@@ -308,7 +316,7 @@ def test_partial_nodes_stay_uncertain_after_a_refresh_walk(tmp_path):
 
     def beside(directions):
         scan = scan_of(tmp_path, site, world, lambda n, d, s: n not in row or d in directions)
-        m = parse_device_map(make_device_map(site, scan, walk))
+        m = parse_device_map(corrected(site, scan, walk))
         y = np.linspace(0, 60, m.rssi.shape[1])
         assert m.refreshed
         return m.variance[:, y > 58].mean() / m.variance[:, np.abs(y - 40) < 2].mean()
@@ -326,26 +334,43 @@ def test_the_noise_of_the_frames_stays_after_a_refresh_walk(tmp_path):
             row[4] = str(float(row[4]) + (3 if row[3] == "1" else -3))
     save_scan(LARGE, [",".join(row) for row in rows], tmp_path / "loud.csv")
     quiet, loud = (read_scan(LARGE, [tmp_path / name]) for name in ("scan.csv", "loud.csv"))
-    assert parse_device_map(make_device_map(LARGE, loud, lines(LARGE))).noise_db2 == pytest.approx(9, abs=0.5)
+    assert parse_device_map(corrected(LARGE, loud, lines(LARGE))).noise_db2 == pytest.approx(9, abs=0.5)
     # A walk with more noise than the scan counts too: 4 dB up and down in turn are 16 dB2.
     noisy = lines(LARGE)
     noisy.rssi[:] += 4 * np.random.default_rng(1).choice([-1, 1], noisy.rssi.shape)
-    assert parse_device_map(make_device_map(LARGE, quiet, lines(LARGE))).noise_db2 == 1
-    assert parse_device_map(make_device_map(LARGE, loud, noisy)).noise_db2 == pytest.approx(16, abs=3)
+    assert parse_device_map(corrected(LARGE, quiet, lines(LARGE))).noise_db2 == 1
+    assert parse_device_map(corrected(LARGE, loud, noisy)).noise_db2 == pytest.approx(16, abs=3)
+
+
+def test_the_noise_of_a_corrected_map_worked_out_by_hand(tmp_path, monkeypatch):
+    """9 nodes heard every station, so its terrain is taken as 16 dB2. The refresh walk is made to find 20 dB2 of change
+    and a noise of 3 dB2, more than the frames of the scan show, and the map errors to reach 50 m."""
+    def found(radio_map, *_):
+        radio_map.correlation_m, radio_map.change_db2, radio_map.noise_db2 = 50.0, 20.0, 3.0
+        radio_map.offset_db, radio_map.offset_sd_db = 2.0, 0.4
+        radio_map.body_loss_db, radio_map.body_loss_sd_db = 5.0, 0.5
+
+    monkeypatch.setattr(RadioMap, "refresh", found)
+    scan = scan_of(tmp_path, LARGE, preset_settings("free-space"), lambda n, d, s: s == 0 or n < 10)
+    m = parse_device_map(corrected(LARGE, scan, lines(LARGE)))
+    # The particle is 1 m from the person: 3 + 2 (16 + 20) (1 - exp(-1 / 50)) = 3 + 72 x 0.0198013.
+    assert m.correlation_m == 50 and m.noise_db2 == pytest.approx(4.42569, abs=1e-4)
+    # 0.4 dB of the walk and 0.3 dB for the next one; 1 dB of the body loss, as the walk is not less sure.
+    assert (m.offset_db, m.offset_sd_db) == pytest.approx((2, 0.5)) and m.body_loss_db == (5, 1)
 
 
 def test_stations_missing_in_the_scan_or_on_the_refresh_walk(tmp_path):
     scan = scan_of(tmp_path, LARGE, preset_settings("free-space"), lambda n, d, s: s != 3)
     walk = lines(LARGE, change=lambda x, y: np.where(x > 60, -8.0, 0.0)[:, None])
-    heard = parse_device_map(make_device_map(LARGE, scan, walk))
+    heard = parse_device_map(corrected(LARGE, scan, walk))
     # Station 3 stays unusable although the walk heard it, and an update with nothing else does not count.
     assert heard.usable.tolist() == [True, True, False, True]
     assert not heard.rssi[2].any() and not heard.variance[2].any()
     walk.rssi[5:15, [0, 1, 3]] = np.nan
-    assert refresh_updates(scan, walk).sum() == len(walk.rssi) - 10
+    assert len(refresh_walk(scan, walk).rssi) == len(walk.rssi) - 10
     # Station 4 not heard on the walk: the change of the site is unknown there, not absent.
     walk.rssi[:, 3] = np.nan
-    unseen = parse_device_map(make_device_map(LARGE, scan, walk))
+    unseen = parse_device_map(corrected(LARGE, scan, walk))
     assert unseen.usable[3] and unseen.variance[3].min() > heard.variance[3].max()
 
 
@@ -353,7 +378,7 @@ def test_a_body_loss_that_the_walk_cannot_show_stays_uncertain(tmp_path):
     """Only station 1 is there, and the person walks straight away from it: nothing tells the body from the offset."""
     scan = scan_of(tmp_path, LARGE, preset_settings("free-space"), lambda n, d, s: s < 2)
     walk = lines(LARGE, body_loss=10.0, rows=(0.0,))
-    m = parse_device_map(make_device_map(LARGE, scan, walk))
+    m = parse_device_map(corrected(LARGE, scan, walk))
     assert m.body_loss_db[1] > 10 and m.offset_sd_db > 5
 
 
@@ -361,7 +386,10 @@ def test_a_refresh_walk_that_is_too_short_is_refused(tmp_path):
     scan = scan_of(tmp_path, LARGE, preset_settings("free-space"))
     walk = lines(LARGE)
     walk.facing[20:] = np.nan
-    assert parse_device_map(make_device_map(LARGE, scan, walk)).refreshed
+    assert parse_device_map(corrected(LARGE, scan, walk)).refreshed
     walk.facing[19] = np.nan
     with pytest.raises(ValueError, match="the refresh walk has 19 updates on the way .*; 20 are needed"):
-        make_device_map(LARGE, scan, walk)
+        refresh_walk(scan, walk)
+    walk.facing[1:] = np.nan
+    with pytest.raises(ValueError, match="the refresh walk has 1 update on the way"):
+        refresh_walk(scan, walk)

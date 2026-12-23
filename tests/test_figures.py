@@ -550,9 +550,39 @@ def test_walk_figure():
                                                                   "checkpoints pressed", "stations"]
 
 
+@pytest.mark.parametrize("beside", [(3.0, 5.0), (3.0, 1.5), (-3.0, 5.0), (0.0, 0.0)])
+def test_a_checkpoint_near_a_station_leaves_its_name_free(beside):
+    site, device_map, result = walk_result()
+    device_map.stations[:] += 50, 30  # away from the edges
+    x, y = device_map.stations[0] + beside
+    result.walk.presses[:] = [Press(0, 1, x, y), Press(60_000, 2, x + 40, y)]
+    fig = figure_walk(site, device_map, result)
+    agg = FigureCanvasAgg(fig)
+    agg.draw()
+    ax = fig.axes[0]
+    name, number = (next(t for t in ax.texts if t.get_text() == text).get_window_extent() for text in ("s1", "1"))
+    assert not name.overlaps(number)
+    px, py = ax.transData.transform((x, y))
+    assert not name.padded(4).contains(px, py)
+
+
+def test_a_wrapped_title_has_a_margin():
+    shown = walk_result(30.0, 150.0)
+    presses = shown[2].walk.presses
+    presses[:] = [press._replace(number=press.number + 100 + 38 * (i > 1)) for i, press in enumerate(presses)]
+    for draw in (figure_walk, figure_walk_errors):
+        fig = draw(*shown)
+        agg = FigureCanvasAgg(fig)
+        agg.draw()
+        box = fig._suptitle.get_window_extent(agg.get_renderer())
+        assert 0.8 * fig.bbox.width < box.width < 0.97 * fig.bbox.width
+
+
 def test_walk_errors_figure():
     fig = figure_walk_errors(*walk_result())
     ax = fig.axes[0]
+    # The grey of the first minute shows through the hatching of the updates without a known position.
+    assert ax.collections[0].get_hatch() and not ax.collections[0].get_facecolor().size
     drawn = {ln.get_gid(): ln for ln in ax.get_lines()}
     expected = np.where((np.arange(40) < 10) | (np.arange(40) >= 20), 3.0, np.nan)
     assert np.allclose(drawn["live"].get_ydata(), expected, equal_nan=True)

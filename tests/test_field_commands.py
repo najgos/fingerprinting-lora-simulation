@@ -96,6 +96,22 @@ def test_the_help_of_new_gives_the_smallest_payload(capsys):
     assert "payload in bytes, 10-255" in " ".join(capsys.readouterr().out.split())
 
 
+def test_the_help_says_what_an_option_does_not_do(capsys):
+    for command, words in (("simulate-walk", "no effect on a walk"), ("simulate-live", "no effect on a walk"),
+                           ("scan", "but not those of the receiver"), ("map", "but not those of the receiver")):
+        with pytest.raises(SystemExit):
+            main(["field", command, "--help"])
+        assert words in " ".join(capsys.readouterr().out.split())
+
+
+def test_the_measuring_time_is_in_minutes_up_to_two_hours(tmp_path, capsys):
+    # 15 nodes x 4 directions x 4.1216 s for a frame: 20 of them take 82.4 min, 30 take 2.06 h.
+    for frames, words in ((20, "82.4 min"), (30, "2.1 h")):
+        text = good(capsys, "new", tmp_path / f"{frames}.json", "--name", "Test", "--width", "20", "--height", "10",
+                    "--spacing", "5", "--frames-per-direction", frames)
+        assert f"Measuring time:  {words}, without" in text
+
+
 def test_an_input_is_never_overwritten(site, tmp_path, capsys, monkeypatch):
     scan = recording(tmp_path / "scan.csv", site_id(capsys, site))
     os.link(scan, tmp_path / "link.csv")
@@ -275,6 +291,8 @@ def test_refresh_walks_that_are_refused(refresh, tmp_path, capsys):
     assert "is not a walk" in refused(capsys, "map", site, scan, "--refresh", scan, *options)
     assert "missing.csv" in refused(capsys, "map", site, scan, "--refresh", tmp_path / "missing.csv", *options)
     assert "a file this command reads" in refused(capsys, "map", site, scan, "--refresh", walk, "--out", walk)
+    assert "--refresh is given 2 times" in refused(capsys, "map", site, scan, "--refresh", few, "--refresh", walk,
+                                                  *options)
     picture = tmp_path / "map_rssi.png"
     picture.write_bytes(walk.read_bytes())
     assert "a file this command reads" in refused(capsys, "map", site, scan, "--refresh", picture, "--out", out,
@@ -282,6 +300,21 @@ def test_refresh_walks_that_are_refused(refresh, tmp_path, capsys):
     picture.unlink()
     few.unlink()
     assert {path: path.read_bytes() for path in tmp_path.iterdir()} == before
+
+
+def test_a_scan_and_a_refresh_walk_of_the_same_name(refresh, tmp_path, capsys):
+    site, scan, walk = refresh
+    (tmp_path / "walks").mkdir()
+    same = tmp_path / "walks" / scan.name
+    same.write_text(walk.read_text(encoding="ascii") + "9,frame,1,,,-60,1\n", encoding="ascii", newline="\n")
+    scan.write_text(scan.read_text(encoding="ascii") + "1,1,0,0,,\n", encoding="ascii", newline="\n")
+    warnings = json.loads(good(capsys, "map", site, scan, "--refresh", same, "--out", tmp_path / "map.bin",
+                               "--json"))["warnings"]
+    assert [text.split(", line")[0] for text in warnings] == [str(scan), str(same)]
+    same = same.rename(tmp_path / "walks" / "refresh.csv")
+    warnings = json.loads(good(capsys, "map", site, scan, "--refresh", same, "--out", tmp_path / "map.bin",
+                               "--json"))["warnings"]
+    assert [text.split(", line")[0] for text in warnings] == ["large.csv", "refresh.csv"]
 
 
 def test_a_map_replaces_only_a_map(site, tmp_path, capsys):
@@ -672,4 +705,5 @@ def test_a_long_walk_says_how_far_it_is(site, small_map, tmp_path, capsys, monke
     assert main(["field", "walk", str(site), str(small_map), str(walk), "--json"]) == 0
     captured = capsys.readouterr()
     assert json.loads(captured.out)["updates"] == 20
-    assert captured.err.splitlines()[-1] == "corrected route: 20 of 20 updates"
+    said = captured.err.splitlines()
+    assert said[0] == "map check: 1 of 20 updates" and said[-1] == "corrected route: 20 of 20 updates"

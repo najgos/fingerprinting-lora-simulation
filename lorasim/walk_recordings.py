@@ -13,18 +13,26 @@ e.g. where a checkpoint was not pressed, it is unknown.
 """
 import itertools
 import math
-import os
 import re
 from dataclasses import dataclass, field
 from typing import NamedTuple
 
 import numpy as np
 
-from lorasim.recordings import RSSI_RANGE_DBM, SNR_RANGE_DB, _level, _shown, _whole, read_recording
+from lorasim.recordings import (
+    RSSI_RANGE_DBM,
+    SNR_RANGE_DB,
+    _cells,
+    _level,
+    _shown,
+    _whole,
+    names_for_warnings,
+    read_recording,
+)
 from lorasim.reports import nodes_text
 from lorasim.routes import MAX_POINTS, MAX_WALK_MS
 from lorasim.simulation import N_STATIONS
-from lorasim.walks import UPDATE_S, update_timing
+from lorasim.walks import UPDATE_S
 
 WALK_HEADER = "time_ms,event,number,x_m,y_m,rssi_dbm,snr_db"
 _HEADER_LINES = (  # after the first two: what the line must be, and how a message calls it
@@ -96,13 +104,14 @@ class _Row(NamedTuple):
     values: tuple = ()  # RSSI and SNR of a frame, x and y of a press or a live position
 
 
-def read_walk(path, site, device_map=None):
+def read_walk(path, site, device_map=None, beside=()):
     """The :class:`Walk` in the file at ``path``, recorded at the ``site``.
 
     Its timing must be that of the ``device_map`` (:class:`~lorasim.device_map.DeviceMap`), or without one that of the
-    site, as for a refresh walk. ValueError, naming the file, for one that is refused.
+    site, as for a refresh walk. ``beside`` as in :func:`~lorasim.recordings.read_scan`. ValueError, naming the file,
+    for one that is refused.
     """
-    shown, name = repr(str(path)), os.path.basename(path)
+    shown, [name] = repr(str(path)), names_for_warnings([path], beside)
     lines, cut = read_recording(path, "walk", site)
     faults = {}  # number of a line that is left out -> why
     if cut and lines:
@@ -116,13 +125,15 @@ def read_walk(path, site, device_map=None):
             rows.append(_Row(number, *_parse_row(line, site)))
         except ValueError as exc:
             faults[number] = str(exc)
+    del lines  # a walk of 24 hours can have a million
     end = next((row for row in rows if row.event == "end"), None)
     if end is not None:
         rows = _until(end, rows, faults)
     update_ms = frames * period_ms
-    received = _frames(rows, period_ms, faults)
     live = _live(rows, update_ms, map_id, faults)
     presses = _presses(rows, faults)
+    received = _frames(rows, period_ms, faults)
+    del rows
     if not received:
         raise ValueError(_with_first("no frame", shown, faults))
     # Without an end the walk ends with the cycle of its last frame.
@@ -185,7 +196,7 @@ def _check_timing(period_ms, frames, site, device_map, shown):
     else:
         # A receiver without a map works the frames out from the period, which is rounded: one more or less.
         owner, period = "the site", site.period_ms
-        allowed = sorted({update_timing(site.settings)[1], max(1, round(1000.0 * UPDATE_S / period))})
+        allowed = sorted({site.frames_per_update, max(1, round(1000.0 * UPDATE_S / period))})
     if period_ms != period:
         raise ValueError(f"the walk {shown} has another period than {owner}: {period_ms} ms instead of {period} ms")
     if frames not in allowed:
@@ -196,9 +207,7 @@ def _check_timing(period_ms, frames, site, device_map, shown):
 def _parse_row(line, site):
     """``(time in ms, event, number, values)`` as in :class:`_Row`; ValueError with the reason if the line alone
     breaks a rule."""
-    cells = line.split(b",")
-    if len(cells) != 7:
-        raise ValueError(f"{len(cells)} column{'s' if len(cells) != 1 else ''} instead of 7")
+    cells = _cells(line, 7)
     time_ms, event, number, position, levels = cells[0], cells[1], cells[2], cells[3:5], cells[5:]
     time_ms = _whole(time_ms, "time_ms", 0, MAX_WALK_MS)
     if event not in (b"frame", b"point", b"live", b"undo", b"end"):

@@ -12,6 +12,10 @@ import shutil
 from lorasim.arguments import UsageError
 from lorasim.reports import os_error_text
 
+# For the help of the options that name such files.
+EXISTING_FILE = "an existing file is overwritten, but not one of the receiver"
+EXISTING_FILES = "existing files are overwritten, but not those of the receiver"
+
 
 def check_output_file(path, what, replaces=None):
     """Refuse, before a long run, a file that cannot be written: an empty path, a folder, a file in a missing folder,

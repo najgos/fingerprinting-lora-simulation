@@ -59,6 +59,11 @@ def nodes_text(numbers, what="node"):
     return f"{what}{'s' if len(numbers) != 1 else ''} {text}" + (f" and {more} more" if more > 0 else "")
 
 
+def updates_text(n):
+    """``"1 update"`` or ``"20 updates"``."""
+    return f"{n} update{'s' if n != 1 else ''}"
+
+
 def duration_text(seconds):
     """Minutes, or hours from 2 hours on."""
     return f"{seconds / 3600:.1f} h" if seconds >= 7200 else f"{seconds / 60:.1f} min"
@@ -144,14 +149,12 @@ def plan_report(site):
 def format_plan(site, report):
     """Readable text with units for the values of :func:`plan_report`; warnings on 'warning:' lines."""
     s = site.settings
-    seconds = report["measuring_time_s"]
-    time = f"{seconds / 3600:.1f} h" if seconds >= 3600 else f"{seconds / 60:.1f} min"
     return "\n".join([
         f"Site:            {site.name} (id {report['site']}), {s.width_m:g} m x {s.height_m:g} m",
         f"Nodes:           {report['nodes']}, at most {s.spacing_m:g} m apart",
         f"Frames:          {report['frames_per_direction']} per station in each of the 4 directions, one every "
         f"{site.frame_s:.2f} s",
-        f"Measuring time:  {time}, without walking and turning",
+        f"Measuring time:  {duration_text(report['measuring_time_s'])}, without walking and turning",
         *(f"warning: {text}" for text in report["warnings"]),
     ])
 
@@ -243,11 +246,11 @@ def format_walk(site, report, result):
         f"Site:            {site.name} (id {report['site']})",
         f"Map:             id {report['map']}",
         f"Recorded with:   {recorded_with}",
-        f"Walk:            {duration_text(report['duration_s'])}, {_updates(updates)}, one every "
+        f"Walk:            {duration_text(report['duration_s'])}, {updates_text(updates)}, one every "
         f"{report['interval_s']:.2f} s",
         f"Pressed:         {nodes_text(pressed, 'checkpoint') if pressed else 'no checkpoint'}",
-        f"Known route:     known in {known.sum()} of {_updates(updates)}, from the presses: straight and at even pace "
-        "from one checkpoint to the next",
+        f"Known route:     known in {known.sum()} of {updates_text(updates)}, from the presses: straight and at even "
+        "pace from one checkpoint to the next",
         f"Live route:      {_error_text(result, 'live')}",
         f"Corrected route: {_error_text(result, 'corrected')}",
         "The live route is what the receiver showed. The corrected route is computed now, from this map and the frames "
@@ -256,7 +259,7 @@ def format_walk(site, report, result):
     if report["updates_compared"]:
         lines.append("The error is the distance to the known position at the same time, the middle of an update.")
         unknown = int((result.late & ~known).sum())
-        early = _updates(int((~result.late).sum()))
+        early = updates_text(int((~result.late).sum()))
         left_out = [f"{early} in the first {SKIPPED_S:g} s, while the person is being found"]
         left_out += [f"{unknown} later, where the known position is missing"] if unknown else []
         lines.append(f"Not compared:    {'; '.join(left_out)}")
@@ -270,15 +273,11 @@ def format_walk(site, report, result):
     return "\n".join(lines)
 
 
-def _updates(n):
-    return f"{n} update{'s' if n != 1 else ''}"
-
-
 def _error_text(result, route):
     """The errors of the ``route`` (as in :meth:`~lorasim.corrected_route.WalkResult.errors`), or why there are none."""
     compared, mean, p90 = result.errors(route)
     if compared:
-        return f"mean error {mean:.2f} m, 90th percentile {p90:.2f} m, over {_updates(compared)}"
+        return f"mean error {mean:.2f} m, 90th percentile {p90:.2f} m, over {updates_text(compared)}"
     return f"no error, because {why_no_error(result, route)}"
 
 
@@ -315,9 +314,9 @@ def scan_report(site, scan):
     }
 
 
-def device_map_report(site, scan, device_map, refresh_updates, warnings):
+def device_map_report(site, scan, device_map, updates, warnings):
     """Values of a :class:`~lorasim.device_map.DeviceMap` made from a scan as a dict with the JSON keys of
-    ``field map``. ``refresh_updates``: how many updates of a refresh walk corrected it, None without one.
+    ``field map``. ``updates``: how many updates of a refresh walk corrected it, None without one.
     ``warnings``: those of the walk and of ``lorasim.device_map.map_warnings``."""
     _, ny, nx = device_map.rssi.shape
     return {
@@ -328,8 +327,8 @@ def device_map_report(site, scan, device_map, refresh_updates, warnings):
         "particles": device_map.particles,
         "usable_stations": [station for station, usable in enumerate(device_map.usable, start=1) if usable],
         "nodes_measured": len(scan.map_nodes),
-        "refresh": None if refresh_updates is None else {"updates": refresh_updates, "offset_db": device_map.offset_db,
-                                                         "body_loss_db": device_map.body_loss_db[0]},
+        "refresh": None if updates is None else {"updates": updates, "offset_db": device_map.offset_db,
+                                                 "body_loss_db": device_map.body_loss_db[0]},
         "warnings": [*scan.warnings, *warnings],
     }
 
@@ -339,7 +338,7 @@ def format_device_map(site, report):
     nx, ny = report["cells"]
     stations = ", ".join(str(station) for station in report["usable_stations"])
     refresh = "none" if report["refresh"] is None else (
-        f"{report['refresh']['updates']} updates; found receiver offset {report['refresh']['offset_db']:.1f} dB, "
+        f"{updates_text(report['refresh']['updates'])}; found receiver offset {report['refresh']['offset_db']:.1f} dB, "
         f"body loss {report['refresh']['body_loss_db']:.1f} dB")
     return "\n".join([
         f"Site:            {site.name} (id {report['site']})",
@@ -375,7 +374,7 @@ def format_live(site, report):
         f"Site:            {site.name} (id {report['site']})",
         f"Map:             id {report['map']}",
         f"Walks:           {report['walks']} of {updates * interval_s / 60:.1f} min, "
-        f"{updates} update{'s' if updates != 1 else ''} each, one every {interval_s:.2f} s; simulated, not measured",
+        f"{updates_text(updates)} each, one every {interval_s:.2f} s; simulated, not measured",
         f"Mean error:      {report['mean_live_m']:.2f} m",
         f"90th percentile: {report['p90_live_m']:.2f} m",
     ]

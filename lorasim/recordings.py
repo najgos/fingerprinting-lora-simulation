@@ -63,10 +63,11 @@ class Scan:
         return [100.0 * (1.0 - received / self.frames_expected) for received in self.frames_received]
 
 
-def read_scan(site, paths):
+def read_scan(site, paths, beside=()):
     """The :class:`Scan` of ``site`` from its recordings, read in the given order: a later measurement of the same
     node and direction replaces the earlier one, unless only the earlier one has frames. A file given twice is read
-    once. ValueError, naming the file, for one that is refused."""
+    once. ``beside`` are the paths of other files read by the same command: the warnings tell them apart. ValueError,
+    naming the file, for one that is refused."""
     once, repeated = [], []
     for path in paths:
         same = next((other for other in once if _same_file(path, other)), None)
@@ -75,12 +76,13 @@ def read_scan(site, paths):
         elif same not in repeated:
             repeated.append(same)
     paths = once
-    names = [os.path.basename(path) for path in paths]
-    if len(set(names)) < len(names):
-        names = [str(path) for path in paths]
+    names = names_for_warnings(paths, beside)
     used, warnings = {}, []
     for path, name in zip(paths, names, strict=True):
-        found, faults = _read_measurements(read_lines(path, "scan", SCAN_HEADER, site), len(site.nodes))
+        lines, _ = read_recording(path, "scan", site)
+        if lines and lines[0][1] == SCAN_HEADER.encode("ascii"):  # it may be missing: a power cut can take it
+            del lines[0]
+        found, faults = _read_measurements(lines, len(site.nodes))
         for m in found:
             before = used.get((m.node, m.direction))
             if before is None or any(m.frames) or not any(before.frames):
@@ -94,6 +96,15 @@ def read_scan(site, paths):
     return _put_together(site, used, warnings)
 
 
+def names_for_warnings(paths, beside=()):
+    """How warnings call the files at ``paths``: by their bare names, or by the paths as given when two of them, or one
+    of them and one of those ``beside`` them, share a name."""
+    names = [os.path.basename(path) for path in paths]
+    if len(set(names)) < len(names) or not set(names).isdisjoint(os.path.basename(path) for path in beside):
+        return [str(path) for path in paths]
+    return names
+
+
 def _same_file(first, second):
     try:
         return os.path.samefile(first, second)
@@ -101,20 +112,13 @@ def _same_file(first, second):
         return False
 
 
-def read_lines(path, kind, columns, site):
-    """The lines after the header of a recording as ``(number, bytes)``, numbered from 1, without blank ones.
-
-    ValueError, naming the file, unless it is a recording of this ``kind`` (e.g. ``"scan"``), of format version 1 and
-    of this ``site``. The line with the names of the ``columns`` may be missing: a power cut can take it. A UTF-8
-    byte order mark, which some editors put at the start, is ignored.
-    """
-    rest, _ = read_recording(path, kind, site)
-    return rest[1:] if rest and rest[0][1] == columns.encode("ascii") else rest
-
-
 def read_recording(path, kind, site):
-    """``(lines, cut)``: the lines after the first two, which are checked, as :func:`read_lines` gives them with those
-    that follow in the header, and whether the last line of the file lacks its line end."""
+    """``(lines, cut)`` of a file of the receiver: the lines after the first two as ``(number, bytes)``, numbered from
+    1, without blank ones, and whether the last line of the file lacks its line end.
+
+    ValueError, naming the file, unless the first two lines say that it is of this ``kind`` (e.g. ``"scan"``), of
+    format version 1 and of this ``site``. A UTF-8 byte order mark, which some editors put at the start, is ignored.
+    """
     shown = repr(str(path))
     try:
         with open(path, "rb") as fh:
@@ -197,9 +201,7 @@ def _read_measurements(lines, n_nodes):
 def _parse_row(line, n_nodes):
     """``(node, direction, station, seq, RSSI, SNR)``, the levels None at a start or an end; ValueError with the
     reason if the line alone breaks a rule."""
-    fields = line.split(b",")
-    if len(fields) != 6:
-        raise ValueError(f"{len(fields)} column{'s' if len(fields) != 1 else ''} instead of 6")
+    fields = _cells(line, 6)
     node = _whole(fields[0], "node", 1, n_nodes)
     direction = _whole(fields[1], "direction", 1, DIRECTIONS)
     station = _whole(fields[2], "station", 0, N_STATIONS)
@@ -224,6 +226,13 @@ def _misfit(m, row):
     elif seq in m.frames[station - 1]:
         return f"frame {seq} of station {station} twice"
     return None
+
+
+def _cells(line, columns):
+    cells = line.split(b",")
+    if len(cells) != columns:
+        raise ValueError(f"{len(cells)} column{'s' if len(cells) != 1 else ''} instead of {columns}")
+    return cells
 
 
 def _whole(field, name, low, high):

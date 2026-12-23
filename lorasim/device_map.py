@@ -20,11 +20,12 @@ import math
 import struct
 import zlib
 from dataclasses import dataclass
+from typing import NamedTuple
 
 import numpy as np
 
-from lorasim.radiomap import _MIN_VARIANCE, RadioMap, _lattice
-from lorasim.reports import os_error_text
+from lorasim.radiomap import _MIN_VARIANCE, RadioMap, _lattice, station_directions
+from lorasim.reports import os_error_text, updates_text
 from lorasim.simulation import N_STATIONS
 from lorasim.sites import DIRECTIONS
 from lorasim.tracking import (
@@ -37,7 +38,6 @@ from lorasim.tracking import (
     leg_s,
     particle_noise_db2,
 )
-from lorasim.walks import update_timing
 
 MAGIC, VERSION = b"LMAP", 1
 PARTICLES, PARTICLE_RANGE = 2000, (100, 10_000)
@@ -79,19 +79,35 @@ class DeviceMap:
     variance: np.ndarray  # the same, dB²
 
 
-def make_device_map(site, scan, walk=None):
-    """The bytes of the map file of a :class:`~lorasim.sites.Site` from its :class:`~lorasim.recordings.Scan`,
-    corrected by the recording of a refresh walk (:class:`~lorasim.walk_recordings.Walk`) if one is given.
+class RefreshWalk(NamedTuple):
+    """The updates of a refresh walk that correct a map, one value each."""
 
-    ValueError without any received frame, with too short a refresh walk, or when a number does not fit into the file.
+    x: np.ndarray  # known position, m
+    y: np.ndarray
+    facing: np.ndarray  # radians
+    rssi: np.ndarray  # (n, 4) dBm, nan for no frame
+
+
+def refresh_walk(scan, walk):
+    """The :class:`RefreshWalk` in a recording (:class:`~lorasim.walk_recordings.Walk`): its updates on the way from one
+    checkpoint to the next, the person facing along the line, in which a station of the ``scan`` was heard. ValueError
+    if there are too few."""
+    _check_heard(scan)
+    heard = np.isfinite(walk.rssi[:, scan.map_frames.any(axis=0)]).any(axis=1)
+    used = np.isfinite(walk.facing) & heard
+    if used.sum() < MIN_REFRESH_UPDATES:
+        raise ValueError(f"the refresh walk has {updates_text(used.sum())} on the way between two checkpoints pressed "
+                         f"one after the other with a station of the map heard; {MIN_REFRESH_UPDATES} are needed")
+    return RefreshWalk(*walk.known[used].T, walk.facing[used], walk.rssi[used])
+
+
+def make_device_map(site, scan, refresh=None):
+    """The bytes of the map file of a :class:`~lorasim.sites.Site` from its :class:`~lorasim.recordings.Scan`,
+    corrected by a :class:`RefreshWalk` if one is given.
+
+    ValueError without any received frame, or when a number does not fit into the file.
     """
-    if not scan.map_frames.any():
-        raise ValueError("no station was heard in any measurement")
-    if walk is not None:
-        used = refresh_updates(scan, walk)
-        if used.sum() < MIN_REFRESH_UPDATES:
-            raise ValueError(f"the refresh walk has {used.sum()} updates on the way between two checkpoints pressed "
-                             f"one after the other with a station of the map heard; {MIN_REFRESH_UPDATES} are needed")
+    _check_heard(scan)
     s = site.settings
     width, height = float(s.width_m), float(s.height_m)
     stations = np.array(site.stations, dtype=float)
@@ -103,16 +119,16 @@ def make_device_map(site, scan, walk=None):
         m = RadioMap(stations, width, height, scan.map_x, scan.map_y, scan.map_rssi, scan.map_frames,
                      lambda: None, _weights(mean, cosine, slope, between), (nx, ny))
         m.raise_terrain(np.where(_nodes_heard(scan) < ENOUGH_NODES, ASSUMED_TERRAIN_DB2, 0.0))
-        if walk is None:
+        if refresh is None:
             unknown = UNKNOWN_CHANGE_SHARE * m.scan_variance
             field = m.scan_variance + unknown
             receiver = 0.0, OFFSET_SD_DB, 0.0, MAX_BODY_LOSS_DB
             if noise is None:
                 noise = m.noise_db2  # a guess, for a fingerprint of weight 1: of one direction
         else:
-            m.refresh(*walk.known[used].T, walk.facing[used], walk.rssi[used], lambda: None)
+            m.refresh(*refresh, lambda: None)
             # A station not heard on the whole walk may have changed as much as the others.
-            unseen = np.isnan(walk.rssi[used]).all(axis=0)
+            unseen = np.isnan(refresh.rssi).all(axis=0)
             unknown = (LATER_CHANGE_SHARE + unseen[:, None]) * m.change_db2
             field = m.scan_variance + m.change_db2
             receiver = (m.offset_db, math.hypot(m.offset_sd_db, OFFSET_LATER_SD_DB),
@@ -133,17 +149,15 @@ def make_device_map(site, scan, walk=None):
             + np.minimum(variance, 2**16 - 1).astype("<u2").tobytes())
     head = _HEADER.pack(
         MAGIC, VERSION, _HEADER.size, _HEADER.size + len(body) + _CHECKSUM.size, int(site.id, 16),
-        *floats[:10].tolist(), nx, ny, sum(1 << int(j) for j in np.flatnonzero(m.usable)), int(walk is not None),
-        PARTICLES, site.frequency_hz, int(s.bw_khz) * 1000, int(s.sf), int(s.payload_bytes), update_timing(s)[1],
+        *floats[:10].tolist(), nx, ny, sum(1 << int(j) for j in np.flatnonzero(m.usable)), int(refresh is not None),
+        PARTICLES, site.frequency_hz, int(s.bw_khz) * 1000, int(s.sf), int(s.payload_bytes), site.frames_per_update,
         site.period_ms, *floats[10:].tolist())
     return head + body + _CHECKSUM.pack(zlib.crc32(head + body))
 
 
-def refresh_updates(scan, walk):
-    """Which updates of a refresh walk correct the map, (n,) bool: those on the way from one checkpoint to the next, the
-    person facing along the line, in which a station of the scan was heard."""
-    heard = np.isfinite(walk.rssi[:, scan.map_frames.any(axis=0)]).any(axis=1)
-    return np.isfinite(walk.facing) & heard
+def _check_heard(scan):
+    if not scan.map_frames.any():
+        raise ValueError("no station was heard in any measurement")
 
 
 def map_warnings(scan):
@@ -167,7 +181,7 @@ def outdated_warnings(site, device_map):
         ("area", np.array_equal(as_in_map((s.width_m, s.height_m)), (m.width_m, m.height_m))),
         ("stations", np.array_equal(as_in_map(site.stations), m.stations)),
         ("period", site.period_ms == m.period_ms),
-        ("frames per update", update_timing(s)[1] == m.frames),
+        ("frames per update", site.frames_per_update == m.frames),
     ) if not same]
     return [f"the map is outdated: it has other values than the site file for: {', '.join(other)}; make it again with "
             "'field map'"] if other else []
@@ -200,9 +214,7 @@ def _directions(scan, stations):
                 m = sum(levels) / len(levels)
                 mean[row[node], direction - 1, j] = m
                 scatter[row[node], direction - 1, j] = sum((level - m) ** 2 for level in levels) / len(levels)
-    dx, dy = stations[:, 0] - scan.map_x[:, None], stations[:, 1] - scan.map_y[:, None]
-    d = np.hypot(dx, dy)
-    cos, sin = dx / np.where(d == 0, 1.0, d), dy / np.where(d == 0, 1.0, d)
+    cos, sin = (part.T for part in station_directions(stations, scan.map_x, scan.map_y))
     return mean, scatter, np.stack([cos, sin, -cos, -sin], axis=1)
 
 

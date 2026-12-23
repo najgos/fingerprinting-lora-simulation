@@ -37,7 +37,7 @@ from lorasim.simulation import N_STATIONS, _base_power_dbm, _body_loss_db, _chec
 from lorasim.sites import DIRECTIONS, SITE_FIELDS, _metres
 from lorasim.tracking import position_errors
 from lorasim.walk_recordings import WALK_HEADER, update_rssi
-from lorasim.walks import simulate_checkpoint_walk, simulate_walks, update_timing
+from lorasim.walks import simulate_checkpoint_walk, simulate_walks
 
 MAX_SCAN_FRAMES = 1_000_000  # per station: 46 days of measuring at 1 % duty cycle; keeps the memory below ~1 GB
 SNR_STEP_DB, CHIP_SNR_RANGE_DB = 0.25, (-32.0, 31.75)  # the radio chip reports the SNR in one signed byte
@@ -120,14 +120,17 @@ class LiveWalks:
     p90_live_m: float
 
 
-def live_positions(device_map, updates, rng):
+def live_positions(device_map, updates, rng, progress=None):
     """The positions (n, 2) in m that a receiver with the ``device_map`` shows after each of the ``updates``, the RSSI
-    (n, 4) with nan for no frame. They are not finite when the numbers in the map are too large to compute with."""
+    (n, 4) with nan for no frame. They are not finite when the numbers in the map are too large to compute with.
+    ``progress`` (optional) is called with the number of updates done, after every update."""
     receiver = LivePosition(device_map, rng)
     positions = np.empty((len(updates), 2))
     with np.errstate(over="ignore", divide="ignore", invalid="ignore", under="ignore"):
         for i, rssi in enumerate(updates):
             positions[i] = receiver.update(rssi)
+            if progress is not None:
+                progress(i + 1)
     return positions
 
 
@@ -153,7 +156,6 @@ class RecordedWalk:
     """Result of :func:`simulate_walk`."""
 
     map_id: str | None
-    frames: int  # averaged in one update
     end_ms: int
     live: np.ndarray  # (n, 2) m, one row per live row of the recording
     rows: list  # of the recording, without its header
@@ -169,10 +171,9 @@ def simulate_walk(site, route, settings, number=1, device_map=None):
     are not finite when the numbers in the map are too large to compute with.
     """
     s = _at_site(site, settings)
-    frames = update_timing(s)[1]
     walk = simulate_checkpoint_walk(s, *route.points.T, site.period_ms, np.random.default_rng(
         [int(s.seed), 10, number]), MAX_WALK_MS)
-    update_ms = frames * site.period_ms
+    update_ms = site.frames_per_update * site.period_ms
     n = walk.end_ms // update_ms
     if n == 0:
         raise ValueError(f"the walk is too short: it lasts {walk.end_ms / 1000:g} s, one update "
@@ -193,8 +194,8 @@ def simulate_walk(site, route, settings, number=1, device_map=None):
             *((ms, f"{ms},point,{i + 1},{_metres(route.points[i, 0])},{_metres(route.points[i, 1])},,")
               for ms, i in walk.presses)]
     rows.sort(key=lambda row: row[0])
-    return RecordedWalk(map_id=None if device_map is None else device_map.id, frames=frames, end_ms=walk.end_ms,
-                        live=live, rows=[*(text for _, text in rows), f"{walk.end_ms},end,,,,,"])
+    return RecordedWalk(map_id=None if device_map is None else device_map.id, end_ms=walk.end_ms, live=live,
+                        rows=[*(text for _, text in rows), f"{walk.end_ms},end,,,,,"])
 
 
 def _live_rows(device_map, updates, update_ms, rng):
@@ -213,4 +214,5 @@ def _live_rows(device_map, updates, update_ms, rng):
 def save_walk(site, walk, path):
     """Write the :class:`RecordedWalk` with the header of a walk; an existing file is overwritten."""
     _write_lines(path, ["#lorasim-walk,1", f"#site,{site.id}", f"#map,{walk.map_id or 'none'}",
-                        f"#period,{site.period_ms}", f"#update,{walk.frames}", WALK_HEADER, *walk.rows])
+                        f"#period,{site.period_ms}", f"#update,{site.frames_per_update}", WALK_HEADER,
+                        *walk.rows])

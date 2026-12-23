@@ -90,6 +90,11 @@ class Site:
         return update_timing(self.settings)[0]
 
     @property
+    def frames_per_update(self):
+        """Frames of a station averaged in one update of a walk."""
+        return update_timing(self.settings)[1]
+
+    @property
     def period_ms(self):
         """The same time in whole ms, rounded up, as in the files of the receiver."""
         return math.ceil(round(self.frame_s * 1000, 6))  # rounded first, so that 412.0000000001 stays 412

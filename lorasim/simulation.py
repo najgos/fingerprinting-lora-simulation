@@ -408,7 +408,7 @@ def _fingerprints(s, px, py, shadows, base_dbm, n_frames, n_positions, noise_dbm
 
 
 def _base_power_dbm(s, px, py, stations, frequency_mhz):
-    """tx + 2·gain − path loss per point and station, shape (points, 4)."""
+    """tx + 2·gain − path loss per point and station, shape (points, stations)."""
     horizontal = np.column_stack([np.hypot(px - sx, py - sy) for sx, sy in stations])
     loss = path_loss_db(s.model, horizontal, s.h_station_m, s.h_receiver_m, frequency_mhz, s.ground,
                         d0_m=s.d0_m, pl0_db=s.pl0_db, n=s.n)
@@ -416,12 +416,12 @@ def _base_power_dbm(s, px, py, stations, frequency_mhz):
 
 
 def _body_loss_db(loss_db, px, py, stations, facing):
-    """Body loss B per point and station, shape (points, 4): ``loss_db · (1 − cos(θ − φ)) / 2``.
+    """Body loss B per point and station, shape (points, stations): ``loss_db · (1 − cos(θ − φ)) / 2``.
 
     θ = atan2(y_s − y, x_s − x) is the direction from the receiver to the station and φ = ``facing`` the
     direction the person faces at that point; a station at horizontal distance 0 gives ``loss_db / 2``.
     """
-    loss = np.empty((px.size, N_STATIONS))
+    loss = np.empty((px.size, len(stations)))
     for j, (sx, sy) in enumerate(stations):
         dx, dy = sx - px, sy - py
         behind = loss_db * (1.0 - np.cos(np.arctan2(dy, dx) - facing)) / 2.0

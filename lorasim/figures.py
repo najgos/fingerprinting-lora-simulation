@@ -738,17 +738,41 @@ def figure_walk(site, device_map, result):
     # A white edge shows which leg crosses over which.
     handles[-1].set_path_effects([withStroke(linewidth=handles[-1].get_linewidth() + 2, foreground="white")])
     moving = np.nan_to_num(lengths_m) >= WALK_MOVING_MPS * walk.interval_s
-    for arrow in _draw_arrows(ax, result.corrected, moving, (right - left) / fits[place][0], outline=True):
+    inch_m = (right - left) / fits[place][0]
+    for arrow in _draw_arrows(ax, result.corrected, moving, inch_m, outline=True):
         arrow.arrowprops["mutation_scale"] = 14
-    handles += _draw_checkpoints(ax, walk.presses)
+    drawn, taken = _draw_checkpoints(ax, walk.presses)
+    handles += drawn
     handles += ax.plot(*stations.T, linestyle="none", marker="^", markersize=11, color=STATION_COLOUR,
                        markeredgecolor="black", label="stations", zorder=5, clip_on=False)
     for i, position in enumerate(stations, start=1):
-        ax.annotate(f"s{i}", position, xytext=(9, 6), textcoords="offset points", fontsize=11, fontweight="bold",
-                    zorder=6, annotation_clip=False)
-    fig.suptitle(_walk_title(site, result), wrap=True)
+        x, y = _free_corner((taken - position) * (72 / inch_m))
+        ax.annotate(f"s{i}", position, xytext=(9 * x, 6 * y), textcoords="offset points", fontsize=11,
+                    fontweight="bold", horizontalalignment="left" if x > 0 else "right",
+                    verticalalignment="baseline" if y > 0 else "top", zorder=6, annotation_clip=False)
+    _wrapped_title(fig, _walk_title(site, result))
     _legend_outside(fig, ax, place, ncols=5, handles=handles)
     return fig
+
+
+def _free_corner(checkpoints):
+    """The side of a station, (1, 1) for the upper right one, where its name covers no checkpoint and no number of one.
+    ``checkpoints`` are their places seen from the station, in points; without a free side it is the upper right one."""
+    for x, y in ((1, 1), (-1, 1), (-1, -1), (1, -1)):
+        # The name reaches from 9 to 26 points beside the station and from 6 to 17 above or below it. A checkpoint with
+        # its number, to its lower right, reaches 6 points to the left and up, 20 down, and 26 to the right.
+        across = np.abs(checkpoints[:, 0] + 10 - x * 17.5) < 16 + 8.5
+        along = np.abs(checkpoints[:, 1] - 7 - y * 11.5) < 13 + 5.5
+        if not (across & along).any():
+            return x, y
+    return 1, 1
+
+
+def _wrapped_title(fig, text):
+    """A title whose long lines are wrapped with a margin at the sides, which the ``wrap`` of matplotlib does not
+    leave."""
+    title = fig.suptitle(text, wrap=True)
+    title._get_wrap_line_width = lambda: 0.96 * fig.bbox.width
 
 
 def _draw_route(ax, name, x, y, label, thin=1.0):
@@ -774,14 +798,14 @@ def _draw_route(ax, name, x, y, label, thin=1.0):
 
 def _draw_checkpoints(ax, presses):
     """The checkpoints pressed, each with its number, those at one place with all of theirs; returns the handles for
-    the legend."""
+    the legend and the places (n, 2)."""
     numbers = {}  # place -> the checkpoints there
     for press in presses:
         there = numbers.setdefault((press.x, press.y), [])
         if press.number not in there:
             there.append(press.number)
     if not numbers:
-        return []
+        return [], np.empty((0, 2))
     drawn, = ax.plot(*np.transpose(list(numbers)), linestyle="none", marker="o", markersize=8, color="white",
                      markeredgecolor=ARROW_COLOUR, markeredgewidth=1.6, label="checkpoints pressed", zorder=7,
                      clip_on=False)
@@ -790,7 +814,7 @@ def _draw_checkpoints(ax, presses):
         name = ax.annotate(text, place, xytext=(7, -7), textcoords="offset points", verticalalignment="top",
                            fontsize=11, zorder=8, annotation_clip=False)
         name.set_path_effects([withStroke(linewidth=3, foreground="white")])
-    return [drawn]
+    return [drawn], np.array(list(numbers))
 
 
 def _walk_title(site, result):
@@ -822,7 +846,7 @@ def figure_walk_errors(site, device_map, result):
     # Shades behind the lines: where there is nothing to compare, and what does not count.
     gaps = ax.fill_between(np.repeat(minutes, 2) + np.tile([-half_min, half_min], len(minutes)), 0, 1,
                            where=np.repeat(~known, 2), transform=ax.get_xaxis_transform(), linewidth=0,
-                           facecolor="white", edgecolor=HATCH["edgecolor"], hatch=HATCH["hatch"], zorder=0,
+                           facecolor="none", edgecolor=HATCH["edgecolor"], hatch=HATCH["hatch"], zorder=0,
                            label="known position missing")
     early = ax.axvspan(0, min(SKIPPED_S / 60, total_min), facecolor="#ececec", zorder=-1,
                        label=f"first {SKIPPED_S:g} s, not counted")
@@ -852,7 +876,7 @@ def figure_walk_errors(site, device_map, result):
         top.set_xticks(list(ticks.values()), [str(number) for number in ticks])
         top.set_xlabel("checkpoint pressed (-)")
     handles += [gaps] if (~known).any() else []
-    fig.suptitle(_walk_title(site, result), wrap=True)
+    _wrapped_title(fig, _walk_title(site, result))
     fig.legend(handles=handles, loc="outside lower center", ncols=len(handles))
     return fig
 

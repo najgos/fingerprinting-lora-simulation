@@ -44,6 +44,8 @@ from lorasim.comparison import EFFECTS
 from lorasim.field_commands import add_field_parser, run_field
 from lorasim.options import SETTING_OPTIONS, name_settings, parse_count, parse_number, parse_payload
 from lorasim.outputs import (
+    EXISTING_FILE,
+    EXISTING_FILES,
     check_output_file,
     check_output_folder,
     real_path,
@@ -139,10 +141,10 @@ def _add_evaluate_parser(commands):
     add_setting_options(evaluate)
     evaluate.add_argument("--csv", metavar="PATH",
                           help="also write the fingerprint map to this CSV file (x_m, y_m, rssi_s1..s4, "
-                               "frames_s1..s4; an existing file is overwritten)")
+                               f"frames_s1..s4; {EXISTING_FILE})")
     evaluate.add_argument("--figures", metavar="DIR",
                           help="also write the figures map.png, rssi.png and errors.png into this folder "
-                               "(created with any missing parent folders; existing files are overwritten)")
+                               f"(created with any missing parent folders; {EXISTING_FILES})")
     evaluate.add_argument("--json", action="store_true", help="print one JSON object instead of text")
 
 
@@ -164,9 +166,9 @@ def _add_sweep_parser(commands):
     add_setting_options(sweep_parser)
     sweep_parser.add_argument("--csv", metavar="PATH",
                               help="also write the table to this CSV file (value, mean_error_m, p90_error_m; "
-                                   "an existing file is overwritten)")
+                                   f"{EXISTING_FILE})")
     sweep_parser.add_argument("--png", metavar="PATH",
-                              help="also write the sweep figure to this PNG file (an existing file is overwritten)")
+                              help=f"also write the sweep figure to this PNG file ({EXISTING_FILE})")
     sweep_parser.add_argument("--json", action="store_true", help="print one JSON object instead of the table")
 
 
@@ -184,11 +186,10 @@ def _add_compare_parser(commands):
     add_setting_options(compare_parser)
     compare_parser.add_argument("--csv", metavar="PATH",
                                 help="also write the table to this CSV file (label, mean_error_m, median_error_m, "
-                                     "p90_error_m, frame_loss_percent, scan_time_h, localizations_per_hour; an "
-                                     "existing file is overwritten)")
+                                     "p90_error_m, frame_loss_percent, scan_time_h, localizations_per_hour; "
+                                     f"{EXISTING_FILE})")
     compare_parser.add_argument("--png", metavar="PATH",
-                                help="also write the comparison figure to this PNG file (an existing file is "
-                                     "overwritten)")
+                                help=f"also write the comparison figure to this PNG file ({EXISTING_FILE})")
     compare_parser.add_argument("--json", action="store_true", help="print one JSON object instead of the table")
 
 
@@ -204,13 +205,13 @@ def _add_track_parser(commands):
     add_setting_options(track_parser)
     track_parser.add_argument("--csv", metavar="PATH",
                               help="also write every position to this CSV file (walk, time_s, and x and y of the true "
-                                   "position, now, later and wknn; an existing file is overwritten)")
+                                   f"position, now, later and wknn; {EXISTING_FILE})")
     track_parser.add_argument("--png", metavar="PATH",
                               help="also write the map of one walk to this PNG file: the true path and both results, "
-                                   "each from its start to its stop (an existing file is overwritten)")
+                                   f"each from its start to its stop ({EXISTING_FILE})")
     track_parser.add_argument("--time-png", metavar="PATH",
-                              help="also write x and y of the same walk over time to this PNG file (an existing file "
-                                   "is overwritten)")
+                              help="also write x and y of the same walk over time to this PNG file "
+                                   f"({EXISTING_FILE})")
     track_parser.add_argument("--walk", type=_integer, default=1, metavar="N",
                               help="the walk drawn in both figures, from 1 (default: 1)")
     track_parser.add_argument("--highlight", choices=TRACK_PATHS,
@@ -229,7 +230,7 @@ def _add_window_parser(commands):
     window.add_argument("--screenshot", metavar="PATH",
                         help="run the simulation once, save a PNG picture of the window (Map tab) to this file and "
                              "exit without waiting; works without a screen with QT_QPA_PLATFORM=offscreen "
-                             "(an existing file is overwritten)")
+                             f"({EXISTING_FILE})")
 
 
 def defaults_table():

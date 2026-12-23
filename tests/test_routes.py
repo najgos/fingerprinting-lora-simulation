@@ -79,3 +79,18 @@ def test_a_faulty_route_is_refused_as_a_whole(rows, words, tmp_path):
     with pytest.raises(ValueError) as refusal:
         read_route(path, SITE)
     assert "bad.csv" in str(refusal.value) and words in str(refusal.value)
+
+
+@pytest.mark.parametrize(("content", "words"), [
+    (b"#lorasim-route,1\n#site,SITE\n1,0.0,0.0\n2,5.0,0.0\n", "the line 'point,x_m,y_m' is missing"),
+    (b"#lorasim-route,1\n#site,SITE\n", "the line 'point,x_m,y_m' is missing"),
+    # The last coordinate could have been 12.5: the end of the file is missing.
+    (b"#lorasim-route,1\n#site,SITE\npoint,x_m,y_m\n1,0.0,0.0\n2,12", "was cut: its last line has no line end"),
+    (b"#lorasim-route,1\n#site,SITE\npoint,x_m,y_m\n1,0.0,0.0\n2,1.0,0.0", "was cut: its last line has no line end"),
+])
+def test_a_cut_route_is_refused(content, words, tmp_path):
+    path = tmp_path / "cut.csv"
+    path.write_bytes(content.replace(b"SITE", SITE.id.encode("ascii")))
+    with pytest.raises(ValueError) as refusal:
+        read_route(path, SITE)
+    assert "cut.csv" in str(refusal.value) and words in str(refusal.value)

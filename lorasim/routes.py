@@ -13,7 +13,7 @@ from dataclasses import dataclass
 import numpy as np
 
 from lorasim.export import _write_lines
-from lorasim.recordings import _level, _whole, read_lines
+from lorasim.recordings import _cells, _level, _whole, read_recording
 from lorasim.sites import _metres
 from lorasim.walks import MAX_REFRESH_S, refresh_route
 
@@ -86,12 +86,16 @@ def save_route(site, route, path):
 def read_route(path, site):
     """The :class:`Route` in the file at ``path``. Nothing in it is left out: ValueError, naming the file, for anything
     that is not right."""
+    lines, cut = read_recording(path, "route", site)
+    if cut:
+        raise ValueError(f"the route {str(path)!r} was cut: its last line has no line end")
+    if not lines or lines[0][1] != ROUTE_HEADER.encode("ascii"):
+        raise ValueError(f"the route {str(path)!r} has an incomplete header: the line {ROUTE_HEADER!r} is missing "
+                         "below the site id")
     points = []
-    for expected, (number, line) in enumerate(read_lines(path, "route", ROUTE_HEADER, site), start=1):
-        fields = line.split(b",")
+    for expected, (number, line) in enumerate(lines[1:], start=1):
         try:
-            if len(fields) != 3:
-                raise ValueError(f"{len(fields)} column{'s' if len(fields) != 1 else ''} instead of 3")
+            fields = _cells(line, 3)
             if _whole(fields[0], "point", 1, MAX_POINTS) != expected:
                 raise ValueError(f"checkpoint {int(fields[0])} where {expected} should be")
             points.append([_level(field, name, 0, largest) for field, name, largest in

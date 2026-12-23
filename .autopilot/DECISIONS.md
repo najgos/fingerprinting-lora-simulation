@@ -66,6 +66,9 @@ tracking), 1.09 with the whole walk; 2000 particles with 60 s gave 1.14 and fail
 - Rules for the firmware (in the document): a frame one cycle off the receiver's clock corrects the clock, more than one is a counter jump; the
   new cycle then gets floor(t / period) + 1. Cycle numbers never go down. A frame of an update already calculated is recorded, but not used
   live. `point`, `undo` and `end` never get a smaller time than earlier rows. A live row is in flash by the end of the next update.
+- `make_device_map(site, scan, refresh=None)` takes `refresh_walk(scan, walk)`, which refuses fewer than 20 updates. All recordings are read by
+  `read_recording(path, kind, site)`; `beside=` of `read_scan` and `read_walk` names the other files read, for the warnings.
+- The margin of wrapped titles overrides a private method of matplotlib (`_get_wrap_line_width`); a test guards it.
 - The one check against overwriting recordings is `outputs.device_kind`.
 - One reader for both commands: `walk_recordings.read_walk(path, site, device_map=None)` returns a `Walk` (per update RSSI, known position,
   direction, live position; nan = no value). On the way = `facing` is finite. Without a map the timing of the site counts, with one the map's.

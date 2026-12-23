@@ -40,11 +40,13 @@ from lorasim.device_map import (
     outdated_warnings,
     parse_device_map,
     read_device_map,
-    refresh_updates,
+    refresh_walk,
 )
 from lorasim.export import save_live_csv, save_map_csv, save_walk_csv
 from lorasim.options import parse_count, parse_number, parse_station
 from lorasim.outputs import (
+    EXISTING_FILE,
+    EXISTING_FILES,
     check_output_file,
     check_output_folder,
     device_kind,
@@ -89,9 +91,10 @@ from lorasim.sites import (
 )
 from lorasim.virtual_receiver import live_positions, save_scan, save_walk, simulate_live, simulate_scan, simulate_walk
 from lorasim.walk_recordings import read_walk
-from lorasim.walks import update_timing
 
 WORLD_GROUPS = ("Path loss", "Shadowing", "Multipath and frame noise")  # of the options, for the virtual receiver
+WALK_HELP = {"frame_share": "share of the multipath power new in every frame of a scan, 0-1; no effect on a walk, "
+                            "where all of it is new in every frame while the person moves"}
 
 # Files written by 'field scan', 'field map' and 'field walk' with '--figures DIR': name -> name of the figure function
 # in lorasim.figures.
@@ -169,7 +172,7 @@ def add_field_parser(commands):
     walk.add_argument("--walk", type=argument_type(parse_count), default=1, metavar="N",
                       help="another number, from 1, gives another walk in the same world (default: 1)")
     add_setting_options(walk, groups=WORLD_GROUPS,
-                        fields=("seed", "body_loss_db", "drift_sigma_db", "facing_spread_deg"))
+                        fields=("seed", "body_loss_db", "drift_sigma_db", "facing_spread_deg"), help_texts=WALK_HELP)
     scan = parts.add_parser(
         "scan", allow_abbrev=False, help="read the recordings of a scan and report what was measured",
         description="Read the recordings of a scan. A node and direction measured again, later in a file or in a "
@@ -179,10 +182,10 @@ def add_field_parser(commands):
     scan.add_argument("scans", nargs="+", metavar="SCAN.csv", help="the recordings, in the order they were made")
     scan.add_argument("--csv", metavar="PATH",
                       help="also write the fingerprint map to this CSV file (x_m, y_m, rssi_s1..s4, frames_s1..s4; "
-                           "an existing file is overwritten, but not one of the receiver)")
+                           f"{EXISTING_FILE})")
     scan.add_argument("--figures", metavar="DIR",
                       help="also write the figures rssi.png and coverage.png, one map per station, into this folder "
-                           "(created with any missing parent folders; existing files are overwritten)")
+                           f"(created with any missing parent folders; {EXISTING_FILES})")
     device_map = parts.add_parser(
         "map", allow_abbrev=False, help="compute the map file for the receiver from a scan",
         description="Compute the map file for the receiver from the recordings of a scan: the expected RSSI of every "
@@ -195,13 +198,12 @@ def add_field_parser(commands):
     device_map.add_argument("--out", required=True, metavar="PATH",
                             help="write the map to this file; an existing map file is overwritten, any other existing "
                                  "file is refused")
-    device_map.add_argument("--refresh", metavar="WALK.csv",
+    device_map.add_argument("--refresh", action="append", metavar="WALK.csv",
                             help="correct the map with this recording of a walk along known lines, made shortly "
                                  "before the map is used (default: none)")
     device_map.add_argument("--figures", metavar="DIR",
                             help="also write the figures map_rssi.png and map_uncertainty.png, one map per station, "
-                                 "into this folder (created with any missing parent folders; existing files are "
-                                 "overwritten)")
+                                 f"into this folder (created with any missing parent folders; {EXISTING_FILES})")
     recorded = parts.add_parser(
         "walk", allow_abbrev=False, help="read a recorded walk: its live and its corrected route, with their errors",
         description="Read the recording of a walk and compare two routes with the known one. The known route comes "
@@ -215,12 +217,12 @@ def add_field_parser(commands):
     recorded.add_argument("walk", metavar="WALK.csv", help="the recording of the walk")
     recorded.add_argument("--csv", metavar="PATH",
                           help="also write the three routes to this CSV file, one row per update (time_s, known_x_m, "
-                               "known_y_m, live_x_m, live_y_m, corrected_x_m, corrected_y_m; an existing file is "
-                               "overwritten, but not one of the receiver)")
+                               "known_y_m, live_x_m, live_y_m, corrected_x_m, corrected_y_m; "
+                               f"{EXISTING_FILE})")
     recorded.add_argument("--figures", metavar="DIR",
                           help="also write the figures walk.png, the three routes on the map, and errors.png, the "
-                               "errors over time, into this folder (created with any missing parent folders; existing "
-                               "files are overwritten, but not those of the receiver)")
+                               "errors over time, into this folder (created with any missing parent folders; "
+                               f"{EXISTING_FILES})")
     live = parts.add_parser(
         "simulate-live", allow_abbrev=False,
         help="follow simulated walks with a virtual receiver that knows only the map file",
@@ -232,11 +234,11 @@ def add_field_parser(commands):
     live.add_argument("site", metavar="SITE.json", help="the site file")
     live.add_argument("map", metavar="MAP.bin", help="the map file, written by 'field map'")
     add_setting_options(live, groups=(*WORLD_GROUPS, "Real-world effects"),
-                        fields=("seed", "drift_sigma_db", "facing_spread_deg", "track_walks", "track_minutes"))
+                        fields=("seed", "drift_sigma_db", "facing_spread_deg", "track_walks", "track_minutes"),
+                        help_texts=WALK_HELP)
     live.add_argument("--csv", metavar="PATH",
                       help="also write the true and the live position of every update to this CSV file (walk, time_s, "
-                           "true_x_m, true_y_m, live_x_m, live_y_m; an existing file is overwritten, but not one of "
-                           "the receiver)")
+                           f"true_x_m, true_y_m, live_x_m, live_y_m; {EXISTING_FILE})")
     for command in (new, plan, virtual, route, walk, scan, device_map, recorded, live):
         command.add_argument("--json", action="store_true", help="print one JSON object instead of text")
 
@@ -299,11 +301,10 @@ def _run_simulate_walk(args):
     if args.map is not None:
         device_map = _read(read_device_map, args.map, site)
         warnings = outdated_warnings(site, device_map)
-        frames = update_timing(site.settings)[1]
-        if (device_map.period_ms, device_map.frames) != (site.period_ms, frames):
+        if (device_map.period_ms, device_map.frames) != (site.period_ms, site.frames_per_update):
             raise UsageError(f"the map {args.map!r} has another timing than the site: a period of "
                              f"{device_map.period_ms} ms and {device_map.frames} frames per update instead of "
-                             f"{site.period_ms} ms and {frames}; make it again with 'field map'")
+                             f"{site.period_ms} ms and {site.frames_per_update}; make it again with 'field map'")
     walk = simulate_walk(site, route, settings, args.walk, device_map)
     _check_live(walk.live, args.map)
     write_output(args.out, "walk", lambda: save_walk(site, walk, args.out))
@@ -326,26 +327,29 @@ def _run_scan(args):
 
 
 def _run_map(args):
-    refresh = [] if args.refresh is None else [args.refresh]
-    inputs = [args.site, *args.scans, *refresh]
+    walks = args.refresh or []
+    if len(walks) > 1:
+        raise UsageError(f"--refresh is given {len(walks)} times, but only one walk can correct the map")
+    inputs = [args.site, *args.scans, *walks]
     _check_output(args.out, "map", "--out", inputs)
     _refuse_foreign(args.out)
     if args.figures is not None:
         _check_figures(args.figures, MAP_FIGURE_FILES, "--out", args.out, inputs)
     site = _read(read_site, args.site)
-    scan = _read(read_scan, site, args.scans)
-    walk = None if args.refresh is None else _read(read_walk, args.refresh, site)
+    scan = _read(read_scan, site, args.scans, walks)
+    walk = _read(read_walk, walks[0], site, None, args.scans) if walks else None
     try:
-        raw = make_device_map(site, scan, walk)
+        refresh = None if walk is None else refresh_walk(scan, walk)
+        raw = make_device_map(site, scan, refresh)
     except MODEL_ERRORS as exc:
-        raise UsageError(f"no map can be made from {', '.join(map(repr, [*args.scans, *refresh]))}: {exc}") from None
+        raise UsageError(f"no map can be made from {', '.join(map(repr, [*args.scans, *walks]))}: {exc}") from None
     device_map = parse_device_map(raw)
     write_output(args.out, "map", lambda: replace_file(args.out, raw))
     if args.figures is not None:
         _save_figures(args.figures, MAP_FIGURE_FILES, site, scan, device_map)
     updates, warnings = None, map_warnings(scan)
     if walk is not None:
-        updates, warnings = int(refresh_updates(scan, walk).sum()), [*walk.warnings, *warnings]
+        updates, warnings = len(refresh.rssi), [*walk.warnings, *warnings]
     return _output(args, device_map_report(site, scan, device_map, updates, warnings), format_device_map, site)
 
 
@@ -360,9 +364,12 @@ def _run_walk(args):
     walk = _read(read_walk, args.walk, site, device_map)
     # The corrected route has 64-bit numbers and would hide that the receiver, with 32 bits, cannot use this map. Only
     # whether the positions are finite counts here, so any random numbers will do.
-    _check_live(live_positions(device_map, walk.rssi, np.random.default_rng(0)), args.map)
+    updates = len(walk.rssi)
+    _check_live(live_positions(device_map, walk.rssi, np.random.default_rng(0), _progress("map check", updates)),
+                args.map)
     try:
-        corrected = correct_route(device_map, walk.rssi, walk.interval_s, progress=_progress(len(walk.rssi)))
+        corrected = correct_route(device_map, walk.rssi, walk.interval_s,
+                                  progress=_progress("corrected route", updates))
     except ValueError as exc:
         raise UsageError(f"no route can be computed from the walk {args.walk!r}: {exc}") from None
     result = WalkResult(walk, corrected)
@@ -396,15 +403,15 @@ def _parse_point(text):
     return parse_station(text, "a checkpoint")
 
 
-def _progress(updates):
-    """What tells the user every few seconds, on stderr, how far the corrected route is."""
+def _progress(what, updates):
+    """What tells the user every few seconds, on stderr, how far a long calculation is."""
     shown = time.monotonic()
 
     def progress(done):
         nonlocal shown
         if time.monotonic() - shown >= PROGRESS_S:
             shown = time.monotonic()
-            print(f"corrected route: {done} of {updates} updates", file=sys.stderr, flush=True)
+            print(f"{what}: {done} of {updates} updates", file=sys.stderr, flush=True)
 
     return progress
 

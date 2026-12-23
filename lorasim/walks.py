@@ -248,25 +248,34 @@ class _Receiver:
         self._frequency = channel_frequency_mhz(s.sub_band, s.bw_khz)
         self._noise_dbm = float(noise_floor_dbm(s.bw_khz, s.noise_figure_db))
 
-    def frames(self, x, y, facing, stays, fields):
+    def frames(self, x, y, facing, stays, fields, senders=None):
         """``(received, RSSI in dBm, SNR in dB)`` of a frame of every station at every moment, each (moments, 4).
 
         ``x``, ``y``, ``facing`` and ``stays`` (standing still since the moment before) hold one value per moment;
-        ``fields`` are the station fields subtracted from the received power.
+        ``fields`` are the station fields subtracted from the received power. With ``senders``, the index of the only
+        station that sends at each moment, the results are (moments, 1).
         """
         s = self._s
+        # Drawn for all stations, also with ``senders``: the random numbers of a seed stay the same.
         gain = multipath_gain_db(s.k_factor, (x.size, N_STATIONS), self._rng)
         gain = gain[np.maximum.accumulate(np.where(stays, 0, np.arange(x.size)))]
         fading = gain + self._rng.normal(0.0, float(s.frame_noise_db), (x.size, N_STATIONS))
-        power = np.empty((x.size, N_STATIONS))
-        for start in range(0, x.size, _FRAMES_PER_PART):
-            stop_point(self._stop)
-            part = slice(start, start + _FRAMES_PER_PART)
-            px, py = x[part], y[part]
-            power[part] = (_base_power_dbm(s, px, py, self._stations, self._frequency)
-                           - sum(station_values(f, px, py) for f in fields)
-                           - _body_loss_db(float(s.body_loss_db), px, py, self._stations, facing[part])
-                           + fading[part])
+        everyone = range(N_STATIONS)
+        if senders is None:
+            groups = [(np.arange(x.size), everyone)]
+        else:
+            fading = np.take_along_axis(fading, senders[:, None], axis=1)
+            groups = [(np.flatnonzero(senders == j), [j]) for j in everyone]
+        power = np.empty(fading.shape)
+        for moments, stations in groups:
+            for start in range(0, moments.size, _FRAMES_PER_PART):
+                stop_point(self._stop)
+                part = moments[start:start + _FRAMES_PER_PART]
+                px, py, places = x[part], y[part], [self._stations[j] for j in stations]
+                power[part] = (_base_power_dbm(s, px, py, places, self._frequency)
+                               - sum(station_values([f[j] for j in stations], px, py) for f in fields)
+                               - _body_loss_db(float(s.body_loss_db), px, py, places, facing[part])
+                               + fading[part])
         received = power - self._noise_dbm >= SNR_LIMIT_DB[int(s.sf)]
         reported = np.asarray(reported_rssi(power, self._noise_dbm)) + float(s.rssi_offset_db)
         # A path loss too large to compute is a frame that does not arrive, as in the scan; only a received power can
@@ -394,7 +403,7 @@ def simulate_checkpoint_walk(settings, x, y, period_ms, rng, longest_ms):
         seconds = np.arange(math.ceil(walked_s[-1]) + 1.0)  # the straying is smooth, so one value a second is enough
         dx, dy = (np.interp(walked_s, seconds, stray) for stray in _stray(seconds, rng))
         at_x, at_y = path.position(t)
-        found = _Receiver(s, rng).frames(at_x + dx, at_y + dy, path.direction(t), path.stays(t), [*since_scan, drift])
-    received, rssi, snr = (values[np.arange(time_ms.size), station] for values in found)
+        received, rssi, snr = (values.ravel() for values in _Receiver(s, rng).frames(
+            at_x + dx, at_y + dy, path.direction(t), path.stays(t), [*since_scan, drift], station))
     return CheckpointWalk(presses=presses, end_ms=end_ms, time_ms=time_ms[received], station=station[received],
                           rssi=rssi[received], snr=snr[received])
