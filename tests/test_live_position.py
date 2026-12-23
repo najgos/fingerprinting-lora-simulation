@@ -58,6 +58,18 @@ def test_a_station_changes_the_weight_and_the_map_error():
     assert live._particles[0]["error"][0] == pytest.approx(0, abs=1e-5)
 
 
+def test_the_next_update_expects_the_map_error_learnt_so_far():
+    # The particle of the test above, after its first update: -53 dBm is now expected, 3 dB less than heard. Variance
+    # 2.4 + 6 = 8.4, gain 2 / 7.
+    live = receiver({"x": [50], "y": [0], "direction": [0], "turn": [0], "offset": [2], "half_loss": [3]})
+    live._particles["error"], live._particles["variance"] = [[0, 2, 0, 0]], [[4, 2.4, 4, 4]]
+    live._weigh(live._cell(), np.array([NAN, -50, NAN, NAN], dtype=np.float32))
+    p = live._particles[0]
+    assert p["error"].tolist() == pytest.approx([0, 2 + 6 / 7, 0, 0])
+    assert p["variance"].tolist() == pytest.approx([4, 12 / 7, 4, 4])
+    assert p["log_weight"] == pytest.approx(-0.5 * (9 / 8.4 + 2.128232))
+
+
 def test_the_map_error_is_forgotten_with_the_distance():
     variance = np.full((4, 6, 11), 4.0)
     variance[:, 0, 6] = 8.0  # the cell at (60, 0)
@@ -102,11 +114,33 @@ def test_one_heavy_particle_takes_all_places():
     assert live._particles["x"].tolist() == [20, 20, 20]
 
 
+def test_copies_differ_in_what_is_constant_during_a_walk():
+    n = 5000
+    live = receiver({"offset": [2] * n, "half_loss": [3] * n, "turn": [0.5] * n, "log_weight": [0] + [-300] * (n - 1)})
+    live._resample(live._mean()[1])
+    p = live._particles
+    # The standard deviations 0.1 dB, 0.1 dB and 0.02 rad.
+    for name, mean, sd in (("offset", 2, 0.1), ("half_loss", 3, 0.1), ("turn", 0.5, 0.02)):
+        assert p[name].mean() == pytest.approx(mean, abs=0.1 * sd), name
+        assert p[name].std() == pytest.approx(sd, rel=0.05), name
+
+
 def test_long_updates_are_walked_in_steps():
     for frames, period_ms, steps, step_s in ((1, 4122, 1, 4.122), (3, 4122, 3, 4.122), (5, 413, 1, 2.065),
                                              (1, 3_600_000, 60, 5.0)):
         live = receiver(frames=frames, period_ms=period_ms)
         assert (live._steps, live._step_s) == (steps, pytest.approx(step_s))
+
+
+def test_an_update_walks_all_its_steps():
+    n = 2000
+    live = receiver({"x": [10] * n, "y": [25] * n}, frames=3, period_ms=4000, leg_s=1e9)
+    live.update([NAN] * 4)
+    for name, value in (("x", 10), ("y", 25), ("direction", 0), ("speed", 1)):
+        live._particles[name] = value
+    x, _ = live.update([NAN] * 4)
+    # 12 s at 1 m/s in three steps of 4 s, along +x.
+    assert x == pytest.approx(22, abs=0.1) and np.median(live._particles["x"]) == pytest.approx(22, abs=0.1)
 
 
 def test_the_start_uses_the_numbers_of_the_map():
@@ -115,6 +149,8 @@ def test_the_start_uses_the_numbers_of_the_map():
     assert p["half_loss"].min() == pytest.approx(2, abs=0.05) and p["half_loss"].max() == pytest.approx(5, abs=0.05)
     assert p["x"].max() == pytest.approx(100, abs=1) and p["y"].max() == pytest.approx(50, abs=1)
     assert (p["speed"] == 0).mean() == pytest.approx(0.1, abs=0.02)
+    # The body is turned by 20 degrees against the walking direction, 0.349 rad.
+    assert p["turn"].mean() == pytest.approx(0, abs=0.02) and p["turn"].std() == pytest.approx(0.349, abs=0.015)
     # With a refresh walk the two numbers are the mean and the standard deviation.
     p = receiver(particles=5000, refreshed=True, body_loss_db=(10.0, 1.0))._particles
     assert p["half_loss"].mean() == pytest.approx(5, abs=0.05) and p["half_loss"].std() == pytest.approx(0.5, abs=0.03)

@@ -68,6 +68,11 @@ Measured in the 12 worlds of E2.K5, several random streams each; the existing tr
 - Receiver state: 64 bytes per particle, resampled in place with a u16 copy count. Estimated, not measured: 157 additions and
   multiplications per particle and update, some 55 ms for 2000 particles; memory is the limit, not time. The memory of the
   board (512 kB internal, 8 MB external) is from memory, to be compared with the data sheet.
+- Duties of the receiver with a map, in the document: checks in the order kind, version, size, CRC-32, numbers, site id, memory; a
+  refused map is not used, changed or silently replaced by an older one; site id and map id are shown; frames with another
+  site id are never used; time without updates is made up by updates with no station heard; no position before the first
+  station was heard; the number of stations heard is shown with every position.
+- Comparing a port with the model needs about 20 random streams per world; 4 streams differ by 3 % by chance.
 
 ## Interface
 
@@ -193,7 +198,7 @@ Little-endian. Header of 128 bytes, then the grids, then the checksum:
 | 16 | f32 x 2 | width and height of the area, m |
 | 24 | f32 x 8 | x and y of stations 1 to 4, m |
 | 56 | u16 x 2 | columns nx and rows ny of the grids, at least 2 each |
-| 60 | u8 | usable stations, bit 0 = station 1 |
+| 60 | u8 | usable stations, bit 0 = station 1; bits 4 to 7 ignored; none usable: refused |
 | 61 | u8 | bit 0 = corrected by a refresh walk (stage 3), else 0 |
 | 62 | u16 | particles |
 | 64 | u32 | frequency, Hz |

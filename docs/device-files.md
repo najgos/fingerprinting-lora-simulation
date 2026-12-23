@@ -5,17 +5,26 @@ This document describes the files a real site needs, exactly enough to write the
 | File | Written by | Read by | Content |
 |---|---|---|---|
 | `plan.csv` | the program, `field plan` | the receiver | the site, the radio settings and the points to measure, in walking order |
-| `scan.csv` | the receiver | the program, `field scan` | every frame received at those points |
+| `scan.csv` | the receiver | the program, `field scan` and `field map` | every frame received at those points |
+| `map.bin` | the program, `field map` | the receiver | everything the receiver needs to show the position during a walk |
 
-**The firmware does not exist yet**, neither for the stations nor for the receiver. Until then `field simulate-scan` writes the scan of a virtual receiver. What this document demands of the firmware is marked as a **duty**; what it leaves open is listed under [Left to the firmware](#left-to-the-firmware). The files for the device map and for the walks are not defined yet.
+**The firmware does not exist yet**, neither for the stations nor for the receiver. Until then `field simulate-scan` writes the scan of a virtual receiver, and `field simulate-live` follows simulated walks with a map. What this document demands of the firmware is marked as a **duty**; what it leaves open is listed under [Left to the firmware](#left-to-the-firmware). The files that record a walk are not defined yet; the [live position](#live-position) works without them.
 
-The facts about the radio chip SX1262 are from memory and marked with **(datasheet)**. Compare them with its datasheet before relying on them.
+Not every number here is equally certain. These marks tell where a number comes from:
+
+- **(datasheet)**: a fact about the radio chip SX1262 or the board XIAO ESP32-S3, written from memory. Compare it with the data sheet before relying on it.
+- **(simulated)**: measured in simulations only, never with real devices.
+- **(estimated)**: worked out by counting, not measured.
+
+What people do on a walk is assumed, and the text says so there. Everything else is a definition.
 
 The files travel as on a USB drive: the receiver shows up on the computer as a disk, and the user copies them.
 
 Words used here: a **node** is a point of the grid where the person stands and measures. A **station** is one of the four transmitters, numbered 1 to 4. A **cycle** is the time in which every station sends one frame. A **measurement** is one node in one body direction.
 
-## Rules for both files
+## Rules for the text files
+
+They hold for `plan.csv` and `scan.csv`.
 
 - Plain ASCII text. Every line ends with LF (byte `0A`). The program also reads CR LF.
 - Columns are separated by a comma, without spaces and without quotes.
@@ -253,13 +262,480 @@ Station 3 of the example in cycle 1000 with 3.70 V: `32 A9 3B A7 03 00 00 03 E8 
 - The **cycle counter** goes up by 1 from cycle to cycle, and all four stations send the same number in the same cycle. The receiver counts the frames with it, also those it did not receive.
 - A cycle lasts `#period` ms. No station sends more often: the period keeps the legal duty cycle of the sub-band.
 
+## map.bin
+
+The map holds everything the receiver needs to show the position during a walk: the area, the stations, the radio settings, the expected RSSI of every station anywhere in the area, how uncertain it is, and the numbers of the calculation. The receiver needs no plan and no scan for a walk. The commands that write the map:
+
+```
+python -m lorasim field scan example.json scan-001.csv scan-002.csv
+python -m lorasim field map example.json scan-001.csv scan-002.csv --out map.bin
+```
+
+The file may have any name; it is called `map.bin` here. It is binary: a header of 128 bytes, two groups of grids, and a checksum. All numbers are little-endian (lowest byte first). `u8`, `u16` and `u32` are whole numbers without sign of 1, 2 and 4 bytes, `i16` is one with sign of 2 bytes (two's complement), `f32` is a 32-bit IEEE 754 float.
+
+| Offset | Type | Content |
+|---|---|---|
+| 0 | char x 4 | `LMAP`, the bytes `4C 4D 41 50` |
+| 4 | u16 | version of the format, 1 |
+| 6 | u16 | size of the header in bytes, 128 |
+| 8 | u32 | size of the whole file in bytes, 132 + 16 nx ny |
+| 12 | u32 | site id. As 8 lowercase hex digits it is the one of the plan: `32a93ba7` is the number 0x32A93BA7, in the file the bytes `A7 3B A9 32`. In the radio frame the order is the other way round |
+| 16 | f32 | width of the area, along x, m |
+| 20 | f32 | height of the area, along y, m |
+| 24 | f32 x 8 | x and y of station 1, x and y of station 2, then 3 and 4, m |
+| 56 | u16 | nx, columns of the grids, at least 2 |
+| 58 | u16 | ny, rows of the grids, at least 2 |
+| 60 | u8 | usable stations: bit 0 (the lowest) is station 1, bit 3 is station 4. A station whose bit is 0 was never received in the scan |
+| 61 | u8 | bit 0: 1 when the map was corrected by a refresh walk. The program does not write such maps yet, but the bit changes the meaning of the body loss at offset 96. The other bits are 0; ignore them |
+| 62 | u16 | number of particles, 100 to 10,000 |
+| 64 | u32 | radio: frequency, Hz |
+| 68 | u32 | radio: bandwidth, Hz |
+| 72 | u8 | radio: spreading factor |
+| 73 | u8 | radio: payload, bytes |
+| 74 | u16 | frames of a station averaged in one update, at least 1 |
+| 76 | u32 | period: time between two frames of one station (a cycle), ms, at least 1 |
+| 80 | f32 | correlation distance of the errors of the map, m |
+| 84 | f32 | noise variance of one update, dB², to be used as it is |
+| 88 | f32 | receiver offset, what the receiver reports too much: mean, dB |
+| 92 | f32 | receiver offset: standard deviation, dB |
+| 96 | f32 | body loss, dB: the lowest value, or the mean when the bit at offset 61 is 1 |
+| 100 | f32 | body loss, dB: the highest value, or the standard deviation when the bit at offset 61 is 1 |
+| 104 | f32 | mean duration of a straight leg of a walk, s |
+| 108 | 20 bytes | zero; ignore them |
+| 128 | i16 x 4 nx ny | expected RSSI in steps of 0.01 dBm, the grid of station 1, then those of 2, 3 and 4 |
+| 128 + 8 nx ny | u16 x 4 nx ny | variance of the expected RSSI in steps of 0.01 dB², in the same order. 65535 means 655.35 dB² or more |
+| 128 + 16 nx ny | u32 | CRC-32 of all bytes before it |
+
+- Every number of the header lies at a multiple of its own size, so a C structure without added gaps can be laid over it.
+- **Grids.** A grid goes row by row, the row at y = 0 first, and in a row from x = 0 on. The cell in column i (0 to nx - 1) and row j (0 to ny - 1) lies at x = i · width / (nx - 1), y = j · height / (ny - 1), so the outer cells lie on the edges of the area. Its number is c = j · nx + i. For station s (1 to 4) its RSSI stands at offset 128 + 2 · ((s - 1) · nx · ny + c), its variance at 128 + 8 · nx · ny + 2 · ((s - 1) · nx · ny + c).
+- An RSSI of -6325 is -63.25 dBm, a variance of 900 is 9 dB², which is a standard deviation of 3 dB. The grids of a station that is not usable hold 0 everywhere and mean nothing.
+- The expected RSSI is the mean over all body directions, for a receiver without an offset. The variance holds the uncertainty of the map and an allowance for changes of the site since the scan.
+- **Size.** The format allows 2500 to 10,000 cells, 40,132 to 160,132 bytes. The program writes at most 5000 cells, so at most 80,132 bytes.
+- **CRC-32** is the one of ZIP and PNG files: polynomial 0x04C11DB7, computed lowest bit first (0xEDB88320), start value and final XOR 0xFFFFFFFF. The nine characters `123456789` give 0xCBF43926.
+- The **map id** is this checksum as 8 lowercase hex digits. `field map` prints it. Any change to the map gives another map id, also one that leaves the site id as it is, such as a corrected station position or a further scan.
+
+### Duties when a map is loaded
+
+The receiver checks the map every time it loads it, at the latest when a walk starts. It checks in this order and stops at the first check that fails.
+
+| Check | If it fails, the receiver says |
+|---|---|
+| The first 4 bytes are `LMAP` | this is not a map |
+| The version is 1, if the file has at least 6 bytes. This comes before the checks below, because another version may be laid out differently | the map has a newer format, the firmware is too old for it |
+| The file has at least 132 bytes, and exactly as many as the number at offset 8 says | the map is damaged: it was cut or is too long |
+| The CRC-32 is right | the map is damaged |
+| The size of the header is 128; nx and ny are at least 2; nx · ny is 2500 to 10,000; the size of the file is 132 + 16 nx ny; the particles, frames and period are in the ranges of the table; no `f32` is infinite or not a number; width, height, correlation distance, noise variance and duration of a leg are above 0; the standard deviation of the offset and both numbers of the body loss are not below 0 | the map holds numbers that are not allowed |
+| The site id is the one of the plan in use, if the receiver has one | the map is of another site |
+| The memory is enough for the particles and the grids, see [Memory](#memory-and-computing-time) | the map is too large for this receiver |
+
+- **Duty:** the receiver does not use a map that fails a check, not even in part, and shows no position with it. It says so, and does not go back to an older map without asking. It does not delete or change the file. The remedy is to copy the map again, for a newer format also new firmware.
+- **Duty:** the receiver shows the site id and the map id of the map it uses. An older map of the same site passes all checks, so only the person can tell it: the map id must be the one `field map` printed last.
+- **Duty:** it checks the bytes that it then uses, i.e. it reads the file into the memory first and checks it there.
+- Without a plan the receiver cannot see that a map is of another site. No wrong position comes from it, because frames with another site id than that of the map are never used. If it receives only such frames, it says that the map and the stations are of different sites.
+
+## Live position
+
+This section gives the whole calculation of the position on the receiver, from the frames to the coordinates. It needs `map.bin`, the RSSI of the frames, random numbers and a clock, nothing else: no compass, no step counter, no GPS and no start position.
+
+The method is a particle filter. A **particle** is one guess of everything the receiver does not know: where the person is, how they walk, how they hold their body, and what the map says wrongly there. The receiver keeps a few thousand of them. All of them walk about at random as people walk; those that fit the RSSI get a larger weight and are copied, the others die out. The position is the weighted mean.
+
+### Updates
+
+An **update** covers F whole cycles in a row, F being the frames per update at offset 74. It lasts
+
+T = F · period / 1000 seconds.
+
+1. For the walk the receiver sets the radio as the map says, with the further settings listed in [The radio frame](#the-radio-frame). It follows the cycles of the stations as during a scan.
+2. It uses a frame when its checksum is right, its site id is the one of the map and its station number is 1 to 4.
+3. For every station it takes the mean of the RSSI, in dBm, of the frames received in the update: their sum divided by the number received, not by F. The RSSI is the one the chip reports, as in `scan.csv`, without any correction. Example with F = 2: -60.0 and -61.0 give -60.5; with only -62.0 received it is -62.0.
+4. A station without any frame in the update is **not heard**. It gets no replacement value, neither the last RSSI nor a very low one.
+5. At the end of the F cycles, by the clock, the calculation below runs once and gives one position. It must be finished before the next update ends, and meanwhile the receiver keeps receiving the frames of the next one.
+
+**Duty:** every update stands for the time T, so none may be left out, also when no station was heard. If more time passes without an update, e.g. because the cycle counter jumped and the cycles began anew, the receiver calculates one update without any station heard for every whole T that passed.
+
+The position belongs to the middle of the update. It is therefore T/2 old when the update ends.
+
+### The start of a walk
+
+The receiver draws all particles anew at the start of every walk, as described under [Step 0](#step-0-new-particles). The first update is the first F whole cycles after that. If no station has been heard since the receiver was switched on, it listens for one whole cycle first and then goes by its own clock, as in a scan.
+
+The particles start all over the area, so nobody has to say where the walk begins. It takes a while until they have found the person: the errors given below leave out the first 60 s. Before any station was heard the position is just about the middle of the area. **Duty:** the receiver shows no position before the first station was heard, and shows with every position how many stations were heard in the update.
+
+The person carries the same receiver as in the scan, in front of the body, at the same height, and looks where they walk. The calculation relies on it.
+
+### Numbers from the map
+
+s is the number of a station, 1 to 4, and c that of a cell, from 0, as in the section on [map.bin](#mapbin).
+
+| Name here | Offset in map.bin | Meaning |
+|---|---|---|
+| W, H | 16, 20 | width and height of the area, m |
+| sx[s], sy[s] | 24 to 52 | position of station s, m |
+| nx, ny | 56, 58 | columns and rows of the grids |
+| usable[s] | 60 | whether the map knows station s: bit s - 1 |
+| refreshed | 61 | bit 0: which meaning body1 and body2 have |
+| N | 62 | number of particles |
+| F, period | 74, 76 | frames per update; length of a cycle, ms |
+| L | 80 | correlation distance, m: how far one has to walk until the map errs differently |
+| R | 84 | noise variance of one update, dB². The program has added everything the calculation needs. Do not divide it by the number of frames received |
+| offset_mean, offset_sd | 88, 92 | receiver offset, dB |
+| body1, body2 | 96, 100 | body loss, dB |
+| leg | 104 | mean duration of a straight leg, s |
+| rssi[s][c] | from 128 | expected RSSI of station s in cell c, dBm: the i16 / 100 |
+| variance[s][c] | from 128 + 8 nx ny | its variance, dB²: the u16 / 100 |
+
+The program computes L, R, the RSSI and its variance from the scan. The receiver offset (now the mean 0 and the standard deviation 5 dB), the body loss (now 0 to 15 dB) and the leg (now 0.25 s for every metre of W + H, at most 120 s) are assumptions of the program. The receiver takes them from the map all the same and does not build them in: a later version of the program may write others.
+
+### Constants of the firmware
+
+These are the same for every site, so they are not in the map. Those down to WANDER_SPEED describe how people walk. **They are assumptions**: they come from no measurement of real people. STEP_MAX, STEPS_MAX, RESAMPLE and the JITTER values are settings of the method.
+
+| Name here | Value | Unit | Meaning |
+|---|---|---|---|
+| V_MIN, V_MAX | 0.5, 1.5 | m/s | slowest and fastest walking speed |
+| STAND_START | 0.1 | | share of the particles that stand still at the start |
+| TURN_SD | 0.349066 (20 degrees) | rad | standard deviation of the angle between the body and the walking direction |
+| STAND_SHARE | 0.3 | | share of the straight legs that end with a stop |
+| STAND | 17 | s | mean length of a stop |
+| WANDER_POS | 0.15 | m | standard deviation of the straying after one second, in x and in y |
+| WANDER_DIR | 0.03 | rad | the same for the walking direction |
+| WANDER_SPEED | 0.03 | m/s | the same for the speed |
+| STEP_MAX | 5 | s | a longer update is walked in several steps |
+| STEPS_MAX | 60 | | at most so many steps per update |
+| RESAMPLE | 0.5 | | below this share of effective particles they are drawn anew |
+| JITTER_OFFSET | 0.1 | dB | standard deviation of the change of the offset when particles are copied |
+| JITTER_BODY | 0.1 | dB | the same for half the body loss |
+| JITTER_TURN | 0.02 | rad | the same for the turn of the body |
+
+### What a particle holds
+
+16 floats of 32 bits, 64 bytes:
+
+| Name here | Unit | Meaning |
+|---|---|---|
+| x, y | m | position |
+| direction | rad | walking direction: 0 along +x, π/2 along +y |
+| speed | m/s | 0 while standing |
+| turn | rad | the body against the walking direction |
+| offset | dB | receiver offset |
+| half | dB | half the body loss |
+| logw | | natural logarithm of the weight, up to a constant that is the same for all particles |
+| error[4] | dB | per station: how much more is received at this place than the map says |
+| var[4] | dB² | per station: the variance of that error, i.e. how uncertain it still is |
+
+All calculations are made with 32-bit floats. With 64 bits the positions are not measurably better **(simulated)**, and the chip computes them much more slowly **(datasheet)**: in C++ write `expf`, `sqrtf`, `0.5f`.
+
+### Random numbers
+
+- `U()` is uniform from 0 up to, but not including, 1. From a random `uint32_t r` take `(r >> 8) * (1.0f / 16777216.0f)`; `r / 4294967296.0f` can be rounded up to 1.
+- `Z()` is normal with the mean 0 and the standard deviation 1. For example, two new numbers u and v of `U()` give two independent ones: √(-2 ln(1 - u)) · cos(2πv) and √(-2 ln(1 - u)) · sin(2πv).
+
+Every `U()` and `Z()` below is a **new** number, for every particle and every place where it stands; the one exception is marked in step 5. Any good generator of 32-bit numbers will do, and any start value, but not the same one before every update. The order in which the numbers are drawn does not matter.
+
+### Prepared once per walk
+
+```
+T        = F * period / 1000                  seconds, as a float
+steps    = min(STEPS_MAX, ceil(T / STEP_MAX))
+dt       = min(T / steps, STEP_MAX)           seconds of one step
+p_leg    = 1 - exp(-dt / leg)                 probability that a straight leg ends in one step
+p_stand  = 1 - exp(-dt / STAND)               probability that a stop ends in one step
+w_pos    = WANDER_POS   * sqrt(dt)
+w_dir    = WANDER_DIR   * sqrt(dt)
+w_speed  = WANDER_SPEED * sqrt(dt)
+```
+
+With T = 4.122 s there is one step of 4.122 s, with T = 12 s there are three of 4 s. Only an update of more than 300 s is walked for less than its time.
+
+### Step 0: new particles
+
+Once at the start of a walk, for every particle:
+
+```
+x         = W * U()
+y         = H * U()
+direction = (2 * U() - 1) * π
+speed     = 0                                 if U() < STAND_START
+            V_MIN + (V_MAX - V_MIN) * U()     otherwise
+turn      = TURN_SD * Z()
+offset    = offset_mean + offset_sd * Z()
+half      = 0.5 * (body1 + (body2 - body1) * U())     if refreshed is 0
+            0.5 * |body1 + body2 * Z()|               if refreshed is 1
+logw      = 0
+error[s]  = 0                                 for all four stations
+```
+
+`var` gets its value in the first update.
+
+### The steps of one update
+
+Steps 1 to 3 need no other particle, so they can be done for one particle after the other. Steps 4 and 5 need the results of all of them.
+
+| Step | What | Random numbers per particle |
+|---|---|---|
+| 1 | the particle walks on for the time T; **not in the first update** of a walk | per step of dt: walking 2 `Z()`, everybody 1 `U()`; when a leg or a stop ends 2 to 5 `U()` more; walking at the end 2 `Z()` |
+| 2 | its map error is partly forgotten; **in the first update** its variance is set instead | none |
+| 3 | every station heard changes its weight and its map error | none |
+| 4 | the position is the weighted mean | none |
+| 5 | if few particles carry the weight, copy the heavy ones over the light ones | 1 `U()` for all together, 3 `Z()` for every particle |
+
+#### Step 1: walk
+
+`clip(v, a, b)` is v, but at least a and at most b. In every update but the first:
+
+```
+x0 = x;  y0 = y                               the place at the last update, needed in step 2
+repeat steps times:
+    walks = speed > 0
+    if walks:                                 direction and speed change a little
+        direction = direction + w_dir * Z()
+        speed     = clip(speed + w_speed * Z(), V_MIN, V_MAX)
+    vx = speed * cos(direction);  vy = speed * sin(direction)
+    x1 = x + dt * vx;  y1 = y + dt * vy
+    outside = x1 < 0 or x1 > W or y1 < 0 or y1 > H
+    u = U()
+    if (walks and (u < p_leg or outside)) or (not walks and u < p_stand):
+        part = dt * U()                       until then the particle goes on as before
+        cx = clip(x + part * vx, 0, W)
+        cy = clip(y + part * vy, 0, H)
+        if not walks or U() >= STAND_SHARE:   then it walks towards a random point of the area
+            tx = W * U();  ty = H * U()
+            direction = atan2(ty - cy, tx - cx)
+            speed     = V_MIN + (V_MAX - V_MIN) * U()
+        else:                                 or stands still; direction stays
+            speed = 0
+        x1 = cx + (dt - part) * speed * cos(direction)
+        y1 = cy + (dt - part) * speed * sin(direction)
+    if speed > 0:                             it does not walk quite straight
+        x1 = x1 + w_pos * Z()
+        y1 = y1 + w_pos * Z()
+    x = clip(x1, 0, W);  y = clip(y1, 0, H)
+```
+
+A particle that stands still and goes on standing keeps its x, y and direction exactly.
+
+#### Step 2: the cell, and the map error after the way walked
+
+The nearest cell of the grids, with the place after step 1:
+
+```
+i = floor(x / W * (nx - 1) + 0.5)
+j = floor(y / H * (ny - 1) + 0.5)
+c = j * nx + i
+```
+
+In the first update: `var[s] = variance[s][c]` for all four stations.
+
+In every other update the error at the new place is only partly the one at the place of the last update. Once per update, not per step of dt:
+
+```
+d = sqrt((x - x0)² + (y - y0)²)               m, straight from place to place
+a = exp(-d / L)
+for all four stations, heard or not:
+    error[s] = a * error[s]
+    var[s]   = a² * var[s] + (1 - a²) * variance[s][c]
+```
+
+#### Step 3: compare with the RSSI
+
+```
+facing = direction + turn
+for every station s that was heard and is usable:
+    dx = sx[s] - x;  dy = sy[s] - y
+    dist = sqrt(dx² + dy²)
+    body = half * (dx * cos(facing) + dy * sin(facing)) / dist       0 if dist is 0
+    expected = rssi[s][c] + offset + body + error[s]
+    surprise = (mean RSSI of station s) - expected
+    total    = var[s] + R
+    gain     = var[s] / total
+    error[s] = error[s] + gain * surprise
+    var[s]   = var[s] * (1 - gain)
+    logw     = logw - 0.5 * (surprise² / total + ln(total))
+```
+
+`body` is +half while facing the station and -half with the back to it. `ln` is the natural logarithm. Take one logarithm per station, not one of a product: the product of large variances can leave the range of a float.
+
+**Stations not heard.** For a station that was not heard, or that is not usable, step 3 does nothing: its `error` and `var` stay as step 2 left them, and `logw` does not change. If **no** station was heard, step 3 does nothing at all. The particles then only walk on, spread, and the position drifts slowly towards the middle of the area. The calculation goes on by itself when a station is heard again; it needs no new start. A missing frame is on purpose not taken as a sign of a weak signal.
+
+#### Step 4: the position
+
+```
+m = largest logw of all particles
+for every particle:  logw = logw - m;  w = exp(logw)
+sum  = Σ w
+sum2 = Σ w²
+position x = min(Σ (w * x) / sum, W)
+position y = min(Σ (w * y) / sum, H)
+```
+
+The largest weight is then 1. Very small ones become 0, which is right. `logw` keeps its new value for the next update. The position is the one before step 5. If it is not a finite number, which only a map with absurd numbers can cause, the receiver shows no position.
+
+#### Step 5: copy the heavy particles
+
+Only if `sum * sum < RESAMPLE * N * sum2`; otherwise the update ends here and `logw` stays. (sum² / sum2 is the number of particles that effectively carry the weight.)
+
+First count how many copies every particle gets. N marks stand at equal distances on a line of the length `sum`, the first at a random place, and every particle owns a stretch of the line as long as its weight. `u` is **one** random number for all marks:
+
+```
+u = U()
+k = 0;  reach = 0                             k: marks used so far
+for n = 0 to N - 1:
+    reach = reach + exp(logw of particle n)
+    count[n] = 0
+    while k < N and (k + u) * (sum / N) < reach:
+        count[n] = count[n] + 1;  k = k + 1
+count[N - 1] = count[N - 1] + (N - k)         marks left over by rounding
+```
+
+Then copy in place, all 64 bytes of a particle. No second array of particles is needed:
+
+```
+free = 0
+for n = 0 to N - 1:
+    while count[n] > 1:
+        while count[free] != 0:  free = free + 1
+        particle[free] = particle[n]
+        count[free] = 1
+        count[n] = count[n] - 1
+```
+
+Last, for **every** particle, so that copies differ and the guesses do not run out:
+
+```
+logw   = 0
+offset = offset + JITTER_OFFSET * Z()
+half   = |half + JITTER_BODY * Z()|
+turn   = turn + JITTER_TURN * Z()
+```
+
+### Memory and computing time
+
+1 kB is 1000 bytes here.
+
+| What | Bytes | With 2000 particles and 5000 cells |
+|---|---|---|
+| particles | 64 N | 128 kB |
+| `count` of step 5, u16 | 2 N | 4 kB |
+| both grids, left in 16 bits as in the file | 16 nx ny | 80 kB |
+| together | 66 N + 16 nx ny | 212 kB |
+
+- The program writes 2000 particles and at most 5000 cells. The largest map the format allows, 10,000 of both, takes 820 kB.
+- Everything else, the header included, takes less than 1 kB. The size does not grow during a walk.
+- The receiver has a XIAO ESP32-S3 with 512 kB of internal memory (SRAM), 8 MB of external memory (PSRAM) and 8 MB of flash **(datasheet)**. The internal memory is shared with the program, the screen and the disk, so how much of the 212 kB fits there has to be tried. The external memory is large enough for any map, but slower.
+- One update takes about 160 additions and multiplications and 20 to 25 functions such as `expf` or `cosf` per particle, altogether about 55 ms for 2000 particles **(estimated)**. An update lasts seconds: 4.1 s with the default radio settings. Measure the time on the board.
+
+### How good the positions are
+
+All of these are **(simulated)**: 12 simulated sites of 100 m x 100 m with a node every 10 m, 4 walks of 10 minutes on each, no refresh walk, the first 60 s left out. Nothing was measured on a real site, and real errors will probably be larger.
+
+| Particles | Mean error | Memory of the particles |
+|---|---|---|
+| 1000 | 10.3 m | 66 kB |
+| 2000 | 9.7 m | 132 kB |
+| 3000 | 9.5 m | 198 kB |
+
+On 200 m x 200 m it was 14.7 m with 2000 particles and 12.3 m with 5000. Between 2500 and 10,000 cells there was no measurable difference.
+
+### Worked example
+
+This example checks a port of the calculation without random numbers: **every `U()` is 0.5 and every `Z()` is 0.** It is one update of two particles, not the first one of a walk. The values are rounded to 4 decimals; a port with 32-bit floats should meet them within 0.001.
+
+The map: W = 100 m, H = 50 m, nx = 101, ny = 51. Stations 1 to 4 at (0, 0), (100, 0), (0, 50) and (100, 50). Station 4 is not usable. L = 20 m, R = 6 dB², leg = 50 s, F = 2, period = 2000 ms. The example needs two cells:
+
+| Cell | rssi[1] | rssi[2] | rssi[3] | variance[1] | variance[2] | variance[3] |
+|---|---|---|---|---|---|---|
+| 1209 | -66.25 | -57 | -72 | 12 | 7.5 | 11 |
+| 2054 | -63 | -64.5 | -70 | 9 | 8 | 10 |
+
+The frames of the update: station 1 with -60.0 and -61.0 dBm, station 2 with -62.0 dBm once, station 3 none, station 4 with -70.0 dBm twice. The mean RSSI is -60.5 and -62.0 dBm; station 3 was not heard, and station 4 is not used.
+
+Prepared: T = 4 s, steps = 1, dt = 4 s, p_leg = 0.0769, p_stand = 0.2097.
+
+| Before the update | Particle 1 | Particle 2 |
+|---|---|---|
+| x | 30 | 98.5 |
+| y | 20 | 10 |
+| direction | 0 | 0 |
+| speed | 1 | 1.5 |
+| turn | 0.2 | -0.3 |
+| offset | 2 | -1 |
+| half | 3 | 5 |
+| logw | 0 | -0.5 |
+| error[1] | 1 | 0 |
+| error[2] | -2 | 1 |
+| error[3] | 0.5 | -1 |
+| var[1] | 3 | 2 |
+| var[2] | 4 | 3 |
+| var[3] | 5 | 4 |
+
+Step 1: u = 0.5 is above p_leg, so particle 1 walks straight on. Particle 2 would get to x = 104.5, outside the area. Its leg therefore ends after part = 2 s, at (100, 10) after clipping. It does not stop, because 0.5 is above STAND_SHARE, and walks at 1 m/s for the other 2 s towards the point (50, 25).
+
+| After step 1 | Particle 1 | Particle 2 |
+|---|---|---|
+| x | 34 | 98.0843 |
+| y | 20 | 10.5747 |
+| direction | 0 | 2.8501 |
+| speed | 1 | 1 |
+
+| After step 2 | Particle 1 | Particle 2 |
+|---|---|---|
+| c | 2054 | 1209 |
+| d | 4 | 0.7093 |
+| a | 0.8187 | 0.9652 |
+| error[1] | 0.8187 | 0 |
+| error[2] | -1.6375 | 0.9652 |
+| error[3] | 0.4094 | -0.9652 |
+| var[1] | 4.9781 | 2.6847 |
+| var[2] | 5.3187 | 3.3081 |
+| var[3] | 6.6484 | 4.4793 |
+
+| Step 3, station 1 | Particle 1 | Particle 2 |
+|---|---|---|
+| dist | 39.4462 | 98.6527 |
+| body | -2.8364 | 3.8279 |
+| expected | -63.0177 | -63.4221 |
+| surprise | 2.5177 | 2.9221 |
+| total | 10.9781 | 8.6847 |
+| gain | 0.4535 | 0.3091 |
+| error[1] | 1.9604 | 0.9033 |
+| var[1] | 2.7207 | 1.8548 |
+| logw | -1.4867 | -2.0724 |
+
+| Step 3, station 2 | Particle 1 | Particle 2 |
+|---|---|---|
+| dist | 68.9638 | 10.7468 |
+| body | 2.6410 | -3.4831 |
+| expected | -61.4965 | -60.5179 |
+| surprise | -0.5035 | -1.4821 |
+| total | 11.3187 | 9.3081 |
+| gain | 0.4699 | 0.3554 |
+| error[2] | -1.8741 | 0.4384 |
+| var[2] | 2.8194 | 2.1324 |
+| logw | -2.7111 | -3.3058 |
+
+| Step 4 | Particle 1 | Particle 2 |
+|---|---|---|
+| logw | 0 | -0.5947 |
+| w | 1 | 0.5517 |
+
+sum = 1.5517, sum2 = 1.3044, position = (56.7853, 16.6488). Step 5 does nothing, because sum² = 2.4078 is not below 0.5 · 2 · 1.3044.
+
+A separate example for step 5, with five particles: the weights are 0.1, 1, 0, 0.3 and 0.1. sum = 1.5, sum² = 2.25 and sum2 = 1.11, so 2.25 is below 0.5 · 5 · 1.11 = 2.775 and the particles are copied. The marks stand at 0.15, 0.45, 0.75, 1.05 and 1.35.
+
+| Step 5 | 1 | 2 | 3 | 4 | 5 |
+|---|---|---|---|---|---|
+| w | 0.1 | 1 | 0 | 0.3 | 0.1 |
+| count | 0 | 4 | 0 | 1 | 0 |
+| afterwards a copy of particle | 2 | 2 | 2 | 4 | 2 |
+
 ## Left to the firmware
 
 - How the four stations keep their turns and share the cycle counter, also after one of them was switched off and on.
 - How a station gets the site id, the radio settings, the period and its number, e.g. from a copy of the plan. When the site id changes, the stations need the new one.
 - The sync word of the radio, the same in all five devices.
-- The buttons and the screen: choosing the plan, showing the node and the direction, starting, repeating and skipping a measurement, warning about a weak battery of a station.
+- The buttons and the screen: choosing the plan or the map, showing the node and the direction, starting, repeating and skipping a measurement, starting and ending a walk, drawing the position, warning about a weak battery of a station.
 - The names and folders of the files, and the form of the file with the skip marks.
 - How the receiver keeps track of the complete measurements, as long as the result is the one under [Duties between measurements](#duties-between-measurements), e.g. by reading all recordings of the site at power-up into a table with one bit per node and direction. For the largest plan that table takes 20 kB.
+- The generator of the random numbers, and how the receiver goes on receiving frames during the calculation of the live position.
 - That the receiver and the computer never write to the disk at the same time, which would damage its file system.
 - What to do when the memory is full. A row takes about 20 bytes: the default site of 100 m x 100 m, 121 nodes with 5 frames per direction, gives a scan of about 220 kB.

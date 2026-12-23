@@ -4,7 +4,7 @@
 
 A simulator of RSSI fingerprinting localization with LoRa at 868 MHz: four fixed base stations and one hand-held receiver. For a given site, radio configuration and grid it estimates the localization error and the time the field work takes. It can also add real-world effects that the ideal model leaves out and show how much each of them worsens the result. And it can follow a simulated walking person, which gives a much smaller error than single measurements.
 
-It can also prepare a real site: it writes the plan for scanning it and reads the scan its receiver recorded, see [Real measurements](#real-measurements). The firmware of the radio boards does not exist yet.
+It can also prepare a real site: it writes the plan for scanning it, reads the scan its receiver recorded and computes from it the map with which the receiver shows its position, see [Real measurements](#real-measurements). The firmware of the radio boards does not exist yet.
 
 It has a desktop window and terminal commands.
 
@@ -169,11 +169,11 @@ These are averages. After 40 s, 2 of the 20 terrains in the first row are above 
 
 ## Real measurements
 
-The commands `python -m lorasim field ...` take a real site from its description to the report of its scan. They work in the terminal only, not yet in the window, and end with the scan: the program does not make a map file for the receiver yet and does not read recorded walks.
+The commands `python -m lorasim field ...` take a real site from its description to the map file for the receiver. With this file the receiver works out by itself where it is during a walk and shows the position. The commands work in the terminal only, not yet in the window, and the program does not read recorded walks yet.
 
 **The firmware does not exist yet**, so for now only a [practice run](#a-practice-run-without-hardware) is possible. The files between the program and the receiver are described in [docs/device-files.md](docs/device-files.md), exactly enough to write the firmware from it.
 
-### From the site to the report
+### From the site to the map
 
 1. Describe the site once. Every site needs a name of its own:
 
@@ -203,20 +203,38 @@ The commands `python -m lorasim field ...` take a real site from its description
 
    If the program refuses a recording because it is empty or because its first or second line is cut, a power cut hit the receiver just as it began that file. It holds no measurement: leave it out and run the command again with the other files.
 
-A scan belongs to its site: the program refuses that of another one. If a station moves, scan again under a new site name.
+5. Make the map for the receiver, from all recordings of the site again, and copy it to the receiver:
+
+   ```
+   python -m lorasim field map garden.json scan-001.csv scan-002.csv --out map.bin --figures figures
+   ```
+
+   The map says how strongly every station should be received anywhere in the area, also between the nodes, and how sure that is. Two pictures show it: `map_rssi.png` the expected RSSI, `map_uncertainty.png` how many dB it may be off. The uncertainty is always a little higher between the nodes. A large area that stands out from the rest means that nodes are missing there or were not measured in all directions; measure them and make the map again.
+
+   The command repeats the warnings about the scan. It also warns when the map cannot use a station, because no frame of it was received, or when so few nodes received it that the uncertainty is only assumed.
+
+   It prints the id of the map, 8 characters such as `69e58e85`. Every changed map has another id, so you can check that the receiver has the latest one. `map.bin` is not a text file: opening and saving it in an editor damages it, and the receiver then refuses it. An older map may be overwritten; if `--out` names an existing file that is not a map, the program refuses.
+
+A scan and a map belong to their site: the program refuses those of another one. If a station moves, scan again under a new site name.
 
 ### A practice run without hardware
 
-`field simulate-scan` takes the place of the walk in step 3: a virtual receiver follows the plan in a simulated world and writes the recording a real one would write.
+Two commands take the place of the receiver. In step 3 `field simulate-scan` follows the plan in a simulated world and writes the recording a real receiver would write. After step 5 `field simulate-live` tries out the map: simulated people walk over the site, and a virtual receiver that knows nothing but the map file and the RSSI follows them.
 
 ```
 python -m lorasim field new practice.json --name practice --width 60 --height 40
 python -m lorasim field plan practice.json --out practice-plan.csv
 python -m lorasim field simulate-scan practice.json --out practice-scan.csv --preset realistic
 python -m lorasim field scan practice.json practice-scan.csv --csv practice-map.csv --figures practice-figures
+python -m lorasim field map practice.json practice-scan.csv --out practice.bin --figures practice-figures
+python -m lorasim field simulate-live practice.json practice.bin --preset realistic --csv practice-walks.csv
 ```
 
-To see how damage is reported, cut a line of `practice-scan.csv` in the middle or delete its last hundred lines in a text editor, and run the last command again. `simulate-scan` never replaces an existing file, because it could be a real scan.
+The last command reports how far the shown position was from the true one: here 6.3 m on average over 8 walks of 10 minutes. In 9 of 10 cases it was less than 11.5 m. The first minute of every walk does not count, because the receiver is still finding the person. `--csv` writes the true and the shown position of every moment. These are results of a simulation; a real site will probably give larger errors.
+
+Give `simulate-live` the same `--preset`, `--seed` and other options as `simulate-scan`. Only then do the walks take place in the world that was scanned; in another world the map is wrong and the errors grow.
+
+To see how damage is reported, cut a line of `practice-scan.csv` in the middle or delete its last hundred lines in a text editor, and run `field scan` again. `simulate-scan` never replaces an existing file, because it could be a real scan.
 
 ## Application
 
@@ -258,7 +276,7 @@ python -m venv .venv
 | `sweep` | mean and 90th-percentile error over the values of one parameter | `python -m lorasim sweep --param spacing_m --values 2 5 10 --repeats 3` |
 | `compare` | the ideal model, each real-world effect that is on, and all of them together | `python -m lorasim compare --preset realistic` |
 | `track` | follows simulated walking people and reports how far off their positions are | `python -m lorasim track --preset realistic` |
-| `field` | a real site: `new` describes it, `plan` writes the plan for the receiver, `simulate-scan` a scan for practice, `scan` reads a scan | `python -m lorasim field plan garden.json --out plan.csv` |
+| `field` | a real site: `new` describes it, `plan` writes the plan for the receiver, `scan` reads a scan, `map` computes the map file for the receiver; `simulate-scan` and `simulate-live` replace the receiver for practice | `python -m lorasim field plan garden.json --out plan.csv` |
 | `link` | one link: time on air, noise floor, sensitivity, path loss | `python -m lorasim link --distance 10 50 100 200` |
 | `defaults` | every setting with its default and its source | `python -m lorasim defaults` |
 | `window` | the desktop window with the same setting options | `python -m lorasim window --preset realistic` |
@@ -283,7 +301,7 @@ The simulator is a simplified model, even with the realistic preset.
   - The person faces roughly the way they walk. A body turned further away makes the error larger.
   - The refresh walk helps less, the more the site changes after it.
   - A missing frame is not read as a weak signal, so positions at the edge of reception are not accurate.
-  - It works on simulated walks only: the program reads scans of a real site, but not yet recorded walks, and it does not run on the radio boards.
+  - It works on simulated walks only: the program reads scans of a real site and makes the map for its receiver, but does not read recorded walks yet, and it does not run on the radio boards.
 
 In real terrain, especially in built-up areas or indoors, the errors will likely be larger than simulated. The simulator is best for comparing settings with each other (grid spacing, number of frames, station height, ...), not for predicting the absolute error at a real site.
 
@@ -303,7 +321,7 @@ Its random numbers differ, so results are close to version 1, not identical: wit
 
 Version 1 stays in the repository's history.
 
-Added after version 2: tracking a walking person (Tracking tab, `track`); the plan and the scan of a real site (`field`).
+Added after version 2: tracking a walking person (Tracking tab, `track`); the plan, the scan and the receiver map of a real site (`field`).
 
 ## Tests
 
@@ -332,7 +350,9 @@ lorasim/radiomap.py        the map for the tracking and its correction by the re
 lorasim/tracking.py        position of a walking person, now and after a delay
 lorasim/sites.py           a real site: its file and the plan for the receiver
 lorasim/recordings.py      reads the scan of a real site
-lorasim/virtual_receiver.py  simulated scans of a real site, for practice
+lorasim/device_map.py      the map file for the receiver, computed from a scan
+lorasim/live_position.py   the position as the receiver computes it, the model for the firmware
+lorasim/virtual_receiver.py  simulated scans and walks of a real site, for practice
 lorasim/field_commands.py  the terminal commands "field ..."; outputs.py checks of the files to write
 lorasim/sweeps.py          error versus one parameter
 lorasim/comparison.py      ideal versus realistic results
