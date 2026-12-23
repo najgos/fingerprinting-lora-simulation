@@ -10,7 +10,7 @@ Iteration: 0 / 8
 No progress: 0 / 2
 Passing: all of E0, E1 and E2
 Running: none
-Lock: none
+Lock: cse_01YBX8EenNXh2GxAu7rfpej2, since 2026-12-23 18:49
 Waiting for: accept stage 2 and approve contract 3 (stage 3 in PLAN.md)
 
 ## Now
