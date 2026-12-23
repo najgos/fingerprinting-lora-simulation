@@ -420,10 +420,12 @@ The tab is the seventh and last, text `Real site`. The check finds everything by
 | `virtual_refresh` | Record virtual refresh walk... | a refresh route saved for this site since it was opened |
 | `virtual_walk` | Record virtual walk... | a route saved for this site since it was opened, and a map |
 
-- The picture is the canvas `site_canvas`, only one at a time (`_set_view` removes the old one with `setParent(None)`), at least 500 x 400 pixels at the usual size of the window and 400 x 300 at the smallest (give it a minimum size). The window may need at
-  most 1270 x 720; it already needs 1212 x 606, which leaves the tab about 900 pixels of width.
+- The picture is the canvas `site_canvas`, only one at a time (`_set_view` removes the old one with `setParent(None)`), at least 900 x 500 pixels at the usual size of the window and 400 x 300 at the smallest (give it a minimum size). The window may need at
+  most 1270 x 720. The user wants the pictures to use the room there is (their request before the approval): the panel on the left, which belongs to the
+  simulator, is hidden while this tab is shown and comes back with the others; the route is drawn for the size of the canvas, with a title of one line
+  (the report has the details) and the legend beside or below the map, whichever leaves the larger map.
 - The pictures of a file (`figure_walk` and others) do not fit the tab as they are: small plots, legends cut off. At the usual size nothing of a picture
-  may stick out of the canvas, and the largest plot takes at least 45 % of its width or height (22 % in a picture with four maps). The files keep
+  may stick out of the canvas, and the plot takes at least 75 % of its width or height (four maps together 65 %). The files keep
   their present look.
 - Inputs: `refresh_lines` (spin box, m, default 10: `--lines`), `route_points` (line of text, `5,5 55,5 ...`: `--points`). `site_view` (choice
   of the picture): `Site`, `Scan: RSSI`, `Scan: coverage`, `Map: RSSI`, `Map: uncertainty`, `Walk: routes`, `Walk: errors`, only those there are, in this
@@ -440,12 +442,13 @@ The tab is the seventh and last, text `Real site`. The check finds everything by
   cancelled or refused) stand there again at the next `site_new`.
 - Files are asked for with the static functions of `QFileDialog`; no other dialogs, no message boxes. For files the program never replaces (site,
   virtual recordings) the system does not ask "Replace?" (`DontConfirmOverwrite`). No text in the window names a terminal command (`'field map'`).
-- The tooltip of a button that does not work says what is missing. The tab says that area, stations and radio come from the site and not from the panel. Refusals: `error: ...` in the status line
+- The tooltip of a button that does not work says what is missing. The tab names the preset and the seed of the simulator, which the virtual receiver uses, and says that they
+  are chosen in the panel of the other tabs; area, stations and radio always come from the site. Refusals: `error: ...` in the status line
   with the name of the file. The same rules against overwriting as in the terminal.
 - The map made or opened last is the one for `walk_read` and `virtual_walk`. A refresh walk read is used by every map made until it is forgotten.
   A new scan or refresh walk does not change a map already made, nor the walk read with it. Another map removes the results of the walk, which
   belong to the former; the walk can be read again.
-- The virtual receiver takes the world (preset, seed, path loss, shadowing, effects) from the panel on the left, and area, stations and radio from
+- The virtual receiver takes the world (preset, seed, path loss, shadowing, effects) from the panel (it keeps its values while hidden), and area, stations and radio from
   the site: `simulate-scan`; `simulate-walk --drift-sigma 0` without a map for the refresh walk; `simulate-walk --map ... --walk 2` for the walk.
 - `pictures_save` writes all pictures there are into a folder: site.png, rssi.png, coverage.png, map_rssi.png, map_uncertainty.png, walk.png, errors.png. `Site`
   shows the area, the stations, the nodes in walking order and the routes saved, with their checkpoints.

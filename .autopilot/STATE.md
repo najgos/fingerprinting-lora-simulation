@@ -11,11 +11,12 @@ No progress: 0 / 2
 Passing: all of E0 to E3
 Running: none
 Lock: none
-Waiting for: accept stage 3 and approve contract 4 (window tab Real site)
+Waiting for: accept stage 3 and approve contract 4 with the larger route picture
 
 ## Now
 Contract 4 is written and reviewed (3 rounds; the last finding, a stale picture after a step, fixed with the line the reviewer tried; then
-"pictures fit the tab" added to E4.K5 by the manager and tried on the throwaway tab, not reviewed). It waits for the user's approval,
+"pictures fit the tab" added to E4.K5 by the manager, then the user's wish that the picture uses the room there is: panel hidden, larger plot; tried on the throwaway
+tab, not reviewed). It waits for the user's approval,
 together with the result of stage 3. Until then only `strays` and `wait`, no `check-contract`. After it: `contract --number 4`.
 
 ## Tasks

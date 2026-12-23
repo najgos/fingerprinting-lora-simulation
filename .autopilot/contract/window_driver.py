@@ -3,6 +3,7 @@
 python window_driver.py STEPS.json [setting options of the window]: carries out the steps and prints one JSON list with
 what the window showed after each of them. A step is an object with any of these, done in this order:
   "size": [width, height]     of the window
+  "tab": text                 the tab to show; it is "Real site" at first
   "set": {name: value}        into the inputs with these object names
   "click": name               the button with this object name; file dialogs answer with "file" (a path, or a list of
                               paths to open); without it they are closed with Cancel
@@ -52,14 +53,16 @@ def is_cut(button):
 
 
 def drawing(canvas):
-    """How many pixels of the figure stick out of the canvas, and the share of the canvas its largest plot takes."""
+    """How many pixels of the figure stick out of the canvas, and the share of the canvas its plots take
+    together, from the left end of the first to the right end of the last or from the lowest to the highest."""
     figure = canvas.figure
     canvas.draw()
     needed, dpi = figure.get_tightbbox(canvas.get_renderer()), figure.dpi
     width, height = figure.get_size_inches()
     boxes = [axes.get_position() for axes in figure.axes]
     return {"cut_off": dpi * max(0, -needed.x0, -needed.y0, needed.x1 - width, needed.y1 - height),
-            "plot": max(max(box.width, box.height) for box in boxes)}
+            "plot": max(max(b.x1 for b in boxes) - min(b.x0 for b in boxes),
+                        max(b.y1 for b in boxes) - min(b.y0 for b in boxes))}
 
 
 class Driver:
@@ -138,6 +141,8 @@ class Driver:
         self.filled, self.site_error, self.site_start, self.unexpected = False, None, None, []
         if "size" in step:
             self.window.resize(*step["size"])
+        if "tab" in step:
+            self.tabs.setCurrentIndex(self.first_tabs.index(step["tab"]))
         for name, value in step.get("set", {}).items():
             self.fill(name, value)
         statuses, gap, cancelled = [], 0.0, None
@@ -185,6 +190,7 @@ class Driver:
                       "picture": hashlib.sha256(bytes(image.constBits())).hexdigest(), **drawing(canvas)}
         result = {
             "tabs": self.first_tabs, "first_status": self.first_status, "canvas": canvas,
+            "panel": not self.find(QPushButton, "run").visibleRegion().isEmpty(),
             "site_start": self.site_start, "still_works_s": still_works_s,
             "clicked": clicked, "asked": self.asked, "site_error": self.site_error, "unexpected": self.unexpected,
             "status": self.find(QLabel, "status").text(), "statuses": statuses, "gap_s": gap,

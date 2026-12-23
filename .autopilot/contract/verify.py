@@ -1723,7 +1723,8 @@ def sizes(tmp):
     steps = [{}, click("site_open", site, screenshot=tmp / "usual.png"), click("scan_read", [scan]),
              click("map_open", tmp / "map.bin"), {"set": {"site_view": "Site"}}, {"set": {"site_view": "Scan: RSSI"}},
              {"set": {"site_view": "Map: uncertainty"}},
-             {"set": {"site_view": "Site"}}, {"size": [10, 10], "screenshot": tmp / "smallest.png"}]
+             {"set": {"site_view": "Site"}}, {"size": [10, 10], "screenshot": tmp / "smallest.png"},
+             {"tab": "Map", "size": [1360, 880]}]
     shown = window(tmp, *steps)
     went_well(steps, shown)
     need(shown[0]["tabs"] == ["Map", "RSSI / coverage", "Error", "Sweeps", "Compare", "Tracking", "Real site"]
@@ -1733,10 +1734,12 @@ def sizes(tmp):
     need([after["view"] for after in shown[1:4]] == ["Site", "Scan: RSSI", "Map: RSSI"], "not the picture of the step")
     need(len({after["canvas"]["picture"] for after in shown[1:4]}) == 3,
          "a step chooses a picture but does not show it")
-    for after, least in [*((after, (500, 400)) for after in shown[1:8]), (shown[8], (400, 300))]:
+    for after, least in [*((after, (900, 500)) for after in shown[1:8]), (shown[8], (400, 300))]:
         size = after["canvas"]["size"]
         need(size[0] >= least[0] and size[1] >= least[1], f"only {size} pixels of the picture are seen")
-    for after in shown:
+    need([after["panel"] for after in shown] == [False] * 9 + [True],
+         "the panel of the simulator is to be hidden in the tab Real site only")
+    for after in shown[:-1]:
         need(after["cut"] == [], f"cut buttons: {after['cut']}")
         need(after["smallest"][0] <= 1270 and after["smallest"][1] <= 720, f"the window needs {after['smallest']}")
     need(is_png(tmp / "usual.png") and is_png(tmp / "smallest.png"), "no screenshots")
@@ -1749,7 +1752,7 @@ def sizes(tmp):
              click("walk_read", tmp / "walk.csv"),
              *({"set": {"site_view": view}} for view in ("Scan: coverage", "Map: uncertainty", "Walk: errors"))]
     for after in window(tmp, *steps):
-        canvas, least = after["canvas"], 0.22 if after["view"].startswith(("Scan", "Map")) else 0.45
+        canvas, least = after["canvas"], 0.65 if after["view"].startswith(("Scan", "Map")) else 0.75
         need(canvas["cut_off"] <= 2, f"{after['view']}: {canvas['cut_off']:.0f} pixels of the picture are cut off")
         need(canvas["plot"] >= least, f"{after['view']}: the plot takes only {canvas['plot']:.0%} of the picture")
 

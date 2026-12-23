@@ -7,7 +7,7 @@ Etap 4 (kryteria E4.K1 do E4.K7 w PLAN.md):
 2. Całą drogę, od nowego terenu do wczytanego spaceru, da się przejść w zakładce „Real site”; pliki i raporty takie same jak z komend.
 3. Działają tylko przyciski, które mają sens; zły plik lub wartość niczego nie zmienia ani nie nadpisuje.
 4. Długie obliczenia pokazują postęp, okno reaguje, „Cancel” naprawdę je przerywa.
-5. Przyciski i obrazki mieszczą się w oknie, sześć starych zakładek bez zmian.
+5. Przyciski i obrazki mieszczą się w oknie, sześć starych zakładek bez zmian. Na prośbę użytkownika: obrazek trasy wykorzystuje miejsce (mapa zajmuje co najmniej 75% szerokości lub wysokości ramki), a lewy panel symulatora jest na tej zakładce ukryty.
 6. Ostrzeżenie o zbyt krótkiej trasie odświeżającej; plik CSV ani obrazek nie zastąpi mapy dla odbiornika.
 7. README prowadzi przez zakładkę i przez pracę w terenie.
 
