@@ -200,7 +200,11 @@ class RadioMap:
         shares = 0.02 * _RATIO ** np.arange(20)  # up to 14 times the variance of the field
 
         def score(i, k):
-            return sum(scan.fit(ells[i], shares[k]) for _, scan in self._groups)
+            total = 0
+            for _, scan in self._groups:
+                stop()
+                total += scan.fit(ells[i], shares[k])
+            return total
 
         best = _hill_climb(score, (min(4, steps), 8), (steps + 1, shares.size), stop)
         if not math.isfinite(score(*best)):

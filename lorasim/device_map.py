@@ -28,6 +28,7 @@ from lorasim.radiomap import _MIN_VARIANCE, RadioMap, _lattice, station_directio
 from lorasim.reports import os_error_text, updates_text
 from lorasim.simulation import N_STATIONS
 from lorasim.sites import DIRECTIONS
+from lorasim.sweeps import stop_point, stoppable
 from lorasim.tracking import (
     BODY_LOSS_SD_DB,
     LATER_CHANGE_SHARE,
@@ -101,23 +102,34 @@ def refresh_walk(scan, walk):
     return RefreshWalk(*walk.known[used].T, walk.facing[used], walk.rssi[used])
 
 
-def make_device_map(site, scan, refresh=None):
+def make_device_map(site, scan, refresh=None, stop=None, progress=None):
     """The bytes of the map file of a :class:`~lorasim.sites.Site` from its :class:`~lorasim.recordings.Scan`,
     corrected by a :class:`RefreshWalk` if one is given.
 
-    ValueError without any received frame, or when a number does not fit into the file.
+    ``stop`` as in :func:`~lorasim.sweeps.stop_point`, asked before every step of the work; ``progress`` (optional) is
+    called there with the number of steps done, of which nobody knows beforehand how many there will be. ValueError
+    without any received frame, or when a number does not fit into the file.
     """
+    steps = 0
+
+    def step():
+        nonlocal steps
+        stop_point(stop)
+        if progress is not None and steps:
+            progress(steps)
+        steps += 1
+
     _check_heard(scan)
     s = site.settings
     width, height = float(s.width_m), float(s.height_m)
     stations = np.array(site.stations, dtype=float)
-    mean, scatter, cosine = _directions(scan, stations)
+    mean, scatter, cosine = _directions(scan, stations, step)
     slope, between, noise = _noise(mean, scatter, cosine)
     # Extreme but valid settings may overflow inside numpy; the numbers are checked below instead.
     nx, ny = _raster(width, height)
     with np.errstate(over="ignore", divide="ignore", invalid="ignore", under="ignore"):
         m = RadioMap(stations, width, height, scan.map_x, scan.map_y, scan.map_rssi, scan.map_frames,
-                     lambda: None, _weights(mean, cosine, slope, between), (nx, ny))
+                     step, _weights(mean, cosine, slope, between), (nx, ny))
         m.raise_terrain(np.where(_nodes_heard(scan) < ENOUGH_NODES, ASSUMED_TERRAIN_DB2, 0.0))
         if refresh is None:
             unknown = UNKNOWN_CHANGE_SHARE * m.scan_variance
@@ -126,7 +138,7 @@ def make_device_map(site, scan, refresh=None):
             if noise is None:
                 noise = m.noise_db2  # a guess, for a fingerprint of weight 1: of one direction
         else:
-            m.refresh(*refresh, lambda: None)
+            m.refresh(*refresh, step)
             # A station not heard on the whole walk may have changed as much as the others.
             unseen = np.isnan(refresh.rssi).all(axis=0)
             unknown = (LATER_CHANGE_SHARE + unseen[:, None]) * m.change_db2
@@ -145,6 +157,7 @@ def make_device_map(site, scan, refresh=None):
     if site.period_ms >= 2**32:
         raise ValueError(f"the period of {site.period_ms / 1000:.4g} s between two frames of a station is too long for "
                          "the map")
+    stop_point(stop)
     body = (np.clip(rssi, -2**15, 2**15 - 1).astype("<i2").tobytes()
             + np.minimum(variance, 2**16 - 1).astype("<u2").tobytes())
     head = _HEADER.pack(
@@ -183,8 +196,8 @@ def outdated_warnings(site, device_map):
         ("period", site.period_ms == m.period_ms),
         ("frames per update", site.frames_per_update == m.frames),
     ) if not same]
-    return [f"the map is outdated: it has other values than the site file for: {', '.join(other)}; make it again with "
-            "'field map'"] if other else []
+    return [f"the map is outdated: it has other values than the site file for: {', '.join(other)}; make the "
+            "map again"] if other else []
 
 
 def _nodes_heard(scan):
@@ -201,13 +214,13 @@ def _raster(width, height):
     return min(max(nx, math.ceil(CELL_RANGE[0] / ny)), CELLS // ny), ny
 
 
-def _directions(scan, stations):
+def _directions(scan, stations, stop):
     """Per measured node, direction and station: the mean RSSI and the mean squared deviation from it, both nan where
     the station was not heard, and the cosine of the angle between the direction and the way to the station (0 at the
     station itself)."""
     mean, scatter = np.full((2, len(scan.map_nodes), DIRECTIONS, N_STATIONS), np.nan)
     row = {int(node): i for i, node in enumerate(scan.map_nodes)}
-    for (node, direction), measurement in scan.measurements.items():
+    for (node, direction), measurement in stoppable(scan.measurements.items(), stop, every=50):
         for j, frames in enumerate(measurement.frames):
             if frames:
                 levels = [level for level, _ in frames.values()]

@@ -27,7 +27,8 @@ Modules:
 - options: the table of the settings (option, kind, panel label and group) and the shared text parsers
 - reports: the report of a run and English error texts, shown by the terminal and the window
 - arguments: the command-line options of the settings, built from the table (terminal and window command)
-- outputs: checks and writing of the files a terminal command is told to write
+- outputs: checks and writing of the files the program is told to write
+- field_steps: making the map and working out a recorded walk with their checks, for the terminal and the window
 - field_commands: the terminal commands ``field ...`` for a real site
 The terminal command (``python -m lorasim``) and the window only call these functions; neither imports the other.
 """

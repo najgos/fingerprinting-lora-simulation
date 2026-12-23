@@ -31,12 +31,11 @@
 - Stage 3: `field route`, `simulate-walk` and `simulate-live` print long durations in minutes only.
 - Stage 3: `simulate-walk` for hours on fast radio settings still takes noticeable time without a progress message (3.3 h: 36 s).
 - Stage 3: walk.png: a label with several checkpoint numbers ("1, 5, 9, 13") can still cover a station's name (7 of 144 placements).
-- Stage 3: tests/old-data/stage-3 also holds a corrected map, a walk and expected-walk.txt; no project test reads them yet (first task of
-  stage 4; the corrected route may differ a little on another processor).
-- Stage 3, stage review: `field route --lines` does not warn that a route is too short for the 20 updates a refresh walk needs (routes.py:50).
-- Stage 3, stage review: `field walk --csv other.bin` overwrites a device map; add `LMAP` to `outputs.device_kind`.
 - Stage 3, stage review: on areas of 300 x 300 m and more the corrected route can be worse than the live one (as with the existing tracking):
   one sentence in the README.
-- Stage 3, stage review: the whole sequence for a map and for a walk (checks, warnings, refusals, progress) sits in `_run_map` and `_run_walk`
-  (field_commands.py), and `live_positions` and `make_device_map` cannot be stopped: move them into a module without user interface, with
-  `stop` and `progress`, as the first step of stage 4.
+- Stage 4: `field simulate-live` still shows no progress; a virtual walk of 23.5 h took 108 s.
+- Stage 4: the module list in the README lacks `field_steps.py` (task 4).
+- Stage 4: no test guards the stop inside `live_positions` (test_field_steps.py:151 passes without it) (task 3).
+- Stage 4: `field_steps.save_figures` has no `stop` and `progress` yet (task 3).
+- Stage 4, for the reviews: E4.K5 does not measure the look of the files of `field walk --figures`, the size of the map without its legend,
+  text over text, other site shapes, or `site_highlight` on "Walk: over time": project tests and screenshots have to.

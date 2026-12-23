@@ -19,6 +19,7 @@ import numpy as np
 
 from lorasim.radiomap import raster_points, station_directions
 from lorasim.simulation import N_STATIONS
+from lorasim.sweeps import stop_point
 from lorasim.tracking import MAX_PARTICLES, SKIPPED_S, ParticleWalk, WalkModel, particle_count
 from lorasim.walk_recordings import Walk
 
@@ -87,6 +88,7 @@ def correct_route(device_map, rssi, interval_s, stop=None, progress=None):
     after = heard[np.minimum(following, heard.size - 1)]
     before = heard[np.maximum(following - 1, 0)]
     distance = np.minimum(np.abs(after - updates), np.abs(updates - before))
+    stop_point(stop)
     route[distance > max(1, math.floor(SILENCE_S / interval_s))] = np.nan
     return route
 

@@ -120,7 +120,7 @@ def test_an_input_is_never_overwritten(site, tmp_path, capsys, monkeypatch):
     for command in (["plan", site, "--out", site], ["plan", site, "--out", "site.json"],
                     ["scan", site, scan, "--csv", site], ["scan", site, scan, "--csv", "scan.csv"],
                     ["scan", site, scan, "--csv", "link.csv"], ["scan", site, scan, "none.csv", "--csv", "none.csv"]):
-        assert "a file this command reads" in refused(capsys, *command)
+        assert "one of the files read for it" in refused(capsys, *command)
     assert (site.read_bytes(), scan.read_bytes()) == before and not (tmp_path / "none.csv").exists()
 
 
@@ -202,7 +202,7 @@ def test_scan_figures(site, tmp_path, capsys):
     # No input and no other output is replaced, and a refusal writes nothing.
     for name in ("rssi.png", "coverage.png"):
         recording(tmp_path / name, site_id(capsys, site))
-        assert "a file this command reads" in refused(capsys, "scan", site, tmp_path / name, "--figures", tmp_path)
+        assert "one of the files read for it" in refused(capsys, "scan", site, tmp_path / name, "--figures", tmp_path)
         assert "name the same file" in refused(capsys, "scan", site, scan, "--figures", folder, "--csv", folder / name)
         (tmp_path / name).unlink()  # or the next round is refused because of this recording
     other = tmp_path / "other"
@@ -290,12 +290,12 @@ def test_refresh_walks_that_are_refused(refresh, tmp_path, capsys):
     assert "few.csv" in message and "has 0 updates" in message and "20 are needed" in message
     assert "is not a walk" in refused(capsys, "map", site, scan, "--refresh", scan, *options)
     assert "missing.csv" in refused(capsys, "map", site, scan, "--refresh", tmp_path / "missing.csv", *options)
-    assert "a file this command reads" in refused(capsys, "map", site, scan, "--refresh", walk, "--out", walk)
+    assert "one of the files read for it" in refused(capsys, "map", site, scan, "--refresh", walk, "--out", walk)
     assert "--refresh is given 2 times" in refused(capsys, "map", site, scan, "--refresh", few, "--refresh", walk,
                                                   *options)
     picture = tmp_path / "map_rssi.png"
     picture.write_bytes(walk.read_bytes())
-    assert "a file this command reads" in refused(capsys, "map", site, scan, "--refresh", picture, "--out", out,
+    assert "one of the files read for it" in refused(capsys, "map", site, scan, "--refresh", picture, "--out", out,
                                                   "--figures", tmp_path)
     picture.unlink()
     few.unlink()
@@ -331,7 +331,7 @@ def test_a_map_replaces_only_a_map(site, tmp_path, capsys):
         assert out.read_bytes() == content
     before = site.read_bytes(), scan.read_bytes()
     for path in (site, scan):
-        assert "a file this command reads" in refused(capsys, "map", site, scan, "--out", path)
+        assert "one of the files read for it" in refused(capsys, "map", site, scan, "--out", path)
     assert (site.read_bytes(), scan.read_bytes()) == before
 
 
@@ -345,7 +345,7 @@ def test_a_refused_map_writes_nothing(site, tmp_path, capsys):
     assert "missing.csv" in refused(capsys, "map", site, tmp_path / "missing.csv", *options)
     scan = recording(tmp_path / "map_rssi.png", site_id(capsys, site))
     before = scan.read_bytes()
-    assert "a file this command reads" in refused(capsys, "map", site, scan, "--out", out, "--figures", tmp_path)
+    assert "one of the files read for it" in refused(capsys, "map", site, scan, "--out", out, "--figures", tmp_path)
     assert "name the same file" in refused(capsys, "map", site, scan, "--out", folder, "--figures", folder)
     assert "a folder that --figures needs" in refused(capsys, "map", site, scan, "--out", folder, "--figures",
                                                       folder / "deep")
@@ -430,7 +430,7 @@ def test_simulate_live_refuses(site, small_map, tmp_path, capsys):
         assert "bad.bin" in message and words in message
     assert "missing.bin" in refused(capsys, "simulate-live", site, tmp_path / "missing.bin")
     for path in (site, small_map):
-        assert "a file this command reads" in refused(capsys, "simulate-live", site, small_map, "--csv", path)
+        assert "one of the files read for it" in refused(capsys, "simulate-live", site, small_map, "--csv", path)
     for option, words in ((["--track-walks", "0"], "--track-walks must be"), (["--refresh-gap", "5"], "--refresh-gap"),
                           (["--width", "50"], "--width"), (["--n", "3"], "--model log-distance")):
         assert words in refused(capsys, "simulate-live", site, small_map, "--csv", out, *option)
@@ -535,6 +535,19 @@ def test_no_output_replaces_a_file_of_the_receiver(site, small_map, tmp_path, ca
     before = {path: path.read_bytes() for path in [*tmp_path.iterdir(), *folder.iterdir()] if path.is_file()}
     scan = tmp_path / "scan.csv"
     csv_files = [tmp_path / name for name in ("plan.csv", "route.csv", "walk.csv", "scan2.csv", "odd.csv")]
+    # Its checksum and most of its rows are gone, but only a new map may take its place.
+    damaged = tmp_path / "damaged.csv"
+    damaged.write_bytes(small_map.read_bytes()[:300])
+    (folder / "coverage.png").write_bytes(b"LMAP")
+    before |= {path: path.read_bytes() for path in (damaged, folder / "coverage.png")}
+    recorded = tmp_path / "walk.csv"
+    for path in (small_map, damaged):
+        words = f"{path.name}': a map of the receiver already exists there"
+        assert words in refused(capsys, "scan", site, scan, "--csv", path)
+        assert words in refused(capsys, "plan", site, "--out", path)
+        assert words in refused(capsys, "route", site, "--points", "0,0", "5,5", "--out", path)
+    assert "damaged.csv': a map of" in refused(capsys, "walk", site, small_map, recorded, "--csv", damaged)
+    assert "damaged.csv': a map of" in refused(capsys, "simulate-live", site, small_map, *WALKS, "--csv", damaged)
     for path in csv_files:
         words = f"{path.name}': a "
         assert words in refused(capsys, "scan", site, scan, "--csv", path)
@@ -556,6 +569,9 @@ def test_no_output_replaces_a_file_of_the_receiver(site, small_map, tmp_path, ca
     good(capsys, "scan", site, scan, "--csv", tmp_path / "notes.txt")
     good(capsys, "scan", site, scan, "--csv", tmp_path / "notes.txt")
     good(capsys, "plan", site, "--out", tmp_path / "plan.csv")
+    (folder / "rssi.png").unlink()
+    assert "coverage.png': a map of the receiver" in refused(capsys, "scan", site, scan, "--figures", folder)
+    assert not (folder / "rssi.png").exists() and (folder / "coverage.png").read_bytes() == b"LMAP"
 
 
 # (update at whose start the button was pressed, checkpoint, x, y). 10 updates on the way to checkpoint 2, 4 without a
@@ -676,7 +692,7 @@ def test_walk_refuses(site, small_map, tmp_path, capsys):
     before = {path: path.read_bytes() for path in tmp_path.iterdir()}
     new, command = tmp_path / "new.csv", ("walk", site, small_map, walk)
     for path in (site, small_map, walk):
-        assert "a file this command reads" in refused(capsys, *command, "--csv", path)
+        assert "one of the files read for it" in refused(capsys, *command, "--csv", path)
     for name in ("other.csv", "scan.csv", "route.csv"):
         assert f"{name}': a " in refused(capsys, *command, "--csv", tmp_path / name)
     assert "needs" in refused(capsys, *command, "--csv", tmp_path / "f", "--figures", tmp_path / "f" / "g")

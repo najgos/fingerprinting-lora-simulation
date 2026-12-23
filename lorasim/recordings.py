@@ -17,6 +17,7 @@ import numpy as np
 from lorasim.reports import nodes_text, os_error_text
 from lorasim.simulation import N_STATIONS, NO_SIGNAL_DBM
 from lorasim.sites import DIRECTIONS, MAX_FRAMES
+from lorasim.sweeps import stoppable
 
 SCAN_HEADER = "node,direction,station,seq,rssi_dbm,snr_db"
 RSSI_RANGE_DBM = (-200, 20)
@@ -43,6 +44,7 @@ class Measurement:
 class Scan:
     """The recordings of one scan put together; the ``map_`` arrays hold the measured nodes by node number."""
 
+    paths: list  # of the recordings, each once
     measurements: dict  # (node, direction) -> the Measurement used
     nodes_planned: int
     nodes_missing: list  # node numbers without any measurement
@@ -55,19 +57,28 @@ class Scan:
     map_sent: np.ndarray  # (n,) frames every station sent
     frames_expected: int  # the sum of map_sent
     frames_received: list  # per station
-    warnings: list
+    file_warnings: list  # as in named_warnings
+    scan_warnings: list  # texts about the whole scan
 
     @property
     def frame_loss_percent(self):
         """Per station, the share of the frames that were not received."""
         return [100.0 * (1.0 - received / self.frames_expected) for received in self.frames_received]
 
+    @property
+    def warnings(self):
+        return self.warnings_beside(())
 
-def read_scan(site, paths, beside=()):
+    def warnings_beside(self, paths):
+        """The warnings of a report that names the files at ``paths`` too."""
+        return [*named_warnings(self.file_warnings, self.paths, paths), *self.scan_warnings]
+
+
+def read_scan(site, paths, stop=None, progress=None):
     """The :class:`Scan` of ``site`` from its recordings, read in the given order: a later measurement of the same
     node and direction replaces the earlier one, unless only the earlier one has frames. A file given twice is read
-    once. ``beside`` are the paths of other files read by the same command: the warnings tell them apart. ValueError,
-    naming the file, for one that is refused."""
+    once. ValueError, naming the file, for one that is refused. ``stop`` as in :func:`~lorasim.sweeps.stop_point`, asked
+    many times a second; ``progress`` (optional) is called as often with a text that says how far it is."""
     once, repeated = [], []
     for path in paths:
         same = next((other for other in once if _same_file(path, other)), None)
@@ -76,33 +87,39 @@ def read_scan(site, paths, beside=()):
         elif same not in repeated:
             repeated.append(same)
     paths = once
-    names = names_for_warnings(paths, beside)
     used, warnings = {}, []
-    for path, name in zip(paths, names, strict=True):
+    for path in paths:
         lines, _ = read_recording(path, "scan", site)
         if lines and lines[0][1] == SCAN_HEADER.encode("ascii"):  # it may be missing: a power cut can take it
             del lines[0]
-        found, faults = _read_measurements(lines, len(site.nodes))
+        found, faults = _read_measurements(lines_in_parts(path, lines, stop, progress), len(site.nodes))
         for m in found:
             before = used.get((m.node, m.direction))
             if before is None or any(m.frames) or not any(before.frames):
                 used[m.node, m.direction] = m
-        warnings += [f"{name}, {fault}" for fault in faults]
+        warnings += [(path, f", {fault}") for fault in faults]
     if not used:
         shown = ", ".join(repr(str(path)) for path in paths)
-        first = f"; first problem: {warnings[0]}" if warnings else ""
+        first = f"; first problem: {named_warnings(warnings, paths)[0]}" if warnings else ""
         raise ValueError(f"no complete measurement in {shown}{first}")
-    warnings += [f"{name}: given twice" for path, name in zip(paths, names, strict=True) if path in repeated]
-    return _put_together(site, used, warnings)
+    warnings += [(path, ": given twice") for path in paths if path in repeated]
+    return _put_together(site, paths, used, warnings)
 
 
-def names_for_warnings(paths, beside=()):
-    """How warnings call the files at ``paths``: by their bare names, or by the paths as given when two of them, or one
-    of them and one of those ``beside`` them, share a name."""
+def named_warnings(file_warnings, paths, beside=()):
+    """The texts of ``file_warnings``, pairs of one of the ``paths`` and what follows its name. A file is called by its
+    bare name, or by its path as given when two of them, or one of them and one ``beside`` them, share a name."""
     names = [os.path.basename(path) for path in paths]
     if len(set(names)) < len(names) or not set(names).isdisjoint(os.path.basename(path) for path in beside):
-        return [str(path) for path in paths]
-    return names
+        names = [str(path) for path in paths]
+    names = dict(zip(paths, names, strict=True))
+    return [names[path] + text for path, text in file_warnings]
+
+
+def lines_in_parts(path, lines, stop, progress):
+    """The ``lines`` of the file at ``path`` one by one, with ``stop`` and ``progress`` as in :func:`read_scan`."""
+    return stoppable(lines, stop, None if progress is None else lambda done: progress(
+        f"reading {os.path.basename(path)}: {done} of {len(lines)} lines"))
 
 
 def _same_file(first, second):
@@ -252,8 +269,8 @@ def _shown(field):
     return ascii(field[:12].decode("latin-1")) + ("..." if len(field) > 12 else "")
 
 
-def _put_together(site, used, warnings):
-    """The :class:`Scan` of the measurements ``used``, with the warnings about the whole scan added."""
+def _put_together(site, paths, used, file_warnings):
+    """The :class:`Scan` of the measurements ``used``, with the warnings about the whole scan."""
     n_nodes = len(site.nodes)
     by_node = {}
     for m in used.values():
@@ -271,7 +288,7 @@ def _put_together(site, used, warnings):
     partial = [node for node in sorted(by_node) if len(by_node[node]) < DIRECTIONS]
     sent = np.array([sum(m.sent for m in by_node[node]) for node in nodes])
     received = [int(count) for count in frames.sum(axis=0)]
-    warnings = list(warnings)
+    warnings = []
     if missing:
         warnings.append(f"not measured: {nodes_text(missing)}")
     if partial:
@@ -281,6 +298,7 @@ def _put_together(site, used, warnings):
     if silent:
         warnings.append(f"no station heard: {nodes_text(silent)}")
     places = site.nodes[nodes - 1]
-    return Scan(measurements=used, nodes_planned=n_nodes, nodes_missing=missing, nodes_partial=partial,
+    return Scan(paths=paths, measurements=used, nodes_planned=n_nodes, nodes_missing=missing, nodes_partial=partial,
                 map_nodes=nodes, map_x=places[:, 0], map_y=places[:, 1], map_rssi=rssi, map_frames=frames,
-                map_sent=sent, frames_expected=int(sent.sum()), frames_received=received, warnings=warnings)
+                map_sent=sent, frames_expected=int(sent.sum()), frames_received=received,
+                file_warnings=file_warnings, scan_warnings=warnings)

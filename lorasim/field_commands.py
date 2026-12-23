@@ -17,10 +17,9 @@ routes, the walks and the live position.
 - ``field simulate-live`` lets the virtual receiver follow simulated walks with nothing but the map file and reports the
   errors of its live position; ``--csv PATH`` also writes the positions.
 
-The work is done in ``lorasim.sites``, ``lorasim.routes``, ``lorasim.virtual_receiver``, ``lorasim.recordings``,
-``lorasim.walk_recordings``, ``lorasim.device_map`` and ``lorasim.corrected_route``. A file of the receiver (its first
-line starts with ``#lorasim-``) is never replaced (``lorasim.outputs``), except a plan by a new plan and a route by a
-new route.
+The work is done in ``lorasim.sites``, ``lorasim.routes``, ``lorasim.virtual_receiver`` and ``lorasim.field_steps``;
+here are only the options and what is printed. A file of the receiver is never replaced (``lorasim.outputs``), except a
+plan by a new plan, a map by a new map and a route by a new route.
 """
 import json
 import os
@@ -28,38 +27,23 @@ import sys
 import time
 from pathlib import PurePath
 
-import numpy as np
-
+from lorasim import field_steps as steps
 from lorasim._checks import check_count
 from lorasim.arguments import UsageError, add_setting_options, argument_type, evaluate_settings, given_settings
-from lorasim.corrected_route import WalkResult, correct_route
-from lorasim.device_map import (
-    MAGIC,
-    make_device_map,
-    map_warnings,
-    outdated_warnings,
-    parse_device_map,
-    read_device_map,
-    refresh_walk,
-)
+from lorasim.device_map import outdated_warnings
 from lorasim.export import save_live_csv, save_map_csv, save_walk_csv
 from lorasim.options import parse_count, parse_number, parse_station
 from lorasim.outputs import (
     EXISTING_FILE,
     EXISTING_FILES,
+    check_output,
     check_output_file,
-    check_output_folder,
-    device_kind,
     real_path,
+    refuse_existing,
     refuse_same_file,
-    replace_file,
-    start_of,
     write_output,
 )
-from lorasim.recordings import read_scan
 from lorasim.reports import (
-    MODEL_ERRORS,
-    device_map_report,
     format_device_map,
     format_live,
     format_plan,
@@ -73,8 +57,6 @@ from lorasim.reports import (
     route_report,
     scan_report,
     virtual_scan_report,
-    virtual_walk_report,
-    walk_report,
 )
 from lorasim.routes import MAX_POINTS, make_lines, make_route, read_route, save_route
 from lorasim.simulation import MAX_PAYLOAD_BYTES, Settings
@@ -85,23 +67,15 @@ from lorasim.sites import (
     MIN_PAYLOAD_BYTES,
     SITE_GROUPS,
     Site,
-    read_site,
     save_plan,
     save_site,
 )
-from lorasim.virtual_receiver import live_positions, save_scan, save_walk, simulate_live, simulate_scan, simulate_walk
-from lorasim.walk_recordings import read_walk
+from lorasim.virtual_receiver import save_scan, save_walk, simulate_live, simulate_scan
 
 WORLD_GROUPS = ("Path loss", "Shadowing", "Multipath and frame noise")  # of the options, for the virtual receiver
 WALK_HELP = {"frame_share": "share of the multipath power new in every frame of a scan, 0-1; no effect on a walk, "
                             "where all of it is new in every frame while the person moves"}
 
-# Files written by 'field scan', 'field map' and 'field walk' with '--figures DIR': name -> name of the figure function
-# in lorasim.figures.
-FIGURE_FILES = (("rssi.png", "figure_scan_rssi"), ("coverage.png", "figure_scan_coverage"))
-MAP_FIGURE_FILES = (("map_rssi.png", "figure_device_map_rssi"),
-                    ("map_uncertainty.png", "figure_device_map_uncertainty"))
-WALK_FIGURE_FILES = (("walk.png", "figure_walk"), ("errors.png", "figure_walk_errors"))
 PROGRESS_S = 5.0  # between two lines about a long calculation
 
 
@@ -130,8 +104,8 @@ def add_field_parser(commands):
         description="Write the plan for the receiver: the site, the radio and the nodes in walking order.")
     plan.add_argument("site", metavar="SITE.json", help="the site file")
     plan.add_argument("--out", required=True, metavar="PATH",
-                      help="write the plan to this CSV file (an existing file is overwritten, but not a recording "
-                           "or a route)")
+                      help="write the plan to this CSV file (an existing file is overwritten, but not another one "
+                           "of the receiver)")
     virtual = parts.add_parser(
         "simulate-scan", allow_abbrev=False, help="write the scan of a virtual receiver, for trials without hardware",
         description="Write the recording of a virtual receiver that measures every node of the plan in all 4 body "
@@ -252,7 +226,7 @@ def run_field(args):
 
 
 def _run_new(args):
-    _refuse_existing(args.site, "site file")
+    refuse_existing(args.site, "site file")
     site = Site(args.name, Settings(**{"spacing_m": DEFAULT_SPACING_M, **given_settings(args)}),
                 args.frames_per_direction)
     check_output_file(args.site, "site file")
@@ -261,31 +235,29 @@ def _run_new(args):
 
 
 def _run_plan(args):
-    _check_output(args.out, "plan", "--out", [args.site], replaces="plan")
-    site = _read(read_site, args.site)
+    check_output(args.out, "plan", [args.site], replaces="plan")
+    site = steps.open_site(args.site)
     write_output(args.out, "plan", lambda: save_plan(site, args.out))
     return _output(args, plan_report(site), format_plan, site)
 
 
 def _run_simulate_scan(args):
     settings = evaluate_settings(args)
-    _refuse_existing(args.out, "scan")
+    refuse_existing(args.out, "scan")
     check_output_file(args.out, "scan")
-    site = _read(read_site, args.site)
-    rows = simulate_scan(site, settings)
+    site = steps.open_site(args.site)
+    rows = simulate_scan(site, settings, progress=_progress())
     write_output(args.out, "scan", lambda: save_scan(site, rows, args.out))
     return _output(args, virtual_scan_report(site, rows), format_virtual_scan, site)
 
 
 def _run_route(args):
-    _check_output(args.out, "route", "--out", [args.site], replaces="route")
-    if os.path.isfile(args.out) and device_kind(args.out) != "route":
-        raise UsageError(f"cannot write the route {args.out!r}: a file that is not a route already exists there")
-    site = _read(read_site, args.site)
+    steps.check_route_file(args.out, [args.site])
+    site = steps.open_site(args.site)
     if args.points is not None:
-        route = _read(make_route, site, args.points)
+        route = steps.or_refused(make_route, site, args.points)
     else:
-        route = _read(make_lines, site, args.lines)
+        route = steps.or_refused(make_lines, site, args.lines)
     write_output(args.out, "route", lambda: save_route(site, route, args.out))
     return _output(args, route_report(site, route), format_route, site)
 
@@ -293,36 +265,26 @@ def _run_route(args):
 def _run_simulate_walk(args):
     settings = evaluate_settings(args)
     check_count(args.walk, "--walk", 1)
-    _refuse_existing(args.out, "walk")
+    refuse_existing(args.out, "walk")
     check_output_file(args.out, "walk")
-    site = _read(read_site, args.site)
-    route = _read(read_route, args.route, site)
-    device_map, warnings = None, []
-    if args.map is not None:
-        device_map = _read(read_device_map, args.map, site)
-        warnings = outdated_warnings(site, device_map)
-        if (device_map.period_ms, device_map.frames) != (site.period_ms, site.frames_per_update):
-            raise UsageError(f"the map {args.map!r} has another timing than the site: a period of "
-                             f"{device_map.period_ms} ms and {device_map.frames} frames per update instead of "
-                             f"{site.period_ms} ms and {site.frames_per_update}; make it again with 'field map'")
-    walk = simulate_walk(site, route, settings, args.walk, device_map)
-    _check_live(walk.live, args.map)
+    site = steps.open_site(args.site)
+    route = steps.or_refused(read_route, args.route, site)
+    device_map = None if args.map is None else steps.open_map(site, args.map)
+    walk, report = steps.record_virtual_walk(site, route, settings, args.walk, device_map, args.map,
+                                             progress=_progress())
     write_output(args.out, "walk", lambda: save_walk(site, walk, args.out))
-    return _output(args, virtual_walk_report(site, walk, warnings), format_virtual_walk, site)
+    return _output(args, report, format_virtual_walk, site)
 
 
 def _run_scan(args):
     inputs = [args.site, *args.scans]
-    if args.csv is not None:
-        _check_output(args.csv, "CSV file", "--csv", inputs)
-    if args.figures is not None:
-        _check_figures(args.figures, FIGURE_FILES, "--csv", args.csv, inputs)
-    site = _read(read_site, args.site)
-    scan = _read(read_scan, site, args.scans)
+    _check_results(args, steps.SCAN_FIGURES, inputs)
+    site = steps.open_site(args.site)
+    scan = steps.open_scan(site, args.scans, progress=_progress())
     if args.csv is not None:
         write_output(args.csv, "CSV file", lambda: save_map_csv(scan, args.csv))
     if args.figures is not None:
-        _save_figures(args.figures, FIGURE_FILES, site, scan)
+        steps.save_figures(args.figures, steps.SCAN_FIGURES, site, scan)
     return _output(args, scan_report(site, scan), format_scan, site)
 
 
@@ -330,70 +292,40 @@ def _run_map(args):
     walks = args.refresh or []
     if len(walks) > 1:
         raise UsageError(f"--refresh is given {len(walks)} times, but only one walk can correct the map")
-    inputs = [args.site, *args.scans, *walks]
-    _check_output(args.out, "map", "--out", inputs)
-    _refuse_foreign(args.out)
+    inputs, progress = [args.site, *args.scans, *walks], _progress()
+    steps.check_map_file(args.out, inputs)
     if args.figures is not None:
-        _check_figures(args.figures, MAP_FIGURE_FILES, "--out", args.out, inputs)
-    site = _read(read_site, args.site)
-    scan = _read(read_scan, site, args.scans, walks)
-    walk = _read(read_walk, walks[0], site, None, args.scans) if walks else None
-    try:
-        refresh = None if walk is None else refresh_walk(scan, walk)
-        raw = make_device_map(site, scan, refresh)
-    except MODEL_ERRORS as exc:
-        raise UsageError(f"no map can be made from {', '.join(map(repr, [*args.scans, *walks]))}: {exc}") from None
-    device_map = parse_device_map(raw)
-    write_output(args.out, "map", lambda: replace_file(args.out, raw))
+        _check_figures(args.figures, steps.MAP_FIGURES, "--out", args.out, inputs)
+    site = steps.open_site(args.site)
+    scan = steps.open_scan(site, args.scans, progress=progress)
+    walk = steps.open_refresh_walk(site, scan, walks[0], progress=progress) if walks else None
+    made = steps.make_map(site, scan, walk, progress=progress)
+    steps.save_map(made, args.out)
     if args.figures is not None:
-        _save_figures(args.figures, MAP_FIGURE_FILES, site, scan, device_map)
-    updates, warnings = None, map_warnings(scan)
-    if walk is not None:
-        updates, warnings = len(refresh.rssi), [*walk.warnings, *warnings]
-    return _output(args, device_map_report(site, scan, device_map, updates, warnings), format_device_map, site)
+        steps.save_figures(args.figures, steps.MAP_FIGURES, site, scan, made.device_map)
+    return _output(args, made.report, format_device_map, site)
 
 
 def _run_walk(args):
-    inputs = [args.site, args.map, args.walk]
-    if args.csv is not None:
-        _check_output(args.csv, "CSV file", "--csv", inputs)
-    if args.figures is not None:
-        _check_figures(args.figures, WALK_FIGURE_FILES, "--csv", args.csv, inputs)
-    site = _read(read_site, args.site)
-    device_map = _read(read_device_map, args.map, site)
-    walk = _read(read_walk, args.walk, site, device_map)
-    # The corrected route has 64-bit numbers and would hide that the receiver, with 32 bits, cannot use this map. Only
-    # whether the positions are finite counts here, so any random numbers will do.
-    updates = len(walk.rssi)
-    _check_live(live_positions(device_map, walk.rssi, np.random.default_rng(0), _progress("map check", updates)),
-                args.map)
-    try:
-        corrected = correct_route(device_map, walk.rssi, walk.interval_s,
-                                  progress=_progress("corrected route", updates))
-    except ValueError as exc:
-        raise UsageError(f"no route can be computed from the walk {args.walk!r}: {exc}") from None
-    result = WalkResult(walk, corrected)
-    warnings = outdated_warnings(site, device_map)
-    if walk.map_id not in (None, device_map.id):
-        warnings = [f"{os.path.basename(args.walk)} was recorded with the map {walk.map_id}, not with {device_map.id}, "
-                    "the map given here: the live route comes from the former, the corrected route from the latter",
-                    *warnings]
+    _check_results(args, steps.WALK_FIGURES, [args.site, args.map, args.walk])
+    site = steps.open_site(args.site)
+    device_map = steps.open_map(site, args.map)
+    result, report = steps.work_out_routes(site, device_map, args.map, args.walk, progress=_progress())
     if args.csv is not None:
         write_output(args.csv, "CSV file", lambda: save_walk_csv(result, args.csv))
     if args.figures is not None:
-        _save_figures(args.figures, WALK_FIGURE_FILES, site, device_map, result)
-    return _output(args, walk_report(site, device_map, result, warnings),
-                   lambda site, report: format_walk(site, report, result), site)
+        steps.save_figures(args.figures, steps.WALK_FIGURES, site, device_map, result)
+    return _output(args, report, lambda site, report: format_walk(site, report, result), site)
 
 
 def _run_simulate_live(args):
     settings = evaluate_settings(args)
     if args.csv is not None:
-        _check_output(args.csv, "CSV file", "--csv", [args.site, args.map])
-    site = _read(read_site, args.site)
-    device_map = _read(read_device_map, args.map, site)
+        check_output(args.csv, "CSV file", [args.site, args.map])
+    site = steps.open_site(args.site)
+    device_map = steps.open_map(site, args.map)
     live = simulate_live(site, device_map, settings)
-    _check_live(live.mean_live_m, args.map)
+    steps.check_live(live.mean_live_m, args.map)
     if args.csv is not None:
         write_output(args.csv, "CSV file", lambda: save_live_csv(live, args.csv))
     return _output(args, live_report(site, device_map, live, outdated_warnings(site, device_map)), format_live, site)
@@ -403,78 +335,37 @@ def _parse_point(text):
     return parse_station(text, "a checkpoint")
 
 
-def _progress(what, updates):
+def _progress():
     """What tells the user every few seconds, on stderr, how far a long calculation is."""
     shown = time.monotonic()
 
-    def progress(done):
+    def progress(text):
         nonlocal shown
         if time.monotonic() - shown >= PROGRESS_S:
             shown = time.monotonic()
-            print(f"{what}: {done} of {updates} updates", file=sys.stderr, flush=True)
+            print(text, file=sys.stderr, flush=True)
 
     return progress
 
 
-def _check_live(live, path):
-    if not np.isfinite(live).all():
-        raise UsageError(f"the map {path!r} gives no position: its numbers are too large to compute with")
-
-
-def _refuse_foreign(path):
-    """Refuse to replace an existing file that is not a map file, whole or damaged."""
-    if os.path.exists(path) and not start_of(path).startswith(MAGIC):
-        raise UsageError(f"cannot write the map {path!r}: a file that is not a map already exists there")
+def _check_results(args, files, inputs):
+    """Refuse, before anything is read, a ``--csv`` or a ``--figures`` that cannot be written."""
+    if args.csv is not None:
+        check_output(args.csv, "CSV file", inputs)
+    if args.figures is not None:
+        _check_figures(args.figures, files, "--csv", args.csv, inputs)
 
 
 def _check_figures(folder, files, option, output, inputs):
-    """Refuse, before anything is read, a folder whose figures cannot be written or would replace another file, such as
-    the ``output`` of this ``option`` (None without one)."""
-    check_output_folder(folder, "figures folder")
-    paths = [os.path.join(folder, name) for name, _ in files]
+    """Refuse a folder whose figures cannot be written or would replace another file, such as the ``output`` of this
+    ``option`` (None without one)."""
     # The folder itself too, and those above it: where one does not exist yet, the other output would take its place.
     if output is not None:
-        if real_path(output) in {real_path(path) for path in (folder, *paths)}:
+        if real_path(output) in {real_path(os.path.join(folder, name)) for name in ("", *(name for name, _ in files))}:
             refuse_same_file("--figures", option, output)
         if PurePath(real_path(output)) in PurePath(real_path(folder)).parents:
             raise UsageError(f"{option} names {output!r}, a folder that --figures needs; give it another name")
-    if os.path.isdir(folder):
-        for path in paths:
-            _check_output(path, "figure", "--figures", inputs)
-
-
-def _save_figures(folder, files, *shown):
-    # Imported here so that the commands without figures do not load matplotlib.
-    from lorasim import figures
-
-    made = {name: getattr(figures, function)(*shown) for name, function in files}
-    write_output(folder, "figures folder", lambda: os.makedirs(folder, exist_ok=True))
-    for name, figure in made.items():
-        path = os.path.join(folder, name)
-        write_output(path, "figure", lambda figure=figure, path=path: figures.save_figure(figure, path))
-
-
-def _refuse_existing(path, what):
-    if os.path.lexists(path):
-        raise UsageError(f"cannot write the {what} {path!r}: it already exists")
-
-
-def _check_output(path, what, option, inputs, replaces=None):
-    """Refuse, before anything is read, an output that is one of the ``inputs``, cannot be written, or would replace a
-    file of the receiver: it may hold hours of measuring. Only one of the kind ``replaces`` may be replaced."""
-    for name in inputs:
-        if real_path(path) == real_path(name) or (
-                os.path.exists(path) and os.path.exists(name) and os.path.samefile(path, name)):
-            raise UsageError(f"{option} names {path!r}, a file this command reads; give it another name")
-    check_output_file(path, what, replaces)
-
-
-def _read(function, *args):
-    """``function(*args)``; its message names a file and stays as it is, unlike one about an option."""
-    try:
-        return function(*args)
-    except ValueError as exc:
-        raise UsageError(str(exc)) from None
+    steps.check_figures(folder, files, inputs)
 
 
 def _output(args, report, format_report, site):

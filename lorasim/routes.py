@@ -12,8 +12,10 @@ from dataclasses import dataclass
 
 import numpy as np
 
+from lorasim.device_map import MIN_REFRESH_UPDATES
 from lorasim.export import _write_lines
 from lorasim.recordings import _cells, _level, _whole, read_recording
+from lorasim.reports import updates_text
 from lorasim.sites import _metres
 from lorasim.walks import MAX_REFRESH_S, refresh_route
 
@@ -29,6 +31,7 @@ class Route:
     """The checkpoints in walking order; number n is row n - 1."""
 
     points: np.ndarray  # (n, 2) m
+    refresh_warnings: tuple = ()  # what keeps the lines of a refresh walk from correcting a map
 
     @property
     def length_m(self):
@@ -41,10 +44,10 @@ class Route:
 
     @property
     def warnings(self):
-        if 1000.0 * self.walking_time_s <= MAX_WALK_MS:
-            return []
-        return [f"the walk takes about {self.walking_time_s / 3600:.0f} hours, but a recording ends after "
-                f"{MAX_WALK_MS / 3_600_000:g} hours"]
+        too_long = 1000.0 * self.walking_time_s > MAX_WALK_MS
+        return [*self.refresh_warnings, *([
+            f"the walk takes about {self.walking_time_s / 3600:.0f} hours, but a recording ends after "
+            f"{MAX_WALK_MS / 3_600_000:g} hours"] if too_long else [])]
 
 
 def make_route(site, points):
@@ -66,7 +69,8 @@ def make_route(site, points):
 
 def make_lines(site, gap_m):
     """The :class:`Route` of a refresh walk: lines parallel to the x axis at most ``gap_m`` apart, walked in alternate
-    directions. ValueError if it takes too long or does not make a route."""
+    directions. Its warnings tell when it gives too few updates, at 1 m/s and without pauses, to correct a map.
+    ValueError if it takes too long or does not make a route."""
     if not gap_m > 0:
         raise ValueError(f"the distance of the lines must be greater than 0, got {gap_m:g}")
     try:
@@ -74,7 +78,13 @@ def make_lines(site, gap_m):
     except ValueError:
         raise ValueError(f"a walk along lines {gap_m:g} m apart would take longer than {MAX_REFRESH_S / 3600:g} hours; "
                          "use a larger distance or give the checkpoints one by one") from None
-    return make_route(site, np.transpose(corners))
+    route = make_route(site, np.transpose(corners))
+    updates = math.floor(1000.0 * route.walking_time_s / (site.frames_per_update * site.period_ms))
+    if updates >= MIN_REFRESH_UPDATES:
+        return route
+    return dataclasses.replace(route, refresh_warnings=(
+        f"this walk gives only {updates_text(updates)} at {WALKING_SPEED_MPS:g} m/s, but a refresh walk needs "
+        f"{MIN_REFRESH_UPDATES} to correct a map; use a smaller distance of the lines",))
 
 
 def save_route(site, route, path):

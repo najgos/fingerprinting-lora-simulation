@@ -107,6 +107,17 @@ Measured in the 12 worlds of E2.K5, several random streams each; the existing tr
   station was heard; the number of stations heard is shown with every position.
 - Comparing a port with the model needs about 20 random streams per world; 4 streams differ by 3 % by chance.
 
+## Steps for window and terminal (stage 4)
+- `lorasim/field_steps.py` has the steps of a real site one by one, without user interface; the terminal commands and the tab only call it:
+  `open_site`, `open_scan`, `open_refresh_walk`, `open_map`, `make_map` (raw, device_map, report), `work_out_routes` (result, report),
+  `record_virtual_walk` (walk, report), `check_map_file`, `check_route_file`, `check_figures`, `save_map`, `save_figures`; `simulate_scan` is in
+  `virtual_receiver`; `check_output`, `refuse_existing` in `outputs`. The report goes to the `format_...` functions of `reports`.
+- `progress` gets a finished text ("map check: 3 of 20 updates"), up to thousands of times a second: the window thins it out. A map has no
+  total ("making the map: 37 steps done").
+- Refusals are `UsageError`, whose text must not go through `name_settings`; settings not allowed stay `ValueError`.
+- `Scan` and `Walk` keep their paths, and names in warnings are chosen when the report is made, so files read one by one give the
+  warnings of the terminal.
+
 ## Interface
 
 All commands: `python -m lorasim field COMMAND ...`; errors as everywhere in the program: `error: ...` on stderr, exit
@@ -431,7 +442,7 @@ The tab is the seventh and last, text `Real site`. The check finds everything by
 - The user wants the pictures of a recorded walk to look as in the tab Tracking, in the window and in the files: `Walk: routes` (walk.png) like `figure_track`,
   `Walk: over time` (walk_time.png, also written by `field walk --figures`) like `figure_track_time`, sharing their code. That is: colours that darken with
   time, a ring at the start, a square at the stop, live as dots with a smoothed line, arrows, three time bars. The names are `known route`, `live`,
-  `corrected`; the lines have the gids `true`, `now`, `later` as there. Different from there: gaps where the known route is missing, small numbers
+  `corrected`; the lines have the gids `true`, `now`, `later` as there, one line collection for each, also with gaps. Different from there: gaps where the known route is missing, small numbers
   at the checkpoints, no other marks for them, and the legend and the time bars beside the map when that leaves a larger map. `site_highlight` (choice: `All
   paths`, `Known route`, `Live`, `Corrected`) as `track_highlight`; it changes both pictures. `Walk: errors` keeps its look.
 - Inputs: `refresh_lines` (spin box, m, default 10: `--lines`), `route_points` (line of text, `5,5 55,5 ...`: `--points`). `site_view` (choice

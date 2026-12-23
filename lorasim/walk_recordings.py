@@ -26,12 +26,14 @@ from lorasim.recordings import (
     _level,
     _shown,
     _whole,
-    names_for_warnings,
+    lines_in_parts,
+    named_warnings,
     read_recording,
 )
 from lorasim.reports import nodes_text
 from lorasim.routes import MAX_POINTS, MAX_WALK_MS
 from lorasim.simulation import N_STATIONS
+from lorasim.sweeps import stop_point, stoppable
 from lorasim.walks import UPDATE_S
 
 WALK_HEADER = "time_ms,event,number,x_m,y_m,rssi_dbm,snr_db"
@@ -65,7 +67,16 @@ class Walk:
     known: np.ndarray  # (n, 2) known position in the middle of the update, m
     facing: np.ndarray  # (n,) direction from checkpoint to checkpoint, radians; nan while standing at one
     presses: list = field(default_factory=list)  # the Press rows that count, in the order of their times
-    warnings: list = field(default_factory=list)
+    path: str = ""  # of the recording
+    file_warnings: list = field(default_factory=list)  # as in lorasim.recordings.named_warnings
+
+    @property
+    def warnings(self):
+        return self.warnings_beside(())
+
+    def warnings_beside(self, paths):
+        """The warnings of a report that names the files at ``paths`` too."""
+        return named_warnings(self.file_warnings, [self.path], paths)
 
     @property
     def interval_s(self):
@@ -104,14 +115,14 @@ class _Row(NamedTuple):
     values: tuple = ()  # RSSI and SNR of a frame, x and y of a press or a live position
 
 
-def read_walk(path, site, device_map=None, beside=()):
+def read_walk(path, site, device_map=None, stop=None, progress=None):
     """The :class:`Walk` in the file at ``path``, recorded at the ``site``.
 
     Its timing must be that of the ``device_map`` (:class:`~lorasim.device_map.DeviceMap`), or without one that of the
-    site, as for a refresh walk. ``beside`` as in :func:`~lorasim.recordings.read_scan`. ValueError, naming the file,
-    for one that is refused.
+    site, as for a refresh walk. ``stop`` and ``progress`` as in :func:`~lorasim.recordings.read_scan`. ValueError,
+    naming the file, for one that is refused.
     """
-    shown, [name] = repr(str(path)), names_for_warnings([path], beside)
+    shown = repr(str(path))
     lines, cut = read_recording(path, "walk", site)
     faults = {}  # number of a line that is left out -> why
     if cut and lines:
@@ -120,7 +131,7 @@ def read_walk(path, site, device_map=None, beside=()):
     _check_timing(period_ms, frames, site, device_map, shown)
 
     rows = []
-    for number, line in lines[len(_HEADER_LINES):]:
+    for number, line in lines_in_parts(path, lines[len(_HEADER_LINES):], stop, progress):
         try:
             rows.append(_Row(number, *_parse_row(line, site)))
         except ValueError as exc:
@@ -132,8 +143,10 @@ def read_walk(path, site, device_map=None, beside=()):
     update_ms = frames * period_ms
     live = _live(rows, update_ms, map_id, faults)
     presses = _presses(rows, faults)
+    stop_point(stop)
     received = _frames(rows, period_ms, faults)
     del rows
+    stop_point(stop)
     if not received:
         raise ValueError(_with_first("no frame", shown, faults))
     # Without an end the walk ends with the cycle of its last frame.
@@ -142,7 +155,8 @@ def read_walk(path, site, device_map=None, beside=()):
     if n == 0:
         raise ValueError(f"the walk {shown} is too short: it lasts {end_ms / 1000:g} s, one update "
                          f"{update_ms / 1000:g} s")
-    rssi = update_rssi([(cycle // frames, station, level) for (cycle, station), level in received.items()], n)
+    rssi = update_rssi([(cycle // frames, station, level) for (cycle, station), level in received.items()], n,
+                       stop)
     if np.isnan(rssi).all():
         raise ValueError(_with_first("no frame in a whole update", shown, faults))
     positions = np.full((n, 2), np.nan)
@@ -151,21 +165,23 @@ def read_walk(path, site, device_map=None, beside=()):
             positions[update] = position
     known, facing = _known(presses, (np.arange(n) + 0.5) * update_ms)
 
-    warnings = [f"{name}, line {number}: {faults[number]}; left out" for number in sorted(faults)]
+    warnings = [(path, f", line {number}: {faults[number]}; left out") for number in sorted(faults)]
     if end is None:
-        warnings.append(f"{name} has no end: the walk is taken to end with its last frame")
+        warnings.append((path, " has no end: the walk is taken to end with its last frame"))
     walk = Walk(map_id=map_id, period_ms=period_ms, frames=frames, duration_s=end_ms / 1000.0, rssi=rssi,
-                live=positions, known=known, facing=facing, presses=presses, warnings=warnings)
+                live=positions, known=known, facing=facing, presses=presses, path=path,
+                file_warnings=warnings)
     if walk.points_missing:
-        warnings.append(f"{name}: not pressed: {nodes_text(walk.points_missing, 'checkpoint')}")
+        warnings.append((path, f": not pressed: {nodes_text(walk.points_missing, 'checkpoint')}"))
     return walk
 
 
-def update_rssi(frames, n):
+def update_rssi(frames, n, stop=None):
     """Mean RSSI of ``n`` updates and the 4 stations, (n, 4) in dBm, nan without a frame. ``frames`` are
-    ``(update, index of the station, RSSI)``; those of a later update do not count."""
+    ``(update, index of the station, RSSI)``; those of a later update do not count. ``stop`` as in :func:`read_walk`."""
     total, count = np.zeros((2, n, N_STATIONS))
-    for update, station, rssi in sorted(frames):  # sorted, so that the rounding does not depend on their order
+    # Sorted, so that the rounding does not depend on their order.
+    for update, station, rssi in stoppable(sorted(frames), stop):
         if update < n:
             total[update, station] += rssi
             count[update, station] += 1

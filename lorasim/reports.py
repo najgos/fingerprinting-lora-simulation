@@ -317,7 +317,7 @@ def scan_report(site, scan):
 def device_map_report(site, scan, device_map, updates, warnings):
     """Values of a :class:`~lorasim.device_map.DeviceMap` made from a scan as a dict with the JSON keys of
     ``field map``. ``updates``: how many updates of a refresh walk corrected it, None without one.
-    ``warnings``: those of the walk and of ``lorasim.device_map.map_warnings``."""
+    ``warnings``: all of them, those of the scan too."""
     _, ny, nx = device_map.rssi.shape
     return {
         "site": site.id,
@@ -329,7 +329,7 @@ def device_map_report(site, scan, device_map, updates, warnings):
         "nodes_measured": len(scan.map_nodes),
         "refresh": None if updates is None else {"updates": updates, "offset_db": device_map.offset_db,
                                                  "body_loss_db": device_map.body_loss_db[0]},
-        "warnings": [*scan.warnings, *warnings],
+        "warnings": warnings,
     }
 
 

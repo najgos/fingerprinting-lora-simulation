@@ -167,7 +167,7 @@ def read_site(path):
     except (ValueError, RecursionError):
         content = None
     if not isinstance(content, dict) or content.get("kind") != _KIND:
-        raise ValueError(f"{shown} is not a site file; 'field new' makes one")
+        raise ValueError(f"{shown} is not a site file; describing a new site makes one")
     if content.get("version") != _VERSION:
         raise ValueError(f"the site file {shown} has another version than {_VERSION}, the one this program reads")
     values = content.get("settings")

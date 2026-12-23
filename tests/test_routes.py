@@ -58,6 +58,24 @@ def test_no_lines(gap, words):
         make_lines(SITE, gap)
 
 
+@pytest.mark.parametrize(("width", "band", "updates"), [
+    # One line. Every station sends once in 4.122 s, so 20 updates take 82.44 s; in the other sub-band once in 0.413 s
+    # with 5 frames in an update, so 41.3 s.
+    (82.4, "868.0-868.6", 19), (82.5, "868.0-868.6", None), (4.2, "868.0-868.6", 1),
+    (41.2, "869.4-869.65", 19), (41.4, "869.4-869.65", None)])
+def test_lines_too_short_for_a_refresh_walk_warn(width, band, updates):
+    narrow = Site("Narrow", Settings(width_m=width, height_m=2.0, spacing_m=10.0, sub_band=band), 1)
+    warnings = make_lines(narrow, 5.0).warnings
+    if updates is None:
+        assert warnings == []
+    else:
+        (text,) = warnings
+        assert f"only {updates} update{'s' if updates > 1 else ''} at 1 m/s" in text
+        assert "a refresh walk needs 20 to correct a map" in text
+    # Any other route may be as short as the person likes.
+    assert make_route(narrow, [(0, 1), (width, 1)]).warnings == []
+
+
 def test_a_walk_longer_than_a_recording_warns():
     # 100 km there and back at 1 m/s: 55.6 hours.
     huge = Site("Huge", Settings(width_m=100_000.0, height_m=10.0, spacing_m=50_000.0), 1)

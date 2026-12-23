@@ -71,7 +71,7 @@ STRAY_M = 1.0  # rms distance from the planned route
 STRAY_TIME_S = 15.0  # the straying correlates as exp(−(Δt / STRAY_TIME_S)² / 2), so it is smooth
 _STRAY_COSINES = 100
 
-_FRAMES_PER_PART = 2048  # frames computed between two calls of ``stop``
+_FRAMES_PER_PART = 512  # frames computed between two calls of ``stop``
 
 
 @dataclass
@@ -242,8 +242,9 @@ def _stray(t, rng):
 class _Receiver:
     """Turns the places where a person receives frames into what the receiver reports."""
 
-    def __init__(self, s, rng, stop=None):
-        self._s, self._rng, self._stop = s, rng, stop
+    def __init__(self, s, rng, stop=None, progress=None):
+        # progress (optional) is called with the numbers of moments of ``frames`` done and in all
+        self._s, self._rng, self._stop, self._progress = s, rng, stop, progress
         self._stations = _station_positions(s)
         self._frequency = channel_frequency_mhz(s.sub_band, s.bw_khz)
         self._noise_dbm = float(noise_floor_dbm(s.bw_khz, s.noise_figure_db))
@@ -267,6 +268,7 @@ class _Receiver:
             fading = np.take_along_axis(fading, senders[:, None], axis=1)
             groups = [(np.flatnonzero(senders == j), [j]) for j in everyone]
         power = np.empty(fading.shape)
+        done = 0
         for moments, stations in groups:
             for start in range(0, moments.size, _FRAMES_PER_PART):
                 stop_point(self._stop)
@@ -276,6 +278,9 @@ class _Receiver:
                                - sum(station_values([f[j] for j in stations], px, py) for f in fields)
                                - _body_loss_db(float(s.body_loss_db), px, py, places, facing[part])
                                + fading[part])
+                done += part.size
+                if self._progress is not None:
+                    self._progress(done, x.size)
         received = power - self._noise_dbm >= SNR_LIMIT_DB[int(s.sf)]
         reported = np.asarray(reported_rssi(power, self._noise_dbm)) + float(s.rssi_offset_db)
         # A path loss too large to compute is a frame that does not arrive, as in the scan; only a received power can
@@ -375,12 +380,13 @@ class CheckpointWalk:
     snr: np.ndarray  # (n,) dB
 
 
-def simulate_checkpoint_walk(settings, x, y, period_ms, rng, longest_ms):
+def simulate_checkpoint_walk(settings, x, y, period_ms, rng, longest_ms, stop=None, progress=None):
     """A :class:`CheckpointWalk` along the checkpoints ``x``, ``y`` in m, at least 2 at different places.
 
     Every station sends once in a cycle of ``period_ms``, in the order of their numbers and evenly spread over it.
-    ``rng`` gives the walk and its reception, the seed of the ``settings`` the world. ValueError for settings that are
-    not allowed and for a walk of more than ``longest_ms``.
+    ``rng`` gives the walk and its reception, the seed of the ``settings`` the world. ``stop`` as in
+    :func:`simulate_walks`; ``progress`` (optional) is called as often with the numbers of frames done and in all.
+    ValueError for settings that are not allowed and for a walk of more than ``longest_ms``.
     """
     s = settings
     _check_settings(s)
@@ -403,7 +409,7 @@ def simulate_checkpoint_walk(settings, x, y, period_ms, rng, longest_ms):
         seconds = np.arange(math.ceil(walked_s[-1]) + 1.0)  # the straying is smooth, so one value a second is enough
         dx, dy = (np.interp(walked_s, seconds, stray) for stray in _stray(seconds, rng))
         at_x, at_y = path.position(t)
-        received, rssi, snr = (values.ravel() for values in _Receiver(s, rng).frames(
+        received, rssi, snr = (values.ravel() for values in _Receiver(s, rng, stop, progress).frames(
             at_x + dx, at_y + dy, path.direction(t), path.stays(t), [*since_scan, drift], station))
     return CheckpointWalk(presses=presses, end_ms=end_ms, time_ms=time_ms[received], station=station[received],
                           rssi=rssi[received], snr=snr[received])

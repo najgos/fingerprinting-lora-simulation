@@ -47,6 +47,17 @@ def stop_point(stop):
         raise Cancelled("stopped; the simulation that was running is discarded")
 
 
+def stoppable(items, stop, progress=None, every=2000):
+    """The ``items``, for a long loop: :func:`stop_point` comes before every ``every`` of them. ``progress`` (optional)
+    is called there with the number of items done, but not before the first."""
+    for i, item in enumerate(items):
+        if i % every == 0:
+            stop_point(stop)
+            if progress is not None and i:
+                progress(i)
+        yield item
+
+
 def default_seeds(settings, seeds):
     """``seeds`` as a list of ints; None means ``settings.seed + i`` for i = 0 .. DEFAULT_REPEATS - 1."""
     if seeds is None:

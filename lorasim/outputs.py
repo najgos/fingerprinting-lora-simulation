@@ -1,7 +1,7 @@
-"""Checks and writing of the files a terminal command is told to write; a refusal is a ``UsageError`` in English.
+"""Checks and writing of the files the program is told to write; a refusal is a ``UsageError`` in English.
 
-A file of the receiver (its first line starts with ``#lorasim-``) may hold hours of measuring, so no command and no
-export of the window replaces one: :func:`device_kind` recognizes it for both.
+A file of the receiver (its first line starts with ``#lorasim-``, a map with ``LMAP``) may hold hours of measuring, so
+no command and no export of the window replaces one: :func:`device_kind` recognizes it for both.
 """
 import codecs
 import contextlib
@@ -10,11 +10,29 @@ import re
 import shutil
 
 from lorasim.arguments import UsageError
+from lorasim.device_map import MAGIC
 from lorasim.reports import os_error_text
 
 # For the help of the options that name such files.
 EXISTING_FILE = "an existing file is overwritten, but not one of the receiver"
 EXISTING_FILES = "existing files are overwritten, but not those of the receiver"
+
+
+def check_output(path, what, inputs, replaces=None):
+    """:func:`check_output_file`, which also refuses a file that is one of the ``inputs``, the paths of the files the
+    output is made from."""
+    for name in inputs:
+        if real_path(path) == real_path(name) or (
+                os.path.exists(path) and os.path.exists(name) and os.path.samefile(path, name)):
+            raise UsageError(f"cannot write the {what} {path!r}: it is one of the files read for it; choose another "
+                             "name")
+    check_output_file(path, what, replaces)
+
+
+def refuse_existing(path, what):
+    """Refuse an output that would replace anything at all."""
+    if os.path.lexists(path):
+        raise UsageError(f"cannot write the {what} {path!r}: it already exists")
 
 
 def check_output_file(path, what, replaces=None):
@@ -44,16 +62,19 @@ def refuse_device_file(path, what, replaces=None):
 
 
 def device_kind(path):
-    """``"plan"``, ``"scan"``, ``"route"`` or ``"walk"`` for an existing file of that kind, of any version, None for
-    one that is not of the receiver and without a file. What the reader of the recordings skips, a byte order mark and
-    blank lines, may stand before it."""
+    """``"plan"``, ``"scan"``, ``"map"``, ``"route"`` or ``"walk"`` for an existing file of that kind, of any
+    version and also a damaged one, None for one that is not of the receiver and without a file. What the reader of the
+    recordings skips, a byte order mark and blank lines, may stand before a kind that is text."""
     if not os.path.isfile(path):  # the terminal, for example, whose first bytes would never come
         return None
-    found = re.match(rb"\s*#lorasim-([a-z]{0,20})", start_of(path).removeprefix(codecs.BOM_UTF8))
+    start = _start_of(path)
+    if start.startswith(MAGIC):
+        return "map"
+    found = re.match(rb"\s*#lorasim-([a-z]{0,20})", start.removeprefix(codecs.BOM_UTF8))
     return None if found is None else found[1].decode("ascii") or "file"
 
 
-def start_of(path):
+def _start_of(path):
     """The first bytes of a file that an output would replace."""
     try:
         with open(path, "rb") as fh:
