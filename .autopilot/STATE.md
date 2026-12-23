@@ -4,9 +4,9 @@ Program folder: the repository root (cloud session)
 Branch: claude/eager-bell-tli4ux
 Push: yes
 Conversation language: Polish
-Phase: loop
-Stage: 2 / 4, contract 2 approved
-Iteration: 4 / 8
+Phase: contract
+Stage: 2 closed; writing contract 3 (stage 3 / 4)
+Iteration: 0 / 8
 No progress: 0 / 2
 Passing: all of E0, E1 and E2
 Running: none
@@ -14,18 +14,11 @@ Lock: cse_01YBX8EenNXh2GxAu7rfpej2, since 2026-12-23 17:15
 Waiting for: none
 
 ## Now
-Iteration 4: cleanup built; review running, then commit, then close stage 2 (old-data set, full check, stage review).
+Stage 2 closed, stage review OK. Writing the contract of stage 3 (PLAN, Interface, verify.py), then its check review, then the
+user's approval of stage 2 and contract 3 together.
 
 ## Tasks
-- [x] measure how many particles are needed and affordable; decide the particles and the grid size
-- [x] small findings of stage 1: silent nodes warned about and replacing nothing; byte order mark; same file twice; a period that
-  is not finite refused; a project test that reads tests/old-data (E2.K1, part of E2.K3)
-- [x] `field map`: file, uncertainty, noise from raw frames, refusals, pictures (E2.K2, E2.K3, part of E2.K6)
-- [x] a map from few nodes claims almost no uncertainty: with fewer than 10 nodes heard, terrain variance at least 16 dB2 and a
-  warning; a map is replaced only by a complete one (both rules in Interface)
-- [x] `field simulate-live`: virtual receiver from the map file alone (E2.K4, E2.K5, E2.K6)
-- [x] docs/device-files.md: map.bin and "Live position"; README (E2.K7)
-- [x] cleanup
+First tasks of stage 3: the entries of NOTES.md marked "first task of stage 3" and "Stage 2, stage review".
 
 ## What failed
 

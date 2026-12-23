@@ -1,0 +1,68 @@
+What is in map.bin, read by the table in docs/device-files.md. It was made from site.json and scan.csv of this folder.
+{
+ "field map --json": {
+  "site": "2f351b7f",
+  "map": "dd70c903",
+  "bytes": 80132,
+  "cells": [
+   100,
+   50
+  ],
+  "particles": 2000,
+  "usable_stations": [
+   1,
+   2,
+   3,
+   4
+  ],
+  "nodes_measured": 13,
+  "warnings": [
+   "scan.csv, line 707: 5 columns instead of 6; node 13, direction 3 left out",
+   "not measured: nodes 14, 15",
+   "not measured in all 4 directions: node 13"
+  ]
+ },
+ "area": [
+  40.0,
+  20.0
+ ],
+ "stations": [
+  1.0,
+  2.0,
+  40.0,
+  0.0,
+  0.0,
+  20.0,
+  38.5,
+  20.0
+ ],
+ "radio (frequency, bandwidth, spreading factor, payload, frames per update, period ms)": [
+  868100000,
+  125000,
+  7,
+  10,
+  1,
+  4122
+ ],
+ "correlation, noise, offset mean and deviation, body loss lowest and highest, leg": [
+  3.9223227500915527,
+  12.72812557220459,
+  0.0,
+  5.0,
+  0.0,
+  15.0,
+  15.0
+ ],
+ "sum of the raw RSSI numbers per station": [
+  -21421747,
+  -20704465,
+  -20232511,
+  -21395881
+ ],
+ "sum of the raw variance numbers per station": [
+  1703363,
+  950560,
+  3054394,
+  1520274
+ ]
+}

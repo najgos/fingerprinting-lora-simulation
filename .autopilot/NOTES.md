@@ -28,3 +28,8 @@
   factor differs between stations (s2) and between groups (mean weight)". docs/device-files.md, "Updates", step 3: before the
   first finished update of a walk nothing is made up.
 - Stage 2: tests/old-data/stage-2 also holds map.bin with expected-map.txt; no project test reads them yet (first task of stage 3).
+- Stage 2, stage review: `simulate-live` accepts an outdated map of the same site (other station positions, period) without a warning.
+- Stage 2, stage review: `--csv` of `field scan` and `simulate-live` overwrites a recording that is not an input; refuse files that start
+  with `#lorasim-`.
+- Stage 3 decision: a corrected map is built from site, scan and refresh walk together; the raised terrain variance of few nodes and the
+  noise from raw frames must still apply afterwards (`RadioMap.refresh` works from its own numbers).

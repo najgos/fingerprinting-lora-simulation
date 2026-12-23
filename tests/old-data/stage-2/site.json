@@ -1,0 +1,39 @@
+{
+  "kind": "lorasim-site",
+  "version": 1,
+  "name": "Old data 2",
+  "frames_per_direction": 3,
+  "settings": {
+    "width_m": 40.0,
+    "height_m": 20.0,
+    "spacing_m": 10.0,
+    "stations": [
+      [
+        1.0,
+        2.0
+      ],
+      [
+        40.0,
+        0.0
+      ],
+      [
+        0.0,
+        20.0
+      ],
+      [
+        38.5,
+        20.0
+      ]
+    ],
+    "h_station_m": 2.0,
+    "h_receiver_m": 1.2,
+    "sub_band": "868.0-868.6",
+    "sf": 7,
+    "bw_khz": 125,
+    "tx_dbm": 13.0,
+    "gain_dbi": 3.0,
+    "payload_bytes": 10,
+    "gap_ms": 10.0,
+    "noise_figure_db": 6.0
+  }
+}
