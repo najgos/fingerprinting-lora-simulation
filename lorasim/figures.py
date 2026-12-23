@@ -96,7 +96,7 @@ MIN_ARROW_SCALE = 0.6  # smaller arrows no longer show a direction
 # corrected solid.
 WALK_COLOURS = {"known": "#b4b4b4", "live": TRACK_MAIN["now"], "corrected": TRACK_MAIN["later"]}
 WALK_NAMES = {"known": "known route", "live": "live route", "corrected": "corrected route"}
-WALK_TOP_IN = 0.95  # the title of up to three lines
+WALK_TOP_IN = 0.95  # the title of three lines; long ones are wrapped and take their room from the axes
 WALK_MOVING_MPS = 0.3  # a corrected route slower than this gets no arrow: the person may stand
 WALK_DOTS = 400  # updates up to which the live route gets a dot for every one
 MAX_CHECKPOINT_NAMES = 40  # numbered on the map; of more only every second, third, ...
@@ -746,7 +746,7 @@ def figure_walk(site, device_map, result):
     for i, position in enumerate(stations, start=1):
         ax.annotate(f"s{i}", position, xytext=(9, 6), textcoords="offset points", fontsize=11, fontweight="bold",
                     zorder=6, annotation_clip=False)
-    fig.suptitle(_walk_title(site, result))
+    fig.suptitle(_walk_title(site, result), wrap=True)
     _legend_outside(fig, ax, place, ncols=5, handles=handles)
     return fig
 
@@ -842,6 +842,8 @@ def figure_walk_errors(site, device_map, result):
     ax.grid(True, alpha=0.3)
     ticks = {}  # checkpoint -> when it was pressed first
     for press in walk.presses:
+        if press.time_ms / 1000 > walk.duration_s:  # after the last frame of a recording without an end
+            break
         minute = press.time_ms / 60_000
         if press.number not in ticks and (not ticks or minute - max(ticks.values()) >= total_min / CHECKPOINT_TICKS):
             ticks[press.number] = minute
@@ -850,7 +852,7 @@ def figure_walk_errors(site, device_map, result):
         top.set_xticks(list(ticks.values()), [str(number) for number in ticks])
         top.set_xlabel("checkpoint pressed (-)")
     handles += [gaps] if (~known).any() else []
-    fig.suptitle(_walk_title(site, result))
+    fig.suptitle(_walk_title(site, result), wrap=True)
     fig.legend(handles=handles, loc="outside lower center", ncols=len(handles))
     return fig
 

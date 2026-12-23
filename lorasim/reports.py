@@ -288,11 +288,15 @@ def why_no_error(result, route):
     if np.isnan(getattr(result, route)[:, 0]).all():
         return f"the recording has no {route} position"
     if not known.any():
-        return "the known position is missing: no two checkpoints in a row were pressed"
+        if 1 not in np.diff(result.walk.points_pressed):
+            return "the known position is missing: no two checkpoints in a row were pressed"
+        return ("the known position is missing: no update has its middle between the presses of two checkpoints in a "
+                "row")
+    early = "the time before does not count, because the person is still being found"
     if not result.late.any():
-        return f"the walk has no update after the first {SKIPPED_S:g} s, while the person is being found"
+        return f"the walk has no update after the first {SKIPPED_S:g} s; {early}"
     if not (known & result.late).any():
-        return f"the known position is missing after the first {SKIPPED_S:g} s, while the person is being found"
+        return f"the known position is missing after the first {SKIPPED_S:g} s; {early}"
     return f"there is no {route} position where the known one is there after the first {SKIPPED_S:g} s"
 
 

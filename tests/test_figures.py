@@ -1,4 +1,5 @@
 """Tests of the figures: artists and their data, unit labels, PNG size, identical renders, no pyplot."""
+import dataclasses
 import subprocess
 import sys
 import warnings
@@ -564,6 +565,21 @@ def test_walk_errors_figure():
     assert top.get_xticks() == pytest.approx([0, 1, 2, 4])
 
 
+def test_walk_errors_without_a_press_during_the_recording():
+    """A recording without an end lasts until its last frame; the presses may come later."""
+    site, device_map, result = walk_result()
+    late = [press._replace(time_ms=press.time_ms + 230_000) for press in result.walk.presses]
+    result.walk.presses[:] = late
+    ax = figure_walk_errors(site, device_map, result).axes[0]
+    assert [t.get_text() for t in ax.child_axes[0].get_xticklabels()] == ["1"]  # at 230 s of 240 s
+    result.walk.presses[:] = late[1:]
+    assert not figure_walk_errors(site, device_map, result).axes[0].child_axes
+    # A walk ended by its last press, at a time whose minutes are rounded in two ways.
+    walk = dataclasses.replace(result.walk, duration_s=239.981, presses=[Press(239_981, 5, 0.0, 0.0)])
+    ax = figure_walk_errors(site, device_map, WalkResult(walk, result.corrected)).axes[0]
+    assert [t.get_text() for t in ax.child_axes[0].get_xticklabels()] == ["5"]
+
+
 def test_walk_figures_without_live_positions_and_without_presses():
     site, device_map, result = walk_result(live=False)
     ax = figure_walk(site, device_map, result).axes[0]
@@ -578,8 +594,16 @@ def test_walk_figures_without_live_positions_and_without_presses():
 
 @pytest.mark.parametrize("draw", [figure_walk, figure_walk_errors])
 @pytest.mark.parametrize("width, height", [(100.0, 100.0), (300.0, 30.0), (30.0, 150.0)])
-def test_walk_figures_nothing_is_cut_off_or_overlaps(draw, width, height):
-    fig = draw(*walk_result(width, height))
+@pytest.mark.parametrize("missing", [1, 39])
+def test_walk_figures_nothing_is_cut_off_or_overlaps(draw, width, height, missing):
+    shown = walk_result(width, height)
+    if missing > 1:  # a long name and numbers of three digits
+        shown[0].name = "W" * 40
+        presses = shown[2].walk.presses
+        presses[:] = [press._replace(number=press.number + 100 + (missing - 1) * (i > 1))
+                      for i, press in enumerate(presses)]
+    assert len(shown[2].walk.points_missing) == missing
+    fig = draw(*shown)
     agg = FigureCanvasAgg(fig)
     agg.draw()
     renderer = agg.get_renderer()

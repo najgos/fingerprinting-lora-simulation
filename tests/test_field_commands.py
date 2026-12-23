@@ -533,7 +533,7 @@ PRESSES = [(0, 1, 0, 0), (10, 2, 20, 0), (14, 4, 10, 9), (18, 4, 10, 9), (20, 5,
 def hand_walk(site, small_map, path, presses=PRESSES, live=range(20), map_id=None):
     """A recording of 20 updates of 4.122 s with a frame of every station in each. After the updates in ``live`` the
     receiver showed the position (10, 5)."""
-    rows = [f"{update * 4122},point,{n},{x},{y},," for update, n, x, y in presses]
+    rows = [f"{round(update * 4122)},point,{n},{x},{y},," for update, n, x, y in presses]
     rows += [f"{k * 4122 + 900 * s},frame,{s},,,-50.0,9.0" for k in range(20) for s in (1, 2, 3, 4)]
     rows += [f"{(k + 1) * 4122},live,4,10.0,5.0,," for k in live]
     path.write_text("\n".join([
@@ -588,8 +588,14 @@ def test_walk_with_less_to_compare(site, small_map, tmp_path, capsys):
     shown = text(*PRESSES, live=())
     assert "Live route:      no error, because the recording has no live position" in shown
     assert "Corrected route: mean error" in shown
+    # The middle of the first update is at half of it.
+    between = "missing: no update has its middle between the presses of two checkpoints in a row"
     for presses, why in (((), "no two checkpoints in a row were pressed"),
-                         (PRESSES[:2], "the known position is missing after the first 60 s")):
+                         (((0, 1, 0, 0), (10, 3, 20, 0)), "no two checkpoints in a row were pressed"),
+                         (((0, 1, 0, 0), (0.25, 2, 1, 0)), between),
+                         (((0, 1, 0, 0), (0.25, 2, 1, 0), (9, 4, 9, 0)), between),
+                         (PRESSES[:2], "the known position is missing after the first 60 s; the time before does not "
+                                       "count, because the person is still being found")):
         shown = text(*presses)
         assert shown.count("no error, because ") == 2 and shown.count(why) == 2 and "Not compared" not in shown
     assert "Pressed:         no checkpoint" in text()
@@ -597,6 +603,38 @@ def test_walk_with_less_to_compare(site, small_map, tmp_path, capsys):
     new_id = small_map.read_bytes()[:-5:-1].hex()
     assert "another map, id 0123abcd" in shown
     assert f"warning: walk.csv was recorded with the map 0123abcd, not with {new_id}" in shown
+
+
+def test_walk_without_frames_for_minutes(tmp_path, capsys):
+    """With updates of 28.877 s one update from the nearest frame is allowed, two (57.8 s) are not."""
+    site, map_file, walk = tmp_path / "site.json", tmp_path / "map.bin", tmp_path / "walk.csv"
+    good(capsys, "new", site, "--name", "Slow radio", "--sf", "10", "--spacing", "20")
+    good(capsys, "simulate-scan", site, "--out", tmp_path / "scan.csv")
+    good(capsys, "map", site, tmp_path / "scan.csv", "--out", map_file)
+    good(capsys, "route", site, "--out", tmp_path / "route.csv", "--lines", "25")
+    good(capsys, "simulate-walk", site, tmp_path / "route.csv", "--map", map_file, "--out", walk)
+    rows = [line.split(",") for line in walk.read_text().splitlines()]
+    kept = [row for row in rows if row[1:2] != ["frame"] or not 5 <= int(row[0]) // 28877 <= 15]
+    assert len(rows) - len(kept) > 30
+    walk.write_text("".join(",".join(row) + "\n" for row in kept))
+    report = json.loads(good(capsys, "walk", site, map_file, walk, "--csv", tmp_path / "out.csv", "--json"))
+    with open(tmp_path / "out.csv", encoding="ascii", newline="") as fh:
+        updates = list(csv.DictReader(fh))
+    there = [k for k, row in enumerate(updates) if row["corrected_x_m"]]
+    assert report["interval_s"] == 28.877 and there == [*range(6), *range(15, len(updates))]
+    # The first whole update after 60 s is the third; what is left out does not count in the error either.
+    assert report["updates_compared"] == sum(k >= 2 and updates[k]["known_x_m"] != "" for k in there)
+
+
+def test_walk_refuses_a_map_with_numbers_too_large(site, small_map, tmp_path, capsys):
+    """As ``field simulate-live`` does: the square of an offset of 1e30 dB is no 32-bit float."""
+    walk, raw = hand_walk(site, small_map, tmp_path / "walk.csv"), small_map.read_bytes()
+    body = raw[:88] + struct.pack("<f", 1e30) + raw[92:-4]
+    (tmp_path / "bad.bin").write_bytes(body + struct.pack("<I", zlib.crc32(body)))
+    message = refused(capsys, "walk", site, tmp_path / "bad.bin", walk, "--csv", tmp_path / "new.csv", "--figures",
+                      tmp_path / "figures")
+    assert "bad.bin" in message and "too large to compute with" in message
+    assert not (tmp_path / "new.csv").exists() and not (tmp_path / "figures").exists()
 
 
 def test_walk_refuses(site, small_map, tmp_path, capsys):

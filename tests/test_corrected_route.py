@@ -81,14 +81,18 @@ def test_a_station_the_map_cannot_use_changes_nothing():
 
 
 def test_no_position_far_from_every_frame():
-    # Frames in the updates 10 and 30 only. 30 s are 7.5 updates of 4 s, so 8 updates before and after them count.
+    # Frames in the updates 10 and 30 only. 30 s hold 7 whole updates of 4 s, so 7 before and after them count.
     rssi = np.full((45, 4), np.nan)
     rssi[[10, 30]] = RSSI[0]
     there = np.isfinite(correct_route(device_map(), rssi, 4.0)).all(axis=1)
-    assert np.flatnonzero(there).tolist() == [*range(2, 19), *range(22, 39)]
-    # An update of 100 s: one before and one after.
-    there = np.isfinite(correct_route(device_map(), rssi, 100.0)).all(axis=1)
-    assert np.flatnonzero(there).tolist() == [9, 10, 11, 29, 30, 31]
+    assert np.flatnonzero(there).tolist() == [*range(3, 18), *range(23, 38)]
+    # Two updates of 28.877 s are 57.8 s, too far; one update counts however long it is.
+    for interval_s in (28.877, 100.0):
+        there = np.isfinite(correct_route(device_map(), rssi, interval_s)).all(axis=1)
+        assert np.flatnonzero(there).tolist() == [9, 10, 11, 29, 30, 31]
+    # Exactly 30 s are not too far: 25 updates of 1.2 s.
+    there = np.isfinite(correct_route(device_map(), np.vstack([rssi[:11], np.full((40, 4), np.nan)]), 1.2)).all(axis=1)
+    assert np.flatnonzero(there).tolist() == [*range(36)]
 
 
 def test_progress_and_stop():

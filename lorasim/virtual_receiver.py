@@ -120,6 +120,17 @@ class LiveWalks:
     p90_live_m: float
 
 
+def live_positions(device_map, updates, rng):
+    """The positions (n, 2) in m that a receiver with the ``device_map`` shows after each of the ``updates``, the RSSI
+    (n, 4) with nan for no frame. They are not finite when the numbers in the map are too large to compute with."""
+    receiver = LivePosition(device_map, rng)
+    positions = np.empty((len(updates), 2))
+    with np.errstate(over="ignore", divide="ignore", invalid="ignore", under="ignore"):
+        for i, rssi in enumerate(updates):
+            positions[i] = receiver.update(rssi)
+    return positions
+
+
 def simulate_live(site, device_map, settings):
     """Simulated walks at the ``site`` and the live position of a receiver that knows only the ``device_map``.
 
@@ -130,11 +141,8 @@ def simulate_live(site, device_map, settings):
     s = dataclasses.replace(_at_site(site, settings), refresh_gap_m=0.0)
     world = simulate_walks(s)
     live = np.empty((*world.true_x.shape, 2))
-    with np.errstate(over="ignore", divide="ignore", invalid="ignore", under="ignore"):
-        for walk, updates in enumerate(world.rssi):
-            receiver = LivePosition(device_map, np.random.default_rng([int(s.seed), 9, walk]))
-            for t, rssi in enumerate(updates):
-                live[walk, t] = receiver.update(rssi)
+    for walk, updates in enumerate(world.rssi):
+        live[walk] = live_positions(device_map, updates, np.random.default_rng([int(s.seed), 9, walk]))
     mean, p90 = position_errors(world.time_s, world.true_x, world.true_y, live[..., 0], live[..., 1])
     return LiveWalks(interval_s=world.interval_s, time_s=world.time_s, true_x=world.true_x, true_y=world.true_y,
                      live_x=live[..., 0], live_y=live[..., 1], mean_live_m=mean, p90_live_m=p90)
@@ -192,15 +200,13 @@ def simulate_walk(site, route, settings, number=1, device_map=None):
 def _live_rows(device_map, updates, update_ms, rng):
     """``(rows, positions)`` the receiver shows, from the first update on in which a station of the map was heard. A
     row is ``(time in ms, text)``."""
-    receiver = LivePosition(device_map, rng)
     rows, live = [], []
-    with np.errstate(over="ignore", divide="ignore", invalid="ignore", under="ignore"):
-        for update, rssi in enumerate(updates, start=1):
-            x, y = receiver.update(rssi)
-            heard = np.count_nonzero(np.isfinite(rssi) & device_map.usable)
-            if heard or live:
-                live.append((x, y))
-                rows.append((update * update_ms, f"{update * update_ms},live,{heard},{_metres(x)},{_metres(y)},,"))
+    positions = live_positions(device_map, updates, rng)
+    for update, (rssi, (x, y)) in enumerate(zip(updates, positions, strict=True), start=1):
+        heard = np.count_nonzero(np.isfinite(rssi) & device_map.usable)
+        if heard or live:
+            live.append((x, y))
+            rows.append((update * update_ms, f"{update * update_ms},live,{heard},{_metres(x)},{_metres(y)},,"))
     return rows, np.reshape(live, (-1, 2))
 
 

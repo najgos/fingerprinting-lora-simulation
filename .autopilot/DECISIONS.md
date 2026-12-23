@@ -54,13 +54,15 @@ tracking), 1.09 with the whole walk; 2000 particles with 60 s gave 1.14 and fail
   in `tracking.py` serves `track` and the corrected route, with numbers from a `RadioMap` or a map file.
 - Without a refresh walk its noise is up to twice that of the map file, at most 16 dB2: an assumption tuned on simulated worlds (300 x 300 m:
   31.1 to 25.8 m).
-- No corrected position more than 30 s (or one update, if longer) from the nearest frame. A walk in which no station usable in the map was heard
+- No corrected position more than max(1, floor(30 s / update)) updates from the nearest update with a usable frame. A walk in which no station usable in the map was heard
   is refused. Progress goes to stderr every 5 s, also with --json.
 - Corrected map: 7.73 m live against 7.49 m for the existing tracking (1.03, 12 worlds). Its noise is the larger of the raw-frame noise and
   the noise found on the refresh walk: raw frames alone gave 1.06, the walk alone was worse with 5 frames per update. The variance of
   stations with few nodes is raised before the refresh; near the walk it falls, because the walk measured there. A usable station never heard
   on the refresh walk gets the whole found change added to its variance. Deviation of the body loss: 1 dB as in the tracking, larger when
   the walk cannot tell it from the offset. `refresh.updates` counts updates in which a station usable in the map was heard.
+- `field walk` runs the receiver's model (`virtual_receiver.live_positions`) over the recorded RSSI and refuses the map when a position is not
+  finite, as `simulate-live` does. The check sits in the command: the window (stage 4) needs it too.
 - The one check against overwriting recordings is `outputs.device_kind`.
 - One reader for both commands: `walk_recordings.read_walk(path, site, device_map=None)` returns a `Walk` (per update RSSI, known position,
   direction, live position; nan = no value). On the way = `facing` is finite. Without a map the timing of the site counts, with one the map's.

@@ -87,7 +87,7 @@ from lorasim.sites import (
     save_plan,
     save_site,
 )
-from lorasim.virtual_receiver import save_scan, save_walk, simulate_live, simulate_scan, simulate_walk
+from lorasim.virtual_receiver import live_positions, save_scan, save_walk, simulate_live, simulate_scan, simulate_walk
 from lorasim.walk_recordings import read_walk
 from lorasim.walks import update_timing
 
@@ -358,6 +358,9 @@ def _run_walk(args):
     site = _read(read_site, args.site)
     device_map = _read(read_device_map, args.map, site)
     walk = _read(read_walk, args.walk, site, device_map)
+    # The corrected route has 64-bit numbers and would hide that the receiver, with 32 bits, cannot use this map. Only
+    # whether the positions are finite counts here, so any random numbers will do.
+    _check_live(live_positions(device_map, walk.rssi, np.random.default_rng(0)), args.map)
     try:
         corrected = correct_route(device_map, walk.rssi, walk.interval_s, progress=_progress(len(walk.rssi)))
     except ValueError as exc:

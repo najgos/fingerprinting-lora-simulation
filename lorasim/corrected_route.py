@@ -71,9 +71,10 @@ def correct_route(device_map, rssi, interval_s, stop=None, progress=None):
     """The corrected positions (n, 2) in m from the ``device_map`` (:class:`~lorasim.device_map.DeviceMap`) and the RSSI
     of the updates (n, 4), nan for no frame. The same input always gives the same route.
 
-    A position rests on frames near it in time: where no station of the map was heard within ``SILENCE_S``, or within
-    one update if that is longer, it is nan. ValueError when none was heard at all. ``stop`` as in
-    :class:`~lorasim.tracking.Tracker`; ``progress`` (optional) is called with the number of updates done.
+    A position rests on frames near it in time: where no station of the map was heard in an update at most ``SILENCE_S``
+    away, or in the one before or after if updates are longer, it is nan. ValueError when none was heard at all.
+    ``stop`` as in :class:`~lorasim.tracking.Tracker`; ``progress`` (optional) is called with the number of updates
+    done.
     """
     heard = np.flatnonzero((np.isfinite(rssi) & device_map.usable).any(axis=1))
     if not heard.size:
@@ -86,7 +87,7 @@ def correct_route(device_map, rssi, interval_s, stop=None, progress=None):
     after = heard[np.minimum(following, heard.size - 1)]
     before = heard[np.maximum(following - 1, 0)]
     distance = np.minimum(np.abs(after - updates), np.abs(updates - before))
-    route[distance > math.ceil(SILENCE_S / interval_s)] = np.nan
+    route[distance > max(1, math.floor(SILENCE_S / interval_s))] = np.nan
     return route
 
 
