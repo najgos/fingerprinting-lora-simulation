@@ -74,7 +74,8 @@ node,x_m,y_m
 ```
 - `#site`: 8 lowercase hex digits computed from the name, the area, the `#radio` line and the nodes. The
   station positions, the period and the frames do not count, so that a corrected typing error or another number of
-  frames does not throw away hours of scanning. A station that really moved needs a new scan; the document says so.
+  frames does not throw away hours of scanning. A station that really moved needs a new scan, and
+  every site its own name; the document says both.
 - `#radio`: frequency Hz, spreading factor, bandwidth Hz, Tx power dBm, payload bytes. `#period`: ms between two frames
   of one station, rounded up. `#frames`: frames per station and direction.
 - Coordinates in m, rounded to 0.001.

@@ -277,7 +277,7 @@ def site_and_plan(tmp):
          "an existing site file was not refused")
     for bad in (("--width", "0"), ("--frames-per-direction", "0"), ("--frames-per-direction", "1001"),
                 ("--spacing", "0.01"), ("--payload", "9"), ("--name", ""), ("--name", "a,b"),
-                ("--name", "\u0141\u0105ka"), ("--name", "x" * 41), None):
+                ("--name", "\u0141\u0105ka"), ("--name", "x" * 41), ("--name", " x"), ("--name", "x "), None):
         # The last --name counts; None: no name at all.
         r = program("field", "new", tmp / "bad.json", *(() if bad is None else ("--name", "Test site", *bad)))
         bad = bad or ("no --name",)
