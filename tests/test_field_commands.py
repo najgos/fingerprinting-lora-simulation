@@ -1,4 +1,4 @@
-"""The terminal commands ``field new``, ``field plan`` and ``field scan``."""
+"""The terminal commands ``field new``, ``field plan``, ``field simulate-scan`` and ``field scan``."""
 import csv
 import json
 import os
@@ -52,7 +52,7 @@ def test_new_plan_and_scan(site, tmp_path, capsys):
     assert (tmp_path / "plan.csv").read_text(encoding="ascii").splitlines()[1] == f"#site,{report['site']}"
     # The default spacing 10 m gives 6 nodes; 6 x 4 x 2 frames x 4.1216 s
     assert report == {"site": report["site"], "nodes": 6, "frames_per_direction": 2,
-                      "measuring_time_s": pytest.approx(197.8368)}
+                      "measuring_time_s": pytest.approx(197.8368), "warnings": []}
     assert "3.3 min" in good(capsys, "plan", site, "--out", tmp_path / "plan.csv")
     scan = recording(tmp_path / "scan.csv", report["site"], nodes=(3, 1))
     out = json.loads(good(capsys, "scan", site, scan, "--csv", tmp_path / "map.csv", "--json"))
@@ -126,3 +126,57 @@ def test_a_file_name_the_output_cannot_show(site, tmp_path, capsys):
                             env=dict(os.environ, PYTHONIOENCODING="cp1250"), capture_output=True, timeout=60)
     assert result.returncode == 0, result.stderr
     assert "\u0142\\u4e2d.csv, line 28: 1 column instead of 6" in result.stdout.decode("cp1250")
+
+
+def test_a_plan_with_too_much_power_warns(site, tmp_path, capsys):
+    good(capsys, "new", tmp_path / "loud.json", *SMALL, "--tx", "15")
+    plan = ("plan", tmp_path / "loud.json", "--out", tmp_path / "plan.csv")
+    warnings = json.loads(good(capsys, *plan, "--json"))["warnings"]
+    # 15 dBm + 3 dBi - 2.15 dB = 15.85 dBm = 38.5 mW
+    assert len(warnings) == 1 and "e.r.p. 38.5 mW" in warnings[0] and "exceeds the 25 mW limit" in warnings[0]
+    assert main(["evaluate", "--tx", "15", "--spacing", "50", "--json"]) == 0
+    assert json.loads(capsys.readouterr().out)["warnings"] == warnings
+    assert f"warning: {warnings[0]}" in good(capsys, *plan)
+    # The 10 % sub-band allows 500 mW.
+    good(capsys, "new", tmp_path / "other.json", *SMALL, "--tx", "15", "--sub-band", "869.4-869.65")
+    assert "warning" not in good(capsys, "plan", tmp_path / "other.json", "--out", tmp_path / "plan.csv")
+
+
+def test_simulate_scan(site, tmp_path, capsys):
+    out = tmp_path / "scan.csv"
+    report = json.loads(good(capsys, "simulate-scan", site, "--out", out, "--preset", "realistic", "--json"))
+    # 6 nodes x 4 directions x (start + end + 2 frames of 4 stations)
+    assert report == {"site": site_id(capsys, site), "nodes": 6, "rows": 240}
+    assert len(out.read_bytes().split(b"\n")) == 3 + 240 + 1
+    assert "240" in good(capsys, "simulate-scan", site, "--out", out)
+    assert json.loads(good(capsys, "scan", site, out, "--json"))["warnings"] == []
+    before = site.read_bytes(), out.read_bytes()
+    assert "a file this command reads" in refused(capsys, "simulate-scan", site, "--out", site)
+    for bad, words in ((["--sigma", "-1"], "--sigma must not be negative"), (["--n", "3"], "--model log-distance"),
+                       (["--width", "50"], "--width"), (["--seed", "-1"], "--seed must be")):
+        assert words in refused(capsys, "simulate-scan", site, "--out", out, *bad)
+    assert (site.read_bytes(), out.read_bytes()) == before
+
+
+def test_scan_figures(site, tmp_path, capsys):
+    scan = recording(tmp_path / "scan.csv", site_id(capsys, site), nodes=(3,))
+    folder = tmp_path / "new" / "figures"
+    good(capsys, "scan", site, scan, "--figures", folder)
+    assert sorted(os.listdir(folder)) == ["coverage.png", "rssi.png"]
+    assert all((folder / name).read_bytes().startswith(b"\x89PNG") for name in os.listdir(folder))
+    # No input and no other output is replaced, and a refusal writes nothing.
+    for name in ("rssi.png", "coverage.png"):
+        recording(tmp_path / name, site_id(capsys, site))
+        assert "a file this command reads" in refused(capsys, "scan", site, tmp_path / name, "--figures", tmp_path)
+        assert "name the same file" in refused(capsys, "scan", site, scan, "--figures", folder, "--csv", folder / name)
+    other = tmp_path / "other"
+    assert "name the same file" in refused(capsys, "scan", site, scan, "--figures", other, "--csv", other)
+    assert "is not a folder" in refused(capsys, "scan", site, scan, "--figures", scan, "--csv", tmp_path / "map.csv")
+    assert "missing.csv" in refused(capsys, "scan", site, tmp_path / "missing.csv", "--figures", other)
+    assert not other.exists() and not (tmp_path / "map.csv").exists()
+    # A figure that cannot be written is refused before the map is.
+    (folder / "coverage.png").unlink()
+    (folder / "coverage.png").mkdir()
+    before = (folder / "rssi.png").read_bytes()
+    assert "coverage.png" in refused(capsys, "scan", site, scan, "--figures", folder, "--csv", tmp_path / "map.csv")
+    assert (folder / "rssi.png").read_bytes() == before and not (tmp_path / "map.csv").exists()

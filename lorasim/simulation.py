@@ -360,14 +360,23 @@ def _check_settings(s):
     _station_positions(s)
 
 
+def _frame_power_dbm(s, mean_dbm, n_frames, n_positions, rng):
+    """Received power of the frames of one station, shape (points, n_frames): ``mean_dbm`` of every point plus the
+    multipath and the frame noise. Those of consecutive frames correlate with ``s.frame_correlation``."""
+    correlation = float(s.frame_correlation)
+    gain = multipath_frames_db(s.k_factor, s.frame_share, int(mean_dbm.size), int(n_positions), int(n_frames), rng,
+                               frame_correlation=correlation)
+    noise = correlate_frames(rng.normal(0.0, float(s.frame_noise_db), (mean_dbm.size, int(n_frames))), correlation)
+    return mean_dbm[:, None] + gain + noise
+
+
 def _fingerprints(s, px, py, shadows, base_dbm, n_frames, n_positions, noise_dbm, rng, change=None, body=None,
                   offset=0.0, stop=lambda: None):
     """Mean reported RSSI of the received frames and their count per point and station, each (points, 4).
 
     ``change`` and ``body`` (points, 4) are subtracted from the received power (the change over time T and the
     body loss B), or None; ``offset`` is added to every reported value (the receiver offset), without further
-    rounding. The frame noise and the per-frame multipath of consecutive frames correlate with
-    ``s.frame_correlation``. ``stop`` is called before every part of the work.
+    rounding. ``stop`` is called before every part of the work.
     """
     shadow = np.empty((px.size, N_STATIONS))
     for start in range(0, px.size, _SHADOW_POINTS_PER_PART):
@@ -379,15 +388,11 @@ def _fingerprints(s, px, py, shadows, base_dbm, n_frames, n_positions, noise_dbm
     if body is not None:
         shadow = shadow + body
     limit = SNR_LIMIT_DB[int(s.sf)]
-    correlation = float(s.frame_correlation)
     rssi = np.empty((px.size, N_STATIONS))
     frames = np.empty((px.size, N_STATIONS), dtype=int)
     for j in range(N_STATIONS):
         stop()
-        gain = multipath_frames_db(s.k_factor, s.frame_share, int(px.size), int(n_positions), int(n_frames), rng,
-                                   frame_correlation=correlation)
-        noise = correlate_frames(rng.normal(0.0, float(s.frame_noise_db), (px.size, int(n_frames))), correlation)
-        prx = (base_dbm[:, j] - shadow[:, j])[:, None] + gain + noise
+        prx = _frame_power_dbm(s, base_dbm[:, j] - shadow[:, j], n_frames, n_positions, rng)
         received = prx - noise_dbm >= limit
         reported = np.asarray(reported_rssi(prx, noise_dbm))
         if offset != 0.0:
@@ -437,6 +442,18 @@ def _walk_and_setup_s(s, ny, n_nodes):
         raise ValueError("the walking or set-up time is too large to compute; use a higher walk_speed_mps or a "
                          "shorter setup_s")
     return walk, setup
+
+
+def erp_check(s):
+    """``(e.r.p., its limit in the sub-band, warnings)``, both in mW; one warning above the limit, else none."""
+    limit_mw = sub_band(s.sub_band).erp_limit_mw
+    erp_mw = 10.0 ** ((float(s.tx_dbm) + float(s.gain_dbi) - ERP_BELOW_EIRP_DB) / 10.0)
+    warnings = []
+    if erp_mw > limit_mw:
+        warnings.append(f"e.r.p. {erp_mw:.1f} mW (Tx {float(s.tx_dbm):g} dBm + {float(s.gain_dbi):g} dBi "
+                        f"- {ERP_BELOW_EIRP_DB} dB) exceeds the {limit_mw:g} mW limit of the "
+                        f"{s.sub_band} MHz sub-band (ERC/REC 70-03); the result is computed anyway")
+    return erp_mw, limit_mw, warnings
 
 
 def simulate(settings):
@@ -556,12 +573,7 @@ def _simulate(s):
                          "walk_speed_mps or a shorter setup_s")
     per_hour = math.floor(min(3600.0 * band.duty_cycle / (s.loc_frames * t_air), 3600.0 / localization_time))
 
-    erp_mw = 10.0 ** ((float(s.tx_dbm) + float(s.gain_dbi) - ERP_BELOW_EIRP_DB) / 10.0)
-    warnings = []
-    if erp_mw > band.erp_limit_mw:
-        warnings.append(f"e.r.p. {erp_mw:.1f} mW (Tx {float(s.tx_dbm):g} dBm + {float(s.gain_dbi):g} dBi "
-                        f"- {ERP_BELOW_EIRP_DB} dB) exceeds the {band.erp_limit_mw:g} mW limit of the "
-                        f"{s.sub_band} MHz sub-band (ERC/REC 70-03); the result is computed anyway")
+    erp_mw, erp_limit_mw, warnings = erp_check(s)
 
     return SimulationResult(
         map_x=map_x, map_y=map_y, map_rssi=map_rssi, map_frames=map_frames,
@@ -583,6 +595,6 @@ def _simulate(s):
         scan_setup_s=float(setup_time),
         localizations_per_hour=int(per_hour),
         erp_mw=float(erp_mw),
-        erp_limit_mw=float(band.erp_limit_mw),
+        erp_limit_mw=float(erp_limit_mw),
         warnings=warnings,
     )

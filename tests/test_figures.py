@@ -16,11 +16,16 @@ from lorasim.figures import (
     figure_errors,
     figure_map,
     figure_rssi,
+    figure_scan_coverage,
+    figure_scan_rssi,
     figure_sweep,
     figure_track,
     figure_track_time,
     save_figure,
 )
+from lorasim.recordings import read_scan
+from lorasim.sites import Site
+from lorasim.virtual_receiver import save_scan, simulate_scan
 
 STATIONS = ((5.0, 5.0), (75.0, 0.0), (0.0, 45.0), (80.0, 50.0))
 
@@ -113,6 +118,69 @@ def test_figures_follow_the_area_shape(width, height):
     assert (x1 - x0) * (y1 - y0) / (box.width * box.height) > 0.8  # the axes is sized to the site
     assert (x1 - x0) / (y1 - y0) == pytest.approx(width / height, rel=0.01)
     assert site.bbox.width >= 1000 and site.bbox.height >= 600
+
+
+def scan_panels(fig):
+    """The values on the grid (nan where empty) and the cells marked as measured without a frame, per station."""
+    def values(image):
+        return np.ma.filled(image.get_array().astype(float), np.nan)
+
+    panels = [ax for ax in fig.axes if ax.images]
+    assert len(panels) == 4 and all(len(ax.images) == 2 for ax in panels)
+    legend = [text.get_text() for legend in fig.legends for text in legend.get_texts()]
+    return panels, [values(ax.images[0]) for ax in panels], [values(ax.images[1]) == 1 for ax in panels], legend
+
+
+def partial_scan(tmp_path):
+    """6 nodes: 1 2 3 from the left in the lower line, 6 5 4 in the upper one. Node 4 is complete, node 2 has 3
+    directions and never hears station 3, the others are not measured."""
+    site = Site("Test site", Settings(width_m=20.0, height_m=10.0, spacing_m=10.0), 2)
+    lines = ["#lorasim-scan,1", f"#site,{site.id}"]
+    for node, directions, stations, rssi in ((4, 4, (1, 2, 3, 4), -50), (2, 3, (1, 2, 4), -90)):
+        for d in range(1, directions + 1):
+            lines += [f"{node},{d},0,0,,", *(f"{node},{d},{s},1,{rssi},8" for s in stations), f"{node},{d},0,2,,"]
+    (tmp_path / "scan.csv").write_text("\n".join(lines), encoding="ascii")
+    return site, read_scan(site, [tmp_path / "scan.csv"])
+
+
+def test_scan_figures_show_what_is_missing(tmp_path):
+    nan = np.nan
+    site, scan = partial_scan(tmp_path)
+    fig = figure_scan_rssi(site, scan)
+    panels, values, silent, legend = scan_panels(fig)
+    for i in (0, 1, 3):
+        assert np.array_equal(values[i], [[nan, -90, nan], [nan, nan, -50]], equal_nan=True) and not silent[i].any()
+    assert np.array_equal(values[2], [[nan, nan, nan], [nan, nan, -50]], equal_nan=True)
+    assert np.array_equal(silent[2], [[False, True, False], [False, False, False]])
+    # The -140 dBm of a station that was not received does not set the colours.
+    assert panels[2].images[0].get_clim()[0] >= -90
+    assert all(np.allclose(image.get_extent(), (-5, 25, -5, 15)) for ax in panels for image in ax.images)
+    assert [ax.lines[-1].get_xydata().tolist() for ax in panels] == [[[10.0, 0.0]]] * 4  # node 2 is partial
+    assert legend == ["not measured", "measured, no frame received", "not measured in all 4 directions"]
+    assert "2 of 6 nodes measured" in fig.get_suptitle()
+
+    panels, values, silent, legend = scan_panels(figure_scan_coverage(site, scan))
+    # One of two frames in every direction measured, also where only 3 were.
+    assert np.array_equal(values[0], [[nan, 50, nan], [nan, nan, 50]], equal_nan=True)
+    assert np.array_equal(values[2], [[nan, 0, nan], [nan, nan, 50]], equal_nan=True) and not silent[2].any()
+    assert panels[0].images[0].get_clim() == (0, 100)
+    assert legend == ["not measured", "not measured in all 4 directions"]
+
+
+def test_figures_of_a_whole_scan_and_of_one_without_any_frame(tmp_path):
+    site = Site("Test site", Settings(width_m=20.0, height_m=10.0, spacing_m=10.0), 2)
+    save_scan(site, simulate_scan(site, Settings()), tmp_path / "scan.csv")
+    whole = read_scan(site, [tmp_path / "scan.csv"])
+    _, values, silent, legend = scan_panels(figure_scan_rssi(site, whole))
+    order = [[0, 1, 2], [5, 4, 3]]
+    assert all(np.array_equal(values[i], whole.map_rssi[order, i]) and not silent[i].any() for i in range(4))
+    assert legend == []
+    (tmp_path / "silent.csv").write_text(f"#lorasim-scan,1\n#site,{site.id}\n1,1,0,0,,\n1,1,0,2,,\n", encoding="ascii")
+    nothing = read_scan(site, [tmp_path / "silent.csv"])
+    for figure in (figure_scan_rssi, figure_scan_coverage):
+        fig = figure(site, nothing)
+        save_figure(fig, tmp_path / "x.png")
+    assert (tmp_path / "x.png").stat().st_size > 5000
 
 
 def test_errors_cdf_and_markers(result):

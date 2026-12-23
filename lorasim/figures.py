@@ -1,4 +1,4 @@
-"""Figures of a simulation, a sweep, a comparison and a tracked walk, built as matplotlib ``Figure`` objects.
+"""Figures of a simulation, a sweep, a comparison, a tracked walk and a real scan, as matplotlib ``Figure`` objects.
 
 ``matplotlib.pyplot`` is never imported and the global backend is never changed: every figure is a plain
 ``matplotlib.figure.Figure`` and :func:`save_figure` renders it through ``FigureCanvasAgg``. No window can open,
@@ -8,15 +8,17 @@ result always gives the same pixels.
 Every axis label has the form "name (unit)"; a dimensionless axis uses "(-)".
 """
 import math
+from types import SimpleNamespace
 
 import numpy as np
 from matplotlib.backends.backend_agg import FigureCanvasAgg
 from matplotlib.collections import LineCollection
-from matplotlib.colors import LinearSegmentedColormap, Normalize, to_rgb
+from matplotlib.colors import LinearSegmentedColormap, ListedColormap, Normalize, to_rgb
 from matplotlib.figure import Figure
 from matplotlib.layout_engine import ConstrainedLayoutEngine
 from matplotlib.legend_handler import HandlerTuple
 from matplotlib.lines import Line2D
+from matplotlib.patches import Patch
 from matplotlib.patheffects import withStroke
 from matplotlib.transforms import offset_copy
 
@@ -44,6 +46,11 @@ GRID_COLOUR = "#9a9a9a"
 TEST_COLOUR = "#1f77b4"
 ESTIMATE_COLOUR = "#ff7f0e"
 
+# What a map of a real scan shows where it has no value, and the mark of a node with too few directions.
+HATCH = {"facecolor": "white", "edgecolor": "#a8a8a8", "hatch": "///", "linewidth": 0}
+NO_FRAME_COLOUR = "#c9c9c9"
+PARTIAL_COLOUR = "black"
+
 # The paths of a tracked walk (TRACK_PATHS): shades from early over the middle to late, and the one main colour of
 # their marks and of the lines over time.
 TRACK_SHADES = {"true": ("#dcdcdc", "#9a9a9a", "#4a4a4a"), "now": ("#9ed3f7", "#2183d6", "#07285e"),
@@ -61,6 +68,7 @@ FIG_MIN_IN = (MIN_WIDTH_PX / SAVE_DPI, MIN_HEIGHT_PX / SAVE_DPI)
 # Room in inches around one panel for its tick labels, axis labels, title and colour bar (measured renders).
 RSSI_EXTRA_IN = (1.75, 0.85)
 RSSI_TOP_IN = 0.45  # the suptitle
+SCAN_TOP_IN = 1.0  # the two-line suptitle and the legend of a real scan
 COLOUR_BAR_GAP_IN, COLOUR_BAR_WIDTH_IN = 0.1, 0.18
 MAP_TOP_IN = 0.75  # the two-line suptitle
 MAP_EXTRA_IN = {"right": (0.85 + 1.9, 0.65), "below": (0.85, 0.65 + 0.45)}  # legend beside or under the axes
@@ -170,27 +178,28 @@ def _grid_shape(result):
     return nx, map_y.size // nx
 
 
-def _rssi_layout(aspect):
+def _rssi_layout(aspect, top_in=RSSI_TOP_IN):
     """``(rows, cols, panel_in)`` for the four RSSI panels: 2 x 2, stacked 4 x 1 for a wide area or side by side
     1 x 4 for a tall one, whichever gives the largest panels."""
-    layouts = [(rows, cols, _fit_panels(aspect, rows, cols, RSSI_EXTRA_IN, RSSI_TOP_IN))
+    layouts = [(rows, cols, _fit_panels(aspect, rows, cols, RSSI_EXTRA_IN, top_in))
                for rows, cols in ((2, 2), (4, 1), (1, 4))]
     return max(layouts, key=lambda layout: layout[2][0])
 
 
-def _station_maps(result, values, title, label, vmin, vmax, extend):
+def _station_maps(result, values, title, label, vmin, vmax, extend, top_in=RSSI_TOP_IN):
     """One panel per station showing ``values[:, i]`` (one value per map node) on the grid, in metres with y upwards.
 
     x and y have the same scale; the panels are arranged and the figure sized after the area's shape, all panels
     share the colour scale ``vmin``..``vmax``, and each colour bar, labelled ``label``, is as tall as its panel.
+    A node whose value is nan stays empty. ``top_in`` is the room above and below all panels, in inches.
     """
     nx, ny = _grid_shape(result)
     map_x, map_y = np.asarray(result.map_x, dtype=float), np.asarray(result.map_y, dtype=float)
     dx, dy = float(result.spacing_x_m), float(result.spacing_y_m)
     extent = (map_x.min() - dx / 2, map_x.max() + dx / 2, map_y.min() - dy / 2, map_y.max() + dy / 2)
     stations = _stations(result)
-    rows, cols, panel_in = _rssi_layout((extent[1] - extent[0]) / (extent[3] - extent[2]))
-    fig = _fitted_figure(rows, cols, panel_in, RSSI_EXTRA_IN, RSSI_TOP_IN)
+    rows, cols, panel_in = _rssi_layout((extent[1] - extent[0]) / (extent[3] - extent[2]), top_in)
+    fig = _fitted_figure(rows, cols, panel_in, RSSI_EXTRA_IN, top_in)
     fig.suptitle(title)
     # "compressed" closes the gaps between the equal-aspect panels and gives each colour bar its panel's height.
     # fraction and pad are shares of the width the layout gives a panel (more than the panel's own width when the
@@ -215,16 +224,19 @@ def _station_maps(result, values, title, label, vmin, vmax, extend):
     return fig
 
 
-def figure_rssi(result):
-    """One panel per station with that station's map fingerprints on the grid (see :func:`_station_maps`)."""
-    rssi = np.asarray(result.map_rssi, dtype=float)
+def _rssi_scale(rssi):
+    """The colour scale ``(vmin, vmax)`` of RSSI maps with the values ``rssi``."""
     # The node at a station and stations with no frame (-140 dBm) would stretch the scale: clip it to the
     # 1st-99th percentile of all panels; the colour bars' arrows show that values lie beyond it.
     vmin, vmax = (float(v) for v in np.percentile(rssi, [1, 99]))
-    if vmin == vmax:
-        vmin, vmax = vmin - 0.5, vmax + 0.5
+    return (vmin - 0.5, vmax + 0.5) if vmin == vmax else (vmin, vmax)
+
+
+def figure_rssi(result):
+    """One panel per station with that station's map fingerprints on the grid (see :func:`_station_maps`)."""
+    rssi = np.asarray(result.map_rssi, dtype=float)
     return _station_maps(result, rssi, "RSSI map: mean fingerprint per grid node and station "
-                         "(one colour scale, 1st-99th percentile)", "RSSI (dBm)", vmin, vmax, "both")
+                         "(one colour scale, 1st-99th percentile)", "RSSI (dBm)", *_rssi_scale(rssi), "both")
 
 
 def figure_coverage(result, scan_frames):
@@ -238,6 +250,57 @@ def figure_coverage(result, scan_frames):
     share = 100.0 * np.asarray(result.map_frames, dtype=float) / scan_frames
     return _station_maps(result, share, f"Coverage: received scan frames per grid node and station "
                          f"(of {scan_frames} per station)", "received frames (%)", 0.0, 100.0, "neither")
+
+
+def figure_scan_rssi(site, scan):
+    """The RSSI maps of a real scan (:class:`~lorasim.recordings.Scan` of a :class:`~lorasim.sites.Site`), one panel per
+    station as in :func:`figure_rssi`. Only received values are coloured and set the colour scale."""
+    heard = scan.map_frames > 0
+    rssi = np.where(heard, scan.map_rssi, np.nan)
+    scale = _rssi_scale(scan.map_rssi[heard]) if heard.any() else (-120.0, -20.0)
+    return _figure_scan(site, scan, rssi, "RSSI: mean over the directions, per node and station (one colour scale, "
+                        "1st-99th percentile)", "RSSI (dBm)", *scale, "both")
+
+
+def figure_scan_coverage(site, scan):
+    """The share of the frames sent during the measurements of a node that arrived, as :func:`figure_coverage`."""
+    share = 100.0 * scan.map_frames / scan.map_sent[:, None]
+    return _figure_scan(site, scan, share, "Coverage: received share of the frames sent, per node and station",
+                        "received frames (%)", 0.0, 100.0, "neither")
+
+
+def _figure_scan(site, scan, values, title, label, vmin, vmax, extend):
+    """:func:`_station_maps` of ``values`` (measured nodes, 4), nan where a station was not received. The nodes without
+    a value and those not measured in all directions are marked and named in a legend."""
+    order = np.lexsort(site.nodes.T)  # from walking order to row by row, x fastest
+    map_x, map_y = site.nodes[order].T
+    measured = np.zeros(len(site.nodes), dtype=bool)
+    measured[scan.map_nodes - 1] = True
+    grid = np.full((len(site.nodes), values.shape[1]), np.nan)
+    grid[scan.map_nodes - 1] = values
+    measured, grid = measured[order], grid[order]
+    result = SimpleNamespace(map_x=map_x, map_y=map_y, stations=site.stations)
+    nx, ny = _grid_shape(result)
+    result.spacing_x_m, result.spacing_y_m = np.ptp(map_x) / (nx - 1), np.ptp(map_y) / (ny - 1)
+    title = f"{site.name}: {len(scan.map_nodes)} of {len(site.nodes)} nodes measured\n{title}"
+    fig = _station_maps(result, grid, title, label, vmin, vmax, extend, top_in=SCAN_TOP_IN)
+
+    partial = site.nodes[np.array(scan.nodes_partial, dtype=int) - 1]
+    silent = measured[:, None] & np.isnan(grid)
+    dot = {"linestyle": "none", "marker": "o", "markersize": 5, "color": PARTIAL_COLOUR, "markeredgecolor": "white",
+           "markeredgewidth": 1.0}
+    for i, ax in enumerate([ax for ax in fig.axes if ax.images]):
+        ax.patch.set(**HATCH)
+        ax.imshow(np.where(silent[:, i], 1.0, np.nan).reshape(ny, nx), origin="lower", interpolation="nearest",
+                  extent=ax.images[0].get_extent(), cmap=ListedColormap([NO_FRAME_COLOUR]))
+        ax.plot(*partial.T, **dot)
+    entries = [(not measured.all(), Patch(**HATCH), "not measured"),
+               (silent.any(), Patch(facecolor=NO_FRAME_COLOUR), "measured, no frame received"),
+               (len(partial) > 0, Line2D([], [], **dot), "not measured in all 4 directions")]
+    shown = [(handle, text) for needed, handle, text in entries if needed]
+    if shown:
+        fig.legend(*zip(*shown, strict=True), loc="outside lower center", ncols=len(shown))
+    return fig
 
 
 def figure_errors(result):

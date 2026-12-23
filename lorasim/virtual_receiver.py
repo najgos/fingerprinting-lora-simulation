@@ -1,0 +1,81 @@
+"""The virtual receiver: recordings as the real one writes them, made in the simulated world, for trials without
+hardware.
+
+The person stands at every node of the plan and faces +x, +y, -x and -y in turn. A frame arrives with the power of a
+scan frame in ``lorasim.simulation``: path loss, shadowing, body loss, multipath and frame noise. The receiver is held
+in front of the body, so a quarter turn moves it by about a wavelength: every direction has a multipath of its own.
+
+The shadowing fields are those ``lorasim.simulation`` and ``lorasim.walks`` draw for the same seed and propagation
+settings, so later walks take place in the world of the scan. The settings that describe what happens after the scan
+(the change over time, the receiver offset) do not act here. The multipath and the frame noise come from
+``numpy.random.default_rng([seed, 7])``, station by station, first the multipath, then the noise.
+"""
+import dataclasses
+import math
+
+import numpy as np
+
+from lorasim.export import _write_lines
+from lorasim.radio import SNR_LIMIT_DB, channel_frequency_mhz, noise_floor_dbm, reported_rssi
+from lorasim.recordings import RSSI_RANGE_DBM, SCAN_HEADER
+from lorasim.shadowing import station_shadows, station_values
+from lorasim.simulation import N_STATIONS, _base_power_dbm, _body_loss_db, _check_settings, _frame_power_dbm
+from lorasim.sites import DIRECTIONS, SITE_FIELDS
+
+MAX_SCAN_FRAMES = 1_000_000  # per station: 46 days of measuring at 1 % duty cycle; keeps the memory below ~1 GB
+SNR_STEP_DB, CHIP_SNR_RANGE_DB = 0.25, (-32.0, 31.75)  # the radio chip reports the SNR in one signed byte
+
+
+def simulate_scan(site, settings):
+    """The rows of a scan of ``site`` in the form of ``scan.csv``, without the header.
+
+    ``settings`` gives the seed, the propagation and the body loss; its area, stations and radio are replaced by those
+    of the site. ValueError for settings that are not allowed or a scan above ``MAX_SCAN_FRAMES``.
+    """
+    s = dataclasses.replace(settings, **{name: getattr(site.settings, name) for name in SITE_FIELDS})
+    _check_settings(s)
+    sent = site.frames_per_direction
+    total = len(site.nodes) * DIRECTIONS * sent
+    if total > MAX_SCAN_FRAMES:
+        raise ValueError(f"the scan of the site {site.name!r} would have {total} frames per station, more than "
+                         f"{MAX_SCAN_FRAMES}; use a site with fewer nodes or fewer frames per direction")
+    # Extreme but valid settings may overflow inside numpy; the RSSI is checked instead.
+    with np.errstate(over="ignore", divide="ignore", invalid="ignore", under="ignore"):
+        received, rssi, snr = _receive(site, s)
+    rows = []
+    for i in range(len(site.nodes) * DIRECTIONS):
+        place = f"{i // DIRECTIONS + 1},{i % DIRECTIONS + 1}"
+        rows.append(f"{place},0,0,,")
+        # In one cycle every station sends once.
+        rows += [f"{place},{j + 1},{f + 1},{rssi[i, f, j]},{snr[i, f, j]}" for f, j in np.argwhere(received[i])]
+        rows.append(f"{place},0,{sent},,")
+    return rows
+
+
+def _receive(site, s):
+    """``(received, RSSI, SNR)`` of every frame, each (nodes x directions, frames, stations)."""
+    x, y = site.nodes.T
+    noise_dbm = float(noise_floor_dbm(s.bw_khz, s.noise_figure_db))
+    shadows = station_shadows(N_STATIONS, s.sigma_db, s.correlation_distance_m, s.rho,
+                              np.random.default_rng(int(s.seed)))
+    mean = (_base_power_dbm(s, x, y, site.stations, channel_frequency_mhz(s.sub_band, s.bw_khz))
+            - station_values(shadows, x, y))
+    facings = [math.pi / 2 * i for i in range(DIRECTIONS)]
+    mean = np.stack([mean - _body_loss_db(float(s.body_loss_db), x, y, site.stations, facing) for facing in facings],
+                    axis=1).reshape(-1, N_STATIONS)
+    rng = np.random.default_rng([int(s.seed), 7])
+    power = np.stack([_frame_power_dbm(s, mean[:, j], site.frames_per_direction, 1, rng) for j in range(N_STATIONS)],
+                     axis=2)
+    received = power - noise_dbm >= SNR_LIMIT_DB[int(s.sf)]
+    rssi = np.asarray(reported_rssi(power, noise_dbm))
+    if not np.all(np.isfinite(rssi[received])):
+        raise ValueError("the received power is too large to compute; check tx_dbm, gain_dbi, sigma_db, "
+                         "frame_noise_db and the path loss at short distances")
+    snr = np.round((power - noise_dbm) / SNR_STEP_DB) * SNR_STEP_DB
+    # + 0.0 turns -0.0 into 0.0.
+    return received, np.clip(rssi, *RSSI_RANGE_DBM) + 0.0, np.clip(snr, *CHIP_SNR_RANGE_DB) + 0.0
+
+
+def save_scan(site, rows, path):
+    """Write the ``rows`` of :func:`simulate_scan` with the header of a scan; an existing file is overwritten."""
+    _write_lines(path, ["#lorasim-scan,1", f"#site,{site.id}", SCAN_HEADER, *rows])

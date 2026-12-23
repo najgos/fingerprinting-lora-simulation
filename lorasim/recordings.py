@@ -52,7 +52,8 @@ class Scan:
     map_y: np.ndarray
     map_rssi: np.ndarray  # (n, 4) dBm, NO_SIGNAL_DBM without a received frame
     map_frames: np.ndarray  # (n, 4) received frames
-    frames_expected: int  # sent by one station over the measurements used
+    map_sent: np.ndarray  # (n,) frames every station sent
+    frames_expected: int  # the sum of map_sent
     frames_received: list  # per station
     warnings: list
 
@@ -231,6 +232,7 @@ def _put_together(site, used, warnings):
                 frames[i, s] = sum(len(levels) for levels in heard)
     missing = [node for node in range(1, n_nodes + 1) if node not in by_node]
     partial = [node for node in sorted(by_node) if len(by_node[node]) < DIRECTIONS]
+    sent = np.array([sum(m.sent for m in by_node[node]) for node in nodes])
     received = [int(count) for count in frames.sum(axis=0)]
     warnings = list(warnings)
     if missing:
@@ -241,7 +243,7 @@ def _put_together(site, used, warnings):
     places = site.nodes[nodes - 1]
     return Scan(measurements=used, nodes_planned=n_nodes, nodes_missing=missing, nodes_partial=partial,
                 map_nodes=nodes, map_x=places[:, 0], map_y=places[:, 1], map_rssi=rssi, map_frames=frames,
-                frames_expected=sum(m.sent for m in used.values()), frames_received=received, warnings=warnings)
+                map_sent=sent, frames_expected=int(sent.sum()), frames_received=received, warnings=warnings)
 
 
 def nodes_text(numbers):

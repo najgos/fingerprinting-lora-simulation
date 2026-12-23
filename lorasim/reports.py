@@ -4,6 +4,8 @@ No user interface here: ``lorasim.__main__`` prints these texts, ``lorasim.windo
 """
 import errno
 
+from lorasim.simulation import erp_check
+
 # Errors of the model for invalid or extreme settings; reported as ``error:`` (exit code 2 in the terminal).
 MODEL_ERRORS = (ValueError, OverflowError, FloatingPointError)
 
@@ -118,11 +120,12 @@ def plan_report(site):
         "nodes": len(site.nodes),
         "frames_per_direction": site.frames_per_direction,
         "measuring_time_s": site.measuring_time_s,
+        "warnings": erp_check(site.settings)[2],
     }
 
 
 def format_plan(site, report):
-    """Readable text with units for the values of :func:`plan_report`."""
+    """Readable text with units for the values of :func:`plan_report`; warnings on 'warning:' lines."""
     s = site.settings
     seconds = report["measuring_time_s"]
     time = f"{seconds / 3600:.1f} h" if seconds >= 3600 else f"{seconds / 60:.1f} min"
@@ -132,6 +135,22 @@ def format_plan(site, report):
         f"Frames:          {report['frames_per_direction']} per station in each of the 4 directions, one every "
         f"{site.frame_s:.2f} s",
         f"Measuring time:  {time}, without walking and turning",
+        *(f"warning: {text}" for text in report["warnings"]),
+    ])
+
+
+def virtual_scan_report(site, rows):
+    """Values of a scan of the virtual receiver, its ``rows`` below the header, as a dict with the JSON keys of
+    ``field simulate-scan``."""
+    return {"site": site.id, "nodes": len(site.nodes), "rows": len(rows)}
+
+
+def format_virtual_scan(site, report):
+    """Readable text for the values of :func:`virtual_scan_report`."""
+    return "\n".join([
+        f"Site:            {site.name} (id {report['site']})",
+        f"Nodes:           {report['nodes']}, each in 4 directions with {site.frames_per_direction} frames per station",
+        f"Rows:            {report['rows']}, simulated and not measured",
     ])
 
 

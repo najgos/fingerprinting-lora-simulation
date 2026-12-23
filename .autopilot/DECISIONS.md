@@ -34,6 +34,11 @@ Test command: `.venv/bin/python -m pytest -q` (Windows: .venv/Scripts/python) wi
   `recordings.read_lines(path, kind, columns, site)` checks the header of any recording, for the walks too.
 - The computation of the site id is pinned by a test: changing it would make existing scans unreadable.
 - The CSV map has exact node coordinates like `evaluate --csv`; the plan has them rounded.
+- `virtual_receiver.simulate_scan(site, settings)`: shadowing fields of default_rng(seed) as in `simulate` and
+  `simulate_walks`; multipath new for every direction (a quarter turn moves the receiver by about a wavelength); no change
+  over time and no receiver offset in the scan, as in `simulate`. SNR -32 to 31.75 dB in steps of 0.25 (from memory of
+  the chip, not looked up).
+- `figures.figure_scan_rssi(site, scan)` and `figure_scan_coverage(site, scan)` for the terminal and later the window.
 - Warnings show the bare file name, or the path as given when two files share a name.
 
 ## Interface
@@ -55,7 +60,8 @@ The period is the time between two frames of one station, as `lorasim.walks.upda
 it too, because the plan sets the power of real transmitters.
 
 `field simulate-scan SITE.json --out scan.csv [options]`: the virtual receiver. Options: `--preset`, `--seed`, `--body-loss`
-and those of the groups "Path loss", "Shadowing" and "Multipath and frame noise". JSON: `site`, `nodes`, `rows`.
+and those of the groups "Path loss", "Shadowing" and "Multipath and frame noise". JSON: `site`, `nodes`,
+`rows` (all below the header). An existing file is refused: it could be a real recording of hours.
 The area, the stations and the radio always come from the site file, also with `--preset`. The nodes are measured in the
 order 1, 2, ..., each in the directions 1 to 4 in order. Frame rows are the received frames only.
 

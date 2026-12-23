@@ -6,20 +6,23 @@ Push: yes
 Conversation language: Polish
 Phase: loop
 Stage: 1 / 4, contract 1 approved (holds stages 0 and 1)
-Iteration: 2 / 8
+Iteration: 3 / 8
 No progress: 0 / 2
-Passing: all of E0; E1.K1, E1.K3, E1.K4
-Running: builder, iteration 2
+Passing: all of E0; E1.K1 to E1.K6
+Running: builder, iteration 3
 Lock: cse_01YBX8EenNXh2GxAu7rfpej2, since 2026-12-23 13:11
 Waiting for: none
 
 ## Now
-Iteration 2: builder on the virtual receiver, the pictures and the e.r.p. warning.
+Iteration 3: builder on the document, README and the three small tasks; then cleanup.
 
 ## Tasks
 - [x] site file, plan, reading a scan, report, CSV map (E1.K1, K3, K4, K5)
-- [ ] virtual receiver, pictures, speed (E1.K2, K6)
-- [ ] `field plan` warns about a Tx power above the e.r.p. limit (Interface)
+- [x] virtual receiver, pictures, speed (E1.K2, K6)
+- [x] `field plan` warns about a Tx power above the e.r.p. limit (Interface)
+- [ ] `simulate-scan` refuses an existing file (Interface)
+- [ ] random stream [seed, 7] of the virtual receiver equals [seed, 7, 0] of the tracker's first walk: use another number
+- [ ] e.r.p. warning of a plan without "the result is computed anyway"
 - [ ] docs/device-files.md, README (E1.K7)
 - [ ] cleanup
 

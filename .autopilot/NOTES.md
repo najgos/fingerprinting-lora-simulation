@@ -11,3 +11,6 @@
 - Stage 1, cleanup: `field new --help` shows `--payload` as 0-255, but values below 10 are refused.
 - Stage 1, cleanup: `__main__` imports the functions of `outputs` under their old private names; use the new names there and
   in tests/test_cli.py. The tests of commit a7eb699 (E0.K1) must keep passing: they may use the private names.
+- Stage 1, iteration 3: the dot of a partial node is drawn over the station triangle; draw the station on top.
+- Stage 1, cleanup: `--csv out --figures out/fig` with `out` missing writes the CSV and then fails; `evaluate` does the
+  same (older code, only the field commands are ours to change).

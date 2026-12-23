@@ -2,21 +2,29 @@
 
 - ``field new`` writes the site file: the area, the stations, the radio, the grid and the frames per direction.
 - ``field plan`` writes the plan the receiver follows: the nodes in walking order.
+- ``field simulate-scan`` writes the recording of a virtual receiver that follows the plan, for trials.
 - ``field scan`` reads the recordings of a scan and reports what was measured, what is missing and what was left out;
-  ``--csv PATH`` also writes the fingerprint map.
+  ``--csv PATH`` also writes the fingerprint map, ``--figures DIR`` the figures rssi.png and coverage.png.
 
-The work is done in ``lorasim.sites`` and ``lorasim.recordings``.
+The work is done in ``lorasim.sites``, ``lorasim.virtual_receiver`` and ``lorasim.recordings``.
 """
 import json
 import os
 import sys
 
-from lorasim.arguments import UsageError, add_setting_options, argument_type, given_settings
+from lorasim.arguments import UsageError, add_setting_options, argument_type, evaluate_settings, given_settings
 from lorasim.export import save_map_csv
 from lorasim.options import parse_count
-from lorasim.outputs import check_output_file, real_path, write_output
+from lorasim.outputs import check_output_file, check_output_folder, real_path, refuse_same_file, write_output
 from lorasim.recordings import read_scan
-from lorasim.reports import format_plan, format_scan, plan_report, scan_report
+from lorasim.reports import (
+    format_plan,
+    format_scan,
+    format_virtual_scan,
+    plan_report,
+    scan_report,
+    virtual_scan_report,
+)
 from lorasim.simulation import Settings
 from lorasim.sites import (
     DEFAULT_FRAMES,
@@ -29,6 +37,10 @@ from lorasim.sites import (
     save_plan,
     save_site,
 )
+from lorasim.virtual_receiver import save_scan, simulate_scan
+
+# Files written by 'field scan --figures DIR': name -> name of the figure function in lorasim.figures.
+FIGURE_FILES = (("rssi.png", "figure_scan_rssi"), ("coverage.png", "figure_scan_coverage"))
 
 
 def add_field_parser(commands):
@@ -56,6 +68,16 @@ def add_field_parser(commands):
     plan.add_argument("site", metavar="SITE.json", help="the site file")
     plan.add_argument("--out", required=True, metavar="PATH",
                       help="write the plan to this CSV file (an existing file is overwritten)")
+    virtual = parts.add_parser(
+        "simulate-scan", allow_abbrev=False, help="write the scan of a virtual receiver, for trials without hardware",
+        description="Write the recording of a virtual receiver that measures every node of the plan in all 4 body "
+                    "directions, in a simulated world. The area, the stations and the radio always come from the "
+                    "site file, also with --preset. The same seed and options give the same scan.")
+    virtual.add_argument("site", metavar="SITE.json", help="the site file")
+    virtual.add_argument("--out", required=True, metavar="PATH",
+                         help="write the scan to this CSV file (an existing file is overwritten)")
+    add_setting_options(virtual, groups=("Path loss", "Shadowing", "Multipath and frame noise"),
+                        fields=("seed", "body_loss_db"))
     scan = parts.add_parser(
         "scan", allow_abbrev=False, help="read the recordings of a scan and report what was measured",
         description="Read the recordings of a scan. A node and direction measured again, later in a file or in a "
@@ -66,13 +88,17 @@ def add_field_parser(commands):
     scan.add_argument("--csv", metavar="PATH",
                       help="also write the fingerprint map to this CSV file (x_m, y_m, rssi_s1..s4, frames_s1..s4; "
                            "an existing file is overwritten)")
-    for command in (new, plan, scan):
+    scan.add_argument("--figures", metavar="DIR",
+                      help="also write the figures rssi.png and coverage.png, one map per station, into this folder "
+                           "(created with any missing parent folders; existing files are overwritten)")
+    for command in (new, plan, virtual, scan):
         command.add_argument("--json", action="store_true", help="print one JSON object instead of text")
 
 
 def run_field(args):
     """The text a ``field`` command prints."""
-    run = {"new": _run_new, "plan": _run_plan, "scan": _run_scan}[args.field_command]
+    run = {"new": _run_new, "plan": _run_plan, "simulate-scan": _run_simulate_scan,
+           "scan": _run_scan}[args.field_command]
     return run(args)
 
 
@@ -93,14 +119,51 @@ def _run_plan(args):
     return _output(args, plan_report(site), format_plan, site)
 
 
+def _run_simulate_scan(args):
+    settings = evaluate_settings(args)
+    _check_output(args.out, "scan", "--out", [args.site])
+    site = _read(read_site, args.site)
+    rows = simulate_scan(site, settings)
+    write_output(args.out, "scan", lambda: save_scan(site, rows, args.out))
+    return _output(args, virtual_scan_report(site, rows), format_virtual_scan, site)
+
+
 def _run_scan(args):
+    inputs = [args.site, *args.scans]
     if args.csv is not None:
-        _check_output(args.csv, "CSV file", "--csv", [args.site, *args.scans])
+        _check_output(args.csv, "CSV file", "--csv", inputs)
+    if args.figures is not None:
+        _check_figures(args.figures, args.csv, inputs)
     site = _read(read_site, args.site)
     scan = _read(read_scan, site, args.scans)
     if args.csv is not None:
         write_output(args.csv, "CSV file", lambda: save_map_csv(scan, args.csv))
+    if args.figures is not None:
+        _save_figures(site, scan, args.figures)
     return _output(args, scan_report(site, scan), format_scan, site)
+
+
+def _check_figures(folder, csv, inputs):
+    """Refuse, before anything is read, a folder whose figures cannot be written or would replace another file."""
+    check_output_folder(folder, "figures folder")
+    paths = [os.path.join(folder, name) for name, _ in FIGURE_FILES]
+    # The folder itself too: where it does not exist yet, the CSV file would take its place.
+    if csv is not None and real_path(csv) in {real_path(path) for path in (folder, *paths)}:
+        refuse_same_file("--figures", "--csv", csv)
+    if os.path.isdir(folder):
+        for path in paths:
+            _check_output(path, "figure", "--figures", inputs)
+
+
+def _save_figures(site, scan, folder):
+    # Imported here so that the commands without figures do not load matplotlib.
+    from lorasim import figures
+
+    made = {name: getattr(figures, function)(site, scan) for name, function in FIGURE_FILES}
+    write_output(folder, "figures folder", lambda: os.makedirs(folder, exist_ok=True))
+    for name, figure in made.items():
+        path = os.path.join(folder, name)
+        write_output(path, "figure", lambda figure=figure, path=path: figures.save_figure(figure, path))
 
 
 def _check_output(path, what, option, inputs):
