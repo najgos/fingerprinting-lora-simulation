@@ -26,6 +26,15 @@ Test command: `.venv/bin/python -m pytest -q` (Windows: .venv/Scripts/python) wi
 - Text files for the device: ASCII, LF, comma, decimal point. Recordings are read with LF or CRLF.
 - The virtual receiver uses the simulated world of `lorasim.simulation` and `lorasim.walks`; with the same seed and
   propagation options the later walks take place in the same world as the scan.
+- Modules: `sites` (site, id, plan), `recordings` (reading recordings), `field_commands` (terminal), `outputs` (checks of
+  output files, shared with `__main__`). The window later calls the first two, never the commands.
+- `add_setting_options(parser, defaults, groups, preset)` gives a subset of the setting options, `given_settings(args)` reads
+  it. `Site.settings` is a normal `Settings`; the virtual receiver copies only its `SITE_FIELDS` over the preset.
+- `Scan.measurements[(node, direction)]` keeps the raw frames as `{seq: (RSSI, SNR)}` per station;
+  `recordings.read_lines(path, kind, columns, site)` checks the header of any recording, for the walks too.
+- The computation of the site id is pinned by a test: changing it would make existing scans unreadable.
+- The CSV map has exact node coordinates like `evaluate --csv`; the plan has them rounded.
+- Warnings show the bare file name, or the path as given when two files share a name.
 
 ## Interface
 
@@ -40,8 +49,10 @@ characters A-Z a-z 0-9 space - _ and no space at either end; anything else is re
 default 5, 1 to 1000. `--payload` below 10 is refused: the radio frame needs 10 bytes. An existing file is refused.
 
 `field plan SITE.json --out plan.csv` writes the plan (an existing file is overwritten).
-JSON: `site` (id), `nodes`, `frames_per_direction`, `measuring_time_s` = nodes x 4 directions x frames x period.
+JSON: `site` (id), `nodes`, `frames_per_direction`, `warnings`, `measuring_time_s` = nodes x 4 directions x frames x period.
 The period is the time between two frames of one station, as `lorasim.walks.update_timing` gives it.
+`warnings`: the text of `evaluate` when the Tx power exceeds the e.r.p. limit of the sub-band; the readable report shows
+it too, because the plan sets the power of real transmitters.
 
 `field simulate-scan SITE.json --out scan.csv [options]`: the virtual receiver. Options: `--preset`, `--seed`, `--body-loss`
 and those of the groups "Path loss", "Shadowing" and "Multipath and frame noise". JSON: `site`, `nodes`, `rows`.

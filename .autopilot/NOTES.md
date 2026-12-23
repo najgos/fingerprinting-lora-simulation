@@ -6,3 +6,8 @@
 - Scan time: the default grid of 5 m takes about 10 h at 1 % duty cycle; the real procedure needs a coarser grid.
 - From the plan review, simulated live error with a 4-direction scan, 12 seeds x 4 walks, without / with refresh walk:
   5000 particles 7.9 / 5.4 m, 2000 8.4 / 5.7, 1000 8.8 / 6.2, 500 9.8 / 7.0; 5000 need about 340 kB as 32-bit floats.
+- Stage 1, for docs/device-files.md: firmware duty: before going on with a file after a power cut, check that its first two
+  lines are whole, otherwise begin a new file (a cut header makes the whole file refused).
+- Stage 1, cleanup: `field new --help` shows `--payload` as 0-255, but values below 10 are refused.
+- Stage 1, cleanup: `__main__` imports the functions of `outputs` under their old private names; use the new names there and
+  in tests/test_cli.py. The tests of commit a7eb699 (E0.K1) must keep passing: they may use the private names.

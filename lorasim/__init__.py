@@ -12,12 +12,16 @@ Modules:
 - tracking: the tracker that locates a walking person from observations only, and its evaluation on simulated walks
 - sweeps: the error versus one parameter, as the mean over several seeds; ``stop`` and ``Cancelled``
 - comparison: the ideal model against each real-world effect alone and all effects together
+- sites: a real site, its file and the plan for the receiver (not re-exported)
+- recordings: the scan of a real site, read from the files of the receiver (not re-exported)
 - export: the fingerprint map, a sweep, a comparison and tracked walks as CSV files
 - figures: matplotlib figures of a result, a sweep, a comparison and a tracked walk, saved as PNG
   (``lorasim.figures``, not re-exported)
 - options: the table of the settings (option, kind, panel label and group) and the shared text parsers
 - reports: the report of a run and English error texts, shown by the terminal and the window
 - arguments: the command-line options of the settings, built from the table (terminal and window command)
+- outputs: checks and writing of the files a terminal command is told to write
+- field_commands: the terminal commands ``field ...`` for a real site
 The terminal command (``python -m lorasim``) and the window only call these functions; neither imports the other.
 """
 import os

@@ -55,15 +55,19 @@ def argument_type(parse):
     return convert
 
 
-def add_setting_options(parser):
+def add_setting_options(parser, defaults=None, groups=None, preset=True):
     """The options of the settings, shared by 'evaluate', 'sweep', 'compare', 'track' and 'window':
-    --preset and one per field."""
-    parser.add_argument("--preset", choices=tuple(PRESETS), default="open-two-ray",
-                        help="starting settings (default: open-two-ray; free-space: log-distance with n = 2, "
-                             "no shadowing, no multipath, no frame noise; realistic: open-two-ray with the "
-                             "real-world effects on)")
-    defaults = Settings()
+    --preset and one per field. The 'field' commands take only some ``groups`` of the table; ``defaults``
+    (``Settings``) are the values the help names."""
+    if preset:
+        parser.add_argument("--preset", choices=tuple(PRESETS), default="open-two-ray",
+                            help="starting settings (default: open-two-ray; free-space: log-distance with n = 2, "
+                                 "no shadowing, no multipath, no frame noise; realistic: open-two-ray with the "
+                                 "real-world effects on)")
+    defaults = defaults or Settings()
     for row in SETTING_OPTIONS:
+        if groups is not None and row.group not in groups:
+            continue
         default = getattr(defaults, row.field)
         text = f"{row.help} (default: {row.none_text if default is None else default})".replace("%", "%%")
         if row.kind == CHOICE:
@@ -73,15 +77,20 @@ def add_setting_options(parser):
                                 metavar=row.metavar, help=text)
 
 
-def evaluate_settings(args):
-    """Settings of the preset with every given option applied; UsageError for options that do not fit the model."""
-    settings = preset_settings(args.preset)
+def given_settings(args):
+    """The value of every given setting option by field."""
     given = {}
     for row in SETTING_OPTIONS:
-        value = getattr(args, row.field)
+        value = getattr(args, row.field, None)  # a 'field' command has only some of the options
         if value is not None:
             given[row.field] = tuple(value) if row.nargs is not None else value
-    settings = dataclasses.replace(settings, **given)
+    return given
+
+
+def evaluate_settings(args):
+    """Settings of the preset with every given option applied; UsageError for options that do not fit the model."""
+    given = given_settings(args)
+    settings = dataclasses.replace(preset_settings(args.preset), **given)
     if settings.model != "log-distance":
         options = [row.option for row in SETTING_OPTIONS if row.field in LOG_DISTANCE_FIELDS and row.field in given]
         if options:

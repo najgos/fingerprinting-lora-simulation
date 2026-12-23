@@ -109,3 +109,58 @@ def refresh_text(minutes, offset_db, body_loss_db):
     if offset_db is None:
         return f"{minutes:.1f} min, too little to learn from"
     return f"{minutes:.1f} min; found receiver offset {offset_db:.1f} dB, body loss {body_loss_db:.1f} dB"
+
+
+def plan_report(site):
+    """Values of the plan of a :class:`~lorasim.sites.Site` as a dict with the JSON keys of ``field plan``."""
+    return {
+        "site": site.id,
+        "nodes": len(site.nodes),
+        "frames_per_direction": site.frames_per_direction,
+        "measuring_time_s": site.measuring_time_s,
+    }
+
+
+def format_plan(site, report):
+    """Readable text with units for the values of :func:`plan_report`."""
+    s = site.settings
+    seconds = report["measuring_time_s"]
+    time = f"{seconds / 3600:.1f} h" if seconds >= 3600 else f"{seconds / 60:.1f} min"
+    return "\n".join([
+        f"Site:            {site.name} (id {report['site']}), {s.width_m:g} m x {s.height_m:g} m",
+        f"Nodes:           {report['nodes']}, at most {s.spacing_m:g} m apart",
+        f"Frames:          {report['frames_per_direction']} per station in each of the 4 directions, one every "
+        f"{site.frame_s:.2f} s",
+        f"Measuring time:  {time}, without walking and turning",
+    ])
+
+
+def scan_report(site, scan):
+    """Values of a :class:`~lorasim.recordings.Scan` as a dict with the JSON keys of ``field scan``."""
+    return {
+        "site": site.id,
+        "nodes_planned": scan.nodes_planned,
+        "nodes_measured": len(scan.map_nodes),
+        "nodes_missing": list(scan.nodes_missing),
+        "nodes_partial": list(scan.nodes_partial),
+        "frames_expected": scan.frames_expected,
+        "frames_received": list(scan.frames_received),
+        "frame_loss_percent": scan.frame_loss_percent,
+        "warnings": list(scan.warnings),
+    }
+
+
+def format_scan(site, report):
+    """Readable text with units for the values of :func:`scan_report`; warnings on 'warning:' lines."""
+    partial = len(report["nodes_partial"])
+    lines = [
+        f"Site:            {site.name} (id {report['site']})",
+        f"Nodes:           {report['nodes_measured']} of {report['nodes_planned']} measured"
+        + (f", {partial} of them not in all 4 directions" if partial else ""),
+    ]
+    for station, (received, loss) in enumerate(zip(report["frames_received"], report["frame_loss_percent"],
+                                                   strict=True), start=1):
+        lines.append(f"Station {station}:       {received} of {report['frames_expected']} frames received, "
+                     f"loss {loss:.1f} %")
+    lines += [f"warning: {text}" for text in report["warnings"]]
+    return "\n".join(lines)

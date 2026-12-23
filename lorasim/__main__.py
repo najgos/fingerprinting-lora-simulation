@@ -11,6 +11,7 @@
 - ``python -m lorasim track`` runs ``track``: simulated walks located from their RSSI, and prints the errors of WkNN,
   of the position now and of the position after the delay; ``--csv PATH`` also writes every position, ``--png PATH``
   the map of the walk ``--walk N`` and ``--time-png PATH`` its x and y over time, with the path ``--highlight``.
+- ``python -m lorasim field`` works with a real site: see ``lorasim.field_commands``.
 - ``python -m lorasim defaults`` lists every setting with its default and its source.
 - ``python -m lorasim window`` opens the desktop window with the settings of the same options as ``evaluate``;
   ``--screenshot PATH`` runs once, saves a picture of the window and exits. Only this command loads Qt.
@@ -18,7 +19,6 @@
 Bad input prints a message starting with ``error:`` on stderr and exits with code 2.
 """
 import argparse
-import contextlib
 import dataclasses
 import json
 import os
@@ -40,7 +40,13 @@ from lorasim import (
 )
 from lorasim.arguments import Parser, UsageError, add_setting_options, argument_type, evaluate_settings, fail
 from lorasim.comparison import EFFECTS
+from lorasim.field_commands import add_field_parser, run_field
 from lorasim.options import SETTING_OPTIONS, name_settings, parse_count, parse_number, parse_payload
+from lorasim.outputs import check_output_file as _check_output_file
+from lorasim.outputs import check_output_folder as _check_output_folder
+from lorasim.outputs import real_path as _real_path
+from lorasim.outputs import refuse_same_file as _refuse_same_file
+from lorasim.outputs import write_output as _write
 from lorasim.propagation import GROUND_WATER, MODELS, path_loss_db
 from lorasim.radio import BANDWIDTHS_KHZ, SPREADING_FACTORS, SUB_BANDS, channel_frequency_mhz
 from lorasim.reports import MODEL_ERRORS, evaluate_report, format_evaluate, os_error_text, refresh_text
@@ -107,6 +113,7 @@ def build_parser():
     _add_sweep_parser(commands)
     _add_compare_parser(commands)
     _add_track_parser(commands)
+    add_field_parser(commands)
     _add_window_parser(commands)
     defaults = commands.add_parser(
         "defaults", allow_abbrev=False, help="list every setting with its default and its source",
@@ -287,42 +294,6 @@ def format_text(args, result):
     return "\n".join(lines)
 
 
-def _check_output_file(path, what):
-    """Refuse, before a long run, a file that cannot be written: an empty path, a folder, a file in a missing folder,
-    or one the system does not let the program open for writing. An existing file keeps its content."""
-    if not path:
-        raise UsageError(f"cannot write the {what} {path!r}: the path is empty")
-    folder = os.path.dirname(os.path.abspath(path))
-    if os.path.isdir(path):
-        raise UsageError(f"cannot write the {what} {path!r}: it is a folder")
-    if not os.path.isdir(folder):
-        raise UsageError(f"cannot write the {what} {path!r}: the folder '{folder}' does not exist")
-    existed = os.path.exists(path)
-    _write(path, what, lambda: open(path, "ab").close())
-    if not existed:
-        with contextlib.suppress(OSError):
-            os.remove(path)
-
-
-def _check_output_folder(path, what):
-    """Refuse, before a long run, an empty folder path or one whose nearest existing part is not a folder."""
-    if not path:
-        raise UsageError(f"cannot create the {what} {path!r}: the path is empty")
-    current = os.path.abspath(path)
-    while not os.path.exists(current) and os.path.dirname(current) != current:
-        current = os.path.dirname(current)
-    if not os.path.isdir(current):
-        raise UsageError(f"cannot create the {what} {path!r}: '{current}' is not a folder")
-
-
-def _write(path, what, write):
-    """Call ``write()``; an OSError becomes a UsageError naming the file, in English (``os_error_text``)."""
-    try:
-        write()
-    except OSError as exc:
-        raise UsageError(f"cannot write the {what} {path!r}: {os_error_text(exc)}") from None
-
-
 def _save_figures(result, folder):
     # Imported here so that the commands without figures do not load matplotlib.
     from lorasim import figures
@@ -332,15 +303,6 @@ def _save_figures(result, folder):
         path = os.path.join(folder, name)
         figure = getattr(figures, function)(result)
         _write(path, "figure", lambda figure=figure, path=path: figures.save_figure(figure, path))
-
-
-def _real_path(path):
-    """One text for every way to write the path of a file."""
-    return os.path.normcase(os.path.realpath(path))
-
-
-def _refuse_same_file(first, second, path):
-    raise UsageError(f"{first} and {second} name the same file {path!r}; give each its own")
 
 
 def _check_table_outputs(args):
@@ -570,7 +532,8 @@ def _run_defaults(args):
 def main(argv=None):
     args = build_parser().parse_args(argv)
     run = {"link": _run_link, "evaluate": _run_evaluate, "sweep": _run_sweep,
-           "compare": _run_compare, "track": _run_track, "defaults": _run_defaults, "window": _run_window}[args.command]
+           "compare": _run_compare, "track": _run_track, "field": run_field, "defaults": _run_defaults,
+           "window": _run_window}[args.command]
     try:
         output = run(args)
     except UsageError as exc:
