@@ -3,7 +3,7 @@
 Program folder: the repository root (cloud session)
 Branch: claude/eager-bell-tli4ux
 Push: yes
-Conversation language: Polish (assumed from the prompt; asked in round 1)
+Conversation language: Polish
 Phase: interview
 Stage: none
 Iteration: 0 / 8
@@ -11,13 +11,11 @@ No progress: 0 / 2
 Passing: none
 Running: none
 Lock: none
-Waiting for: Round 1: language, firmware scope, file transfer, receiver on the walk
+Waiting for: Round 2: true position, scan procedure, refresh walk, .autopilot after merge
 
 ## Now
-Interview round 1: language, firmware in scope or not, how files travel, what the receiver does on the walk.
-Round 2 (planned): true position on the walk (route with button checkpoints?), scan procedure (nodes, frames, body
-direction, resume), refresh walk, new tab or separate window, what must not change, whether .autopilot stays after the
-merge, stage split, limits.
+Interview round 2: true position on the walk, scan procedure, refresh walk, .autopilot after the merge. Answers of
+round 1 are in GOAL.md. Then: stage split and plan.
 
 ## Remember
 - The platform allows pushing only to claude/eager-bell-tli4ux, so there is no autopilot/... branch. A new session may

@@ -1,14 +1,14 @@
-# Pytania, runda 1
+# Pytania, runda 2
 
-1. **W jakim języku rozmawiamy?** Polski (zalecane) / angielski
-2. **Kod do nadajników i odbiornika jeszcze nie istnieje. Czy ma powstać w tym projekcie?**
-   - Tylko program (zalecane): program, dokładny opis plików dla urządzeń i „wirtualne urządzenie” do prób bez sprzętu.
-   - Program, potem kod: na końcu dochodzą etapy z kodem ESP32; działanie na płytkach trzeba sprawdzić samodzielnie.
-   - Kod razem z programem: urządzenia i program powstają równolegle.
-3. **Odbiornik nie ma karty SD, ma USB-C. Jak skany, mapa i spacer mają przechodzić między nim a komputerem?**
-   - Jak pendrive (zalecane): po podłączeniu odbiornik widać jako dysk, a program czyta i zapisuje zwykłe pliki.
-   - Przycisk w programie: program sam pobiera i wgrywa przez port szeregowy.
-   - Wi-Fi: odbiornik wystawia stronę do pobierania i wgrywania plików.
-4. **Co odbiornik ma robić podczas spaceru z wgraną mapą?**
-   - Pozycja na żywo i zapis (zalecane): liczy i pokazuje pozycję na ekranie, zapisuje też surowe RSSI.
-   - Tylko zapis: pozycję liczy dopiero program po spacerze.
+1. **Skąd program ma znać prawdziwą pozycję podczas spaceru, żeby policzyć błąd w metrach?**
+   - Trasa z przyciskiem (zalecane): wyznaczone punkty, przycisk przy każdym, między nimi równe tempo.
+   - Bez prawdziwej pozycji: tylko narysowana trasa, bez błędu.
+   - GPS z telefonu: plik GPX; sam GPS myli się o 3-5 m.
+2. **Jak ma wyglądać skan w terenie?** Program układa listę punktów siatki, odbiornik prowadzi po kolei. Ciało osłabia sygnał nawet o ok. 10 dB.
+   - Prowadzenie + 4 obroty (zalecane): w każdym punkcie pomiar w 4 kierunkach.
+   - Prowadzenie bez obrotów: jeden kierunek, szybciej, mapa zafałszowana przez ciało.
+   - Dowolne punkty: współrzędne wpisywane w programie po skanie.
+3. **Czy ma być spacer odświeżający (ok. 18 min po liniach, poprawia mapę w dniu pomiaru)?** W symulacji zmniejsza błąd z ok. 8,8 do 5,8 m.
+   - Tak, opcjonalny (zalecane) / Nie
+4. **Czy notatki robocze autopilota (folder .autopilot) mają zostać w repo po scaleniu?**
+   - Usunąć na końcu (zalecane) / Zostawić

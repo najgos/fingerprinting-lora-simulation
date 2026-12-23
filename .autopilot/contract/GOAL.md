@@ -4,6 +4,14 @@ User's request: prepare the program so that real scans measured by the devices c
 the map with all calculations needed before it is loaded back onto the devices; after a walk its recording can be
 loaded into the program. The transmitter and receiver code does not exist yet.
 
+## The user's answers
+- Conversation in Polish; program texts, code and docs stay in English.
+- Scope: the program only, with an exact description of the device files and a virtual device for trials without
+  hardware. Firmware for the boards is a separate project.
+- Files travel as on a USB drive: the receiver shows up as a disk; the program reads and writes ordinary files.
+- On the walk the receiver computes and shows the position live and also records the raw RSSI; the program computes the
+  more accurate route afterwards. So the device map must hold all that the live tracking needs.
+
 ## Devices (from the user's two wiring diagrams)
 - 4 transmitters and 1 receiver, each XIAO ESP32-S3 + Wio-SX1262, 868 MHz 3 dBi antenna on u.FL, Li-Po 3.7 V with a
   switch, C1 470 uF, VBAT/2 divider 330 + 330 ohm on D0/IO1, power LED on 3V3, USB-C.
