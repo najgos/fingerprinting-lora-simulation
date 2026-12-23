@@ -11,6 +11,8 @@ loaded into the program. The transmitter and receiver code does not exist yet.
 - Files travel as on a USB drive: the receiver shows up as a disk; the program reads and writes ordinary files.
 - On the walk the receiver computes and shows the position live and also records the raw RSSI; the program computes the
   more accurate route afterwards. So the device map must hold all that the live tracking needs.
+- True position on the walk: a planned route through known points, a button press at each; even pace assumed between them.
+- `.autopilot/` is removed from the repository at the end, after the user accepts the result.
 
 ## Devices (from the user's two wiring diagrams)
 - 4 transmitters and 1 receiver, each XIAO ESP32-S3 + Wio-SX1262, 868 MHz 3 dBi antenna on u.FL, Li-Po 3.7 V with a

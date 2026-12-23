@@ -11,11 +11,11 @@ No progress: 0 / 2
 Passing: none
 Running: none
 Lock: none
-Waiting for: Round 2: true position, scan procedure, refresh walk, .autopilot after merge
+Waiting for: Round 2, rest: 4 body directions in the scan, optional refresh walk
 
 ## Now
-Interview round 2: true position on the walk, scan procedure, refresh walk, .autopilot after the merge. Answers of
-round 1 are in GOAL.md. Then: stage split and plan.
+Interview round 2, partly answered (GOAL.md). Still open: 4 body directions in the scan, optional refresh walk. The user
+asked what both mean; explained in chat, waiting for the choice. Then: stage split and plan.
 
 ## Remember
 - The platform allows pushing only to claude/eager-bell-tli4ux, so there is no autopilot/... branch. A new session may
