@@ -1,27 +1,36 @@
-"""The virtual receiver: recordings as the real one writes them, made in the simulated world, for trials without
-hardware.
+"""The virtual receiver, for trials without hardware: recordings as the real one writes them, and its live position on
+walks, both in the simulated world.
 
-The person stands at every node of the plan and faces +x, +y, -x and -y in turn. A frame arrives with the power of a
-scan frame in ``lorasim.simulation``: path loss, shadowing, body loss, multipath and frame noise. The receiver is held
-in front of the body, so a quarter turn moves it by about a wavelength: every direction has a multipath of its own.
+:func:`simulate_scan`: the person stands at every node of the plan and faces +x, +y, -x and -y in turn. A frame arrives
+with the power of a scan frame in ``lorasim.simulation``: path loss, shadowing, body loss, multipath and frame noise.
+The receiver is held in front of the body, so a quarter turn moves it by about a wavelength: every direction has a
+multipath of its own.
 
 The shadowing fields are those ``lorasim.simulation`` and ``lorasim.walks`` draw for the same seed and propagation
 settings, so later walks take place in the world of the scan. The settings that describe what happens after the scan
 (the change over time, the receiver offset) do not act here. The multipath and the frame noise come from
 ``numpy.random.default_rng([seed, 8])``, station by station, first the multipath, then the noise. The 8 is used nowhere
 else: 5 and 6 make the simulated world, 7 belongs to the tracker (numpy takes [seed, 7] and [seed, 7, 0] as the same).
+
+:func:`simulate_live`: the walks are those of ``lorasim.walks`` without a refresh walk. The receiver itself is
+``lorasim.live_position``: it gets the map file and the RSSI of the walks. Its random numbers come from
+``numpy.random.default_rng([seed, 9, walk])``, the walks counted from 0.
 """
 import dataclasses
 import math
+from dataclasses import dataclass
 
 import numpy as np
 
 from lorasim.export import _write_lines
+from lorasim.live_position import LivePosition
 from lorasim.radio import SNR_LIMIT_DB, channel_frequency_mhz, noise_floor_dbm, reported_rssi
 from lorasim.recordings import RSSI_RANGE_DBM, SCAN_HEADER
 from lorasim.shadowing import station_shadows, station_values
 from lorasim.simulation import N_STATIONS, _base_power_dbm, _body_loss_db, _check_settings, _frame_power_dbm
 from lorasim.sites import DIRECTIONS, SITE_FIELDS
+from lorasim.tracking import position_errors
+from lorasim.walks import simulate_walks
 
 MAX_SCAN_FRAMES = 1_000_000  # per station: 46 days of measuring at 1 % duty cycle; keeps the memory below ~1 GB
 SNR_STEP_DB, CHIP_SNR_RANGE_DB = 0.25, (-32.0, 31.75)  # the radio chip reports the SNR in one signed byte
@@ -33,7 +42,7 @@ def simulate_scan(site, settings):
     ``settings`` gives the seed, the propagation and the body loss; its area, stations and radio are replaced by those
     of the site. ValueError for settings that are not allowed or a scan above ``MAX_SCAN_FRAMES``.
     """
-    s = dataclasses.replace(settings, **{name: getattr(site.settings, name) for name in SITE_FIELDS})
+    s = _at_site(site, settings)
     _check_settings(s)
     sent = site.frames_per_direction
     total = len(site.nodes) * DIRECTIONS * sent
@@ -51,6 +60,11 @@ def simulate_scan(site, settings):
         rows += [f"{place},{j + 1},{f + 1},{rssi[i, f, j]},{snr[i, f, j]}" for f, j in np.argwhere(received[i])]
         rows.append(f"{place},0,{sent},,")
     return rows
+
+
+def _at_site(site, settings):
+    """``settings`` with the area, the stations and the radio of the ``site``."""
+    return dataclasses.replace(settings, **{name: getattr(site.settings, name) for name in SITE_FIELDS})
 
 
 def _receive(site, s):
@@ -80,3 +94,37 @@ def _receive(site, s):
 def save_scan(site, rows, path):
     """Write the ``rows`` of :func:`simulate_scan` with the header of a scan; an existing file is overwritten."""
     _write_lines(path, ["#lorasim-scan,1", f"#site,{site.id}", SCAN_HEADER, *rows])
+
+
+@dataclass
+class LiveWalks:
+    """Result of :func:`simulate_live`: the truth about the walks, the live positions and their errors."""
+
+    interval_s: float  # duration of an update
+    time_s: np.ndarray  # (updates,) middle of every update
+    true_x: np.ndarray  # (walks, updates) m, as all positions below
+    true_y: np.ndarray
+    live_x: np.ndarray
+    live_y: np.ndarray
+    mean_live_m: float  # errors as in lorasim.tracking.track, without the first minute
+    p90_live_m: float
+
+
+def simulate_live(site, device_map, settings):
+    """Simulated walks at the ``site`` and the live position of a receiver that knows only the ``device_map``.
+
+    ``settings`` gives the seed, the propagation, the real-world effects and the walks; its area, stations and radio are
+    replaced by those of the site, and there is no refresh walk. ValueError for settings that are not allowed. The
+    positions are not finite when the numbers in the map are too large to compute with.
+    """
+    s = dataclasses.replace(_at_site(site, settings), refresh_gap_m=0.0)
+    world = simulate_walks(s)
+    live = np.empty((*world.true_x.shape, 2))
+    with np.errstate(over="ignore", divide="ignore", invalid="ignore", under="ignore"):
+        for walk, updates in enumerate(world.rssi):
+            receiver = LivePosition(device_map, np.random.default_rng([int(s.seed), 9, walk]))
+            for t, rssi in enumerate(updates):
+                live[walk, t] = receiver.update(rssi)
+    mean, p90 = position_errors(world.time_s, world.true_x, world.true_y, live[..., 0], live[..., 1])
+    return LiveWalks(interval_s=world.interval_s, time_s=world.time_s, true_x=world.true_x, true_y=world.true_y,
+                     live_x=live[..., 0], live_y=live[..., 1], mean_live_m=mean, p90_live_m=p90)

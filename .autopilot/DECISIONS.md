@@ -59,6 +59,12 @@ Measured in the 12 worlds of E2.K5, several random streams each; the existing tr
 - Grid: about 5000 square cells; very long areas get 2 rows and at least 2500 cells.
 - `device_map`: `make_device_map(site, scan)` gives the bytes, `parse_device_map(raw)` reads them, `read_device_map(path, site)` also
   refuses. `RadioMap` has optional `weight` and `shape`; without them it gives the old numbers.
+- `lorasim/live_position.py` is the model for the firmware: `LivePosition(device_map, rng).update(rssi)` -> (x, y), nan = station
+  not heard; its docstring gives the steps in order. The generator stands for the chip's; random stream [seed, 9, walk]. The
+  walking constants repeat those of `tracking.py` on purpose, because the firmware has them built in.
+- One logarithm per station heard, not one of the product: large variances cannot overflow. Costs 3 more per update.
+- The assumed terrain variance of few nodes also enters the noise of an update and the part for later changes.
+- Body loss as mean and deviation after a refresh walk (flag bit 0) is already handled by `LivePosition`, for stage 3.
 - Receiver state: 64 bytes per particle, resampled in place with a u16 copy count. Estimated, not measured: 157 additions and
   multiplications per particle and update, some 55 ms for 2000 particles; memory is the limit, not time. The memory of the
   board (512 kB internal, 8 MB external) is from memory, to be compared with the data sheet.

@@ -115,7 +115,8 @@ class RadioMap:
 
     ``usable`` tells which stations the scan received at all; the others have no map. ``correlation_m`` is the
     distance over which errors of the map are alike, ``noise_db2`` the noise variance of one measurement: a guess
-    from the scan, which includes the body, until :meth:`refresh` has measured it.
+    from the scan, which includes the body, until :meth:`refresh` has measured it. ``terrain_db2`` is the variance s² of
+    every station, 0 for one that is not usable, and ``scan_variance`` their mean.
 
     ``weight`` (optional, positive, like ``frames``): the noise variance of a fingerprint is in inverse proportion to
     it, and ``noise_db2`` is then that of a fingerprint of weight 1. ``shape`` (optional) is the raster, columns and
@@ -132,6 +133,7 @@ class RadioMap:
         self.usable = (frames > 0).any(axis=0)
         self._groups = self._group(x, y, rssi, np.where(frames > 0, 1.0 if weight is None else weight, 0.0))
         self.correlation_m, self.noise_db2, self.scan_variance = math.hypot(width_m, height_m), 1.0, 1.0
+        self.terrain_db2 = np.zeros(len(stations))
         self.change_db2 = None
         self.offset_db = self.offset_sd_db = self.body_loss_db = None
         self.mean, self.variance = np.zeros((2, len(stations), self._x.size))
@@ -185,6 +187,8 @@ class RadioMap:
         if not math.isfinite(score(*best)):
             raise ValueError("no map can be computed from the scan: its RSSI or its coordinates are too large")
         self.correlation_m = float(ells[best[0]])
+        for members, scan in self._groups:
+            self.terrain_db2[members] = scan.variance
         self.scan_variance = float(np.mean(np.concatenate([scan.variance for _, scan in self._groups])))
         averaged = float(np.mean([scan.averaged for _, scan in self._groups]))
         self.noise_db2 = float(shares[best[1]]) * self.scan_variance * averaged

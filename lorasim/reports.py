@@ -5,6 +5,7 @@ No user interface here: ``lorasim.__main__`` prints these texts, ``lorasim.windo
 import errno
 
 from lorasim.simulation import erp_check
+from lorasim.tracking import SKIPPED_S
 
 # Errors of the model for invalid or extreme settings; reported as ``error:`` (exit code 2 in the terminal).
 MODEL_ERRORS = (ValueError, OverflowError, FloatingPointError)
@@ -169,21 +170,19 @@ def scan_report(site, scan):
     }
 
 
-def device_map_report(site, scan, device_map):
+def device_map_report(site, scan, device_map, warnings):
     """Values of a :class:`~lorasim.device_map.DeviceMap` made from a scan as a dict with the JSON keys of
-    ``field map``."""
+    ``field map``. ``warnings``: those of ``lorasim.device_map.map_warnings``."""
     _, ny, nx = device_map.rssi.shape
-    unusable = [station for station, usable in enumerate(device_map.usable, start=1) if not usable]
     return {
         "site": site.id,
         "map": device_map.id,
         "bytes": device_map.size,
         "cells": [nx, ny],
         "particles": device_map.particles,
-        "usable_stations": [station for station in range(1, len(device_map.usable) + 1) if station not in unusable],
+        "usable_stations": [station for station, usable in enumerate(device_map.usable, start=1) if usable],
         "nodes_measured": len(scan.map_nodes),
-        "warnings": [*scan.warnings, *(f"the map cannot use station {station}: the scan has no frame of it"
-                                       for station in unusable)],
+        "warnings": [*scan.warnings, *warnings],
     }
 
 
@@ -199,6 +198,37 @@ def format_device_map(site, report):
         f"Live position:   {report['particles']} particles",
         *(f"warning: {text}" for text in report["warnings"]),
     ])
+
+
+def live_report(site, device_map, live):
+    """Values of the :class:`~lorasim.virtual_receiver.LiveWalks` as a dict with the JSON keys of
+    ``field simulate-live``."""
+    walks, updates = live.true_x.shape
+    return {
+        "site": site.id,
+        "map": device_map.id,
+        "walks": walks,
+        "updates": updates,
+        "interval_s": live.interval_s,
+        "mean_live_m": live.mean_live_m,
+        "p90_live_m": live.p90_live_m,
+    }
+
+
+def format_live(site, report):
+    """Readable text with units for the values of :func:`live_report`."""
+    updates, interval_s = report["updates"], report["interval_s"]
+    lines = [
+        f"Site:            {site.name} (id {report['site']})",
+        f"Map:             id {report['map']}",
+        f"Walks:           {report['walks']} of {updates * interval_s / 60:.1f} min, "
+        f"{updates} update{'s' if updates != 1 else ''} each, one every {interval_s:.2f} s; simulated, not measured",
+        f"Mean error:      {report['mean_live_m']:.2f} m",
+        f"90th percentile: {report['p90_live_m']:.2f} m",
+    ]
+    if (updates - 0.5) * interval_s >= SKIPPED_S:
+        lines.append(f"The errors leave out the first {SKIPPED_S:g} s of every walk, while the person is being found.")
+    return "\n".join(lines)
 
 
 def format_scan(site, report):

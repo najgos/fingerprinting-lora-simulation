@@ -7,7 +7,15 @@ import zlib
 import numpy as np
 import pytest
 
-from lorasim.device_map import _noise, _raster, _weights, make_device_map, parse_device_map, read_device_map
+from lorasim.device_map import (
+    _noise,
+    _raster,
+    _weights,
+    make_device_map,
+    map_warnings,
+    parse_device_map,
+    read_device_map,
+)
 from lorasim.recordings import read_scan
 from lorasim.simulation import Settings, preset_settings
 from lorasim.sites import Site
@@ -160,7 +168,7 @@ def test_doubtful_nodes_make_the_map_uncertain_there(tmp_path):
 
 def test_the_noise_follows_the_scatter_of_the_frames(tmp_path):
     """The frames 3 dB up and down in turn: the means stay, and one frame scatters by 9 dB2 more."""
-    site = small()
+    site = small(spacing_m=5.0)
     scan_of(tmp_path, site, preset_settings("free-space"))
     text = (tmp_path / "scan.csv").read_text(encoding="ascii")
     rows = [row.split(",") for row in text.splitlines()[3:]]
@@ -172,6 +180,28 @@ def test_the_noise_follows_the_scatter_of_the_frames(tmp_path):
                    for name in ("scan.csv", "loud.csv"))
     assert quiet.noise_db2 == 1 and loud.noise_db2 == pytest.approx(9, abs=0.5)  # 1 dB2 is the least a map gives
     assert np.array_equal(loud.rssi, quiet.rssi)
+
+
+def test_a_few_nodes_cannot_show_how_much_the_terrain_varies(tmp_path):
+    """In free space the RSSI follows the distance exactly, so the scan itself shows no terrain at all."""
+    site = small(spacing_m=5.0)  # 15 nodes, 5 m apart
+
+    def made(heard):
+        scan = scan_of(tmp_path, site, preset_settings("free-space"), lambda n, d, s: s != 2 or n in heard)
+        return parse_device_map(make_device_map(site, scan)), map_warnings(scan)
+
+    sure, warnings = made(range(1, 11))
+    assert warnings == [] and sure.variance.max() < 0.2
+    assumed, warnings = made(range(1, 10))
+    assert warnings == ["only 9 nodes heard station 2: the uncertainty is assumed"]
+    # 16 dB2 for station 2 instead of nearly 0, so 4 on average over the stations; a quarter of it, 1 dB2, is added
+    # everywhere for later changes. Station 2 has most of its 16 dB2 far from its nodes, the others keep theirs.
+    others = assumed.variance[[0, 2, 3]]
+    assert others.min() == pytest.approx(1, abs=0.1) and others.max() < 1.25
+    assert 8 < assumed.variance[1].max() <= 17.05 and np.array_equal(assumed.rssi, made(range(1, 10))[0].rssi)
+    single, warnings = made([4])
+    assert warnings == ["only 1 node heard station 2: the uncertainty is assumed"]
+    assert single.variance[1].max() == pytest.approx(17, abs=1)
 
 
 def test_a_scan_that_gives_no_map(tmp_path):

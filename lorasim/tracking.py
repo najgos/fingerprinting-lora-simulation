@@ -306,6 +306,16 @@ class _Walk:
         return parents
 
 
+def position_errors(time_s, true_x, true_y, x, y):
+    """``(mean, 90th percentile)`` of the errors of the positions (walks, updates) in m from ``SKIPPED_S`` on, or of all
+    when the walks are shorter."""
+    counted = time_s >= SKIPPED_S
+    if not counted.any():
+        counted[:] = True
+    e = np.hypot(x - true_x, y - true_y)[:, counted]
+    return float(np.mean(e)), float(np.percentile(e, 90))
+
+
 @dataclass
 class TrackResult:
     """Result of :func:`track`: the observations the tracker worked on, the truth, the positions and their errors."""
@@ -384,15 +394,9 @@ def track(settings, stop=None):
     now, later = tracker.locate(world.rssi, world.interval_s, delay_s, int(s.seed), stop=stop)
     wknn = np.stack(_wknn(world.rssi, map_rssi, map_x, map_y, int(s.k), stop), axis=-1)
 
-    counted = world.time_s >= SKIPPED_S
-    if not counted.any():
-        counted[:] = True
-
-    def errors(positions):
-        e = np.hypot(positions[..., 0] - world.true_x, positions[..., 1] - world.true_y)[:, counted]
-        return float(np.mean(e)), float(np.percentile(e, 90))
-
-    (mean_wknn, p90_wknn), (mean_now, p90_now), (mean_later, p90_later) = map(errors, (wknn, now, later))
+    (mean_wknn, p90_wknn), (mean_now, p90_now), (mean_later, p90_later) = (
+        position_errors(world.time_s, world.true_x, world.true_y, positions[..., 0], positions[..., 1])
+        for positions in (wknn, now, later))
     stop_point(stop)
     return TrackResult(
         stations=stations, width_m=float(s.width_m), height_m=float(s.height_m), map_x=map_x, map_y=map_y,

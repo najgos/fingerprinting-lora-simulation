@@ -1,4 +1,5 @@
-"""The terminal commands ``python -m lorasim field ...`` for a real site: its file, the plan, the scan and the map.
+"""The terminal commands ``python -m lorasim field ...`` for a real site: its file, the plan, the scan, the map and
+the live position.
 
 - ``field new`` writes the site file: the area, the stations, the radio, the grid and the frames per direction.
 - ``field plan`` writes the plan the receiver follows: the nodes in walking order.
@@ -7,27 +8,39 @@
   ``--csv PATH`` also writes the fingerprint map, ``--figures DIR`` the figures rssi.png and coverage.png.
 - ``field map`` reads a scan in the same way and writes the map file for the receiver; ``--figures DIR`` also writes the
   figures map_rssi.png and map_uncertainty.png.
+- ``field simulate-live`` lets the virtual receiver follow simulated walks with nothing but the map file and reports the
+  errors of its live position; ``--csv PATH`` also writes the positions.
 
 The work is done in ``lorasim.sites``, ``lorasim.virtual_receiver``, ``lorasim.recordings`` and ``lorasim.device_map``.
 """
 import json
+import math
 import os
 import sys
 from pathlib import PurePath
 
 from lorasim.arguments import UsageError, add_setting_options, argument_type, evaluate_settings, given_settings
-from lorasim.device_map import MAGIC, make_device_map, parse_device_map
-from lorasim.export import save_map_csv
+from lorasim.device_map import MAGIC, make_device_map, map_warnings, parse_device_map, read_device_map
+from lorasim.export import save_live_csv, save_map_csv
 from lorasim.options import parse_count
-from lorasim.outputs import check_output_file, check_output_folder, real_path, refuse_same_file, write_output
+from lorasim.outputs import (
+    check_output_file,
+    check_output_folder,
+    real_path,
+    refuse_same_file,
+    replace_file,
+    write_output,
+)
 from lorasim.recordings import read_scan
 from lorasim.reports import (
     MODEL_ERRORS,
     device_map_report,
     format_device_map,
+    format_live,
     format_plan,
     format_scan,
     format_virtual_scan,
+    live_report,
     os_error_text,
     plan_report,
     scan_report,
@@ -45,7 +58,9 @@ from lorasim.sites import (
     save_plan,
     save_site,
 )
-from lorasim.virtual_receiver import save_scan, simulate_scan
+from lorasim.virtual_receiver import save_scan, simulate_live, simulate_scan
+
+WORLD_GROUPS = ("Path loss", "Shadowing", "Multipath and frame noise")  # of the options, for the virtual receiver
 
 # Files written by 'field scan --figures DIR' and by 'field map --figures DIR': name -> name of the figure function in
 # lorasim.figures.
@@ -56,9 +71,9 @@ MAP_FIGURE_FILES = (("map_rssi.png", "figure_device_map_rssi"),
 
 def add_field_parser(commands):
     field = commands.add_parser(
-        "field", allow_abbrev=False, help="a real site: its plan for the receiver and the scan it recorded",
-        description="Work with a real site: describe it once, write the plan for the receiver and read the scan the "
-                    "receiver recorded.")
+        "field", allow_abbrev=False, help="a real site: its plan, scan and map for the receiver",
+        description="Work with a real site: describe it once, write the plan for the receiver, read the scan the "
+                    "receiver recorded and compute its map.")
     parts = field.add_subparsers(dest="field_command", metavar="COMMAND", required=True, title="commands")
     new = parts.add_parser(
         "new", allow_abbrev=False, help="write the site file: area, stations, radio and grid",
@@ -88,8 +103,7 @@ def add_field_parser(commands):
     virtual.add_argument("site", metavar="SITE.json", help="the site file")
     virtual.add_argument("--out", required=True, metavar="PATH",
                          help="write the scan to this CSV file; an existing file is refused, it could be a real scan")
-    add_setting_options(virtual, groups=("Path loss", "Shadowing", "Multipath and frame noise"),
-                        fields=("seed", "body_loss_db"))
+    add_setting_options(virtual, groups=WORLD_GROUPS, fields=("seed", "body_loss_db"))
     scan = parts.add_parser(
         "scan", allow_abbrev=False, help="read the recordings of a scan and report what was measured",
         description="Read the recordings of a scan. A node and direction measured again, later in a file or in a "
@@ -117,14 +131,29 @@ def add_field_parser(commands):
                             help="also write the figures map_rssi.png and map_uncertainty.png, one map per station, "
                                  "into this folder (created with any missing parent folders; existing files are "
                                  "overwritten)")
-    for command in (new, plan, virtual, scan, device_map):
+    live = parts.add_parser(
+        "simulate-live", allow_abbrev=False,
+        help="follow simulated walks with a virtual receiver that knows only the map file",
+        description="Follow simulated walks with a virtual receiver that knows nothing but the map file and the RSSI, "
+                    "and report how far its live position is off. The area, the stations and the radio of the "
+                    "simulated world always come from the site file, also with --preset. With the seed and the "
+                    "options of 'field simulate-scan' the walks take place in the world of that scan. There is no "
+                    "refresh walk.")
+    live.add_argument("site", metavar="SITE.json", help="the site file")
+    live.add_argument("map", metavar="MAP.bin", help="the map file, written by 'field map'")
+    add_setting_options(live, groups=(*WORLD_GROUPS, "Real-world effects"),
+                        fields=("seed", "drift_sigma_db", "facing_spread_deg", "track_walks", "track_minutes"))
+    live.add_argument("--csv", metavar="PATH",
+                      help="also write the true and the live position of every update to this CSV file (walk, time_s, "
+                           "true_x_m, true_y_m, live_x_m, live_y_m; an existing file is overwritten)")
+    for command in (new, plan, virtual, scan, device_map, live):
         command.add_argument("--json", action="store_true", help="print one JSON object instead of text")
 
 
 def run_field(args):
     """The text a ``field`` command prints."""
     run = {"new": _run_new, "plan": _run_plan, "simulate-scan": _run_simulate_scan,
-           "scan": _run_scan, "map": _run_map}[args.field_command]
+           "scan": _run_scan, "map": _run_map, "simulate-live": _run_simulate_live}[args.field_command]
     return run(args)
 
 
@@ -182,15 +211,24 @@ def _run_map(args):
     except MODEL_ERRORS as exc:
         raise UsageError(f"no map can be made from {', '.join(map(repr, args.scans))}: {exc}") from None
     device_map = parse_device_map(raw)
-    write_output(args.out, "map", lambda: _write_bytes(args.out, raw))
+    write_output(args.out, "map", lambda: replace_file(args.out, raw))
     if args.figures is not None:
         _save_figures(args.figures, MAP_FIGURE_FILES, site, scan, device_map)
-    return _output(args, device_map_report(site, scan, device_map), format_device_map, site)
+    return _output(args, device_map_report(site, scan, device_map, map_warnings(scan)), format_device_map, site)
 
 
-def _write_bytes(path, content):
-    with open(path, "wb") as fh:
-        fh.write(content)
+def _run_simulate_live(args):
+    settings = evaluate_settings(args)
+    if args.csv is not None:
+        _check_output(args.csv, "CSV file", "--csv", [args.site, args.map])
+    site = _read(read_site, args.site)
+    device_map = _read(read_device_map, args.map, site)
+    live = simulate_live(site, device_map, settings)
+    if not math.isfinite(live.mean_live_m):
+        raise UsageError(f"the map {args.map!r} gives no position: its numbers are too large to compute with")
+    if args.csv is not None:
+        write_output(args.csv, "CSV file", lambda: save_live_csv(live, args.csv))
+    return _output(args, live_report(site, device_map, live), format_live, site)
 
 
 def _refuse_foreign(path):

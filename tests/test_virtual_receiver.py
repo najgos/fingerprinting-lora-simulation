@@ -5,11 +5,12 @@ import numpy as np
 import pytest
 
 from lorasim import virtual_receiver
+from lorasim.device_map import make_device_map, parse_device_map
 from lorasim.recordings import read_scan
 from lorasim.simulation import Settings, preset_settings, scan_map
 from lorasim.sites import Site
 from lorasim.tracking import track
-from lorasim.virtual_receiver import save_scan, simulate_scan
+from lorasim.virtual_receiver import save_scan, simulate_live, simulate_scan
 
 QUIET = {"sigma_db": 0.0, "k_factor": "none", "frame_noise_db": 0.0}
 
@@ -66,7 +67,7 @@ def test_the_seed_repeats_the_scan():
     assert simulate_scan(site(), dataclasses.replace(realistic, seed=2)) != first
 
 
-def test_no_random_numbers_of_another_module(monkeypatch):
+def test_no_random_numbers_of_another_module(monkeypatch, tmp_path):
     """Only the shadowing fields of the seed are shared. numpy pads a key with zeros: [1, 7] is [1, 7, 0]."""
     keys, make = set(), np.random.default_rng
 
@@ -86,6 +87,12 @@ def test_no_random_numbers_of_another_module(monkeypatch):
     keys.clear()
     simulate_scan(site(), settings)
     assert keys & others == {(1,)} and len(keys) == 2
+    scans = set(keys)
+    # The walks take place in the world of the tracking, but the live position has random numbers of its own.
+    device_map = parse_device_map(make_device_map(site(), read_back(tmp_path, site(), settings)))
+    keys.clear()
+    simulate_live(site(), device_map, dataclasses.replace(settings, track_walks=2))
+    assert keys & (others | scans) == {(1,), (1, 5), (1, 6)} and len(keys) == 5
 
 
 def test_weak_frames_have_no_row_and_the_levels_stay_in_the_limits_of_the_format(tmp_path):

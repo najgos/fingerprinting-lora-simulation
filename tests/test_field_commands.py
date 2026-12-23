@@ -1,9 +1,13 @@
-"""The terminal commands ``field new``, ``field plan``, ``field simulate-scan``, ``field scan`` and ``field map``."""
+"""The terminal commands ``field new``, ``field plan``, ``field simulate-scan``, ``field scan``, ``field map`` and
+``field simulate-live``."""
 import csv
+import errno
 import json
 import os
+import struct
 import subprocess
 import sys
+import zlib
 from pathlib import Path
 
 import pytest
@@ -203,7 +207,9 @@ def test_map(site, tmp_path, capsys):
     nx, ny = report["cells"]
     assert report == {"site": site_id(capsys, site), "map": raw[:-5:-1].hex(), "bytes": len(raw), "cells": [nx, ny],
                       "particles": 2000, "usable_stations": [1, 2, 3, 4], "nodes_measured": 3,
-                      "warnings": ["not measured: nodes 3, 5, 6"]}
+                      "warnings": ["not measured: nodes 3, 5, 6",
+                                   *(f"only 3 nodes heard station {s}: the uncertainty is assumed"
+                                     for s in range(1, 5))]}
     assert len(raw) == 128 + 16 * nx * ny + 4
     text = good(capsys, "map", site, scan, "--out", out, "--figures", tmp_path / "figures")
     assert f"id {report['map']}" in text and "3 of 6 measured" in text and "warning: not measured: nodes 3" in text
@@ -214,8 +220,9 @@ def test_map(site, tmp_path, capsys):
     scan.write_text("\n".join(line for line in lines if line.split(",")[2:3] != ["3"]), encoding="ascii")
     report = json.loads(good(capsys, "map", site, scan, "--out", out, "--json"))
     assert report["usable_stations"] == [1, 2, 4]
-    assert report["warnings"][1:] == ["station 3 was never received",
-                                      "the map cannot use station 3: the scan has no frame of it"]
+    assert report["warnings"][1:3] == ["station 3 was never received",
+                                       "the map cannot use station 3: the scan has no frame of it"]
+    assert len(report["warnings"]) == 6 and not any("heard station 3" in text for text in report["warnings"])
 
 
 def test_a_map_replaces_only_a_map(site, tmp_path, capsys):
@@ -251,3 +258,87 @@ def test_a_refused_map_writes_nothing(site, tmp_path, capsys):
     assert "a folder that --figures needs" in refused(capsys, "map", site, scan, "--out", folder, "--figures",
                                                       folder / "deep")
     assert scan.read_bytes() == before and not out.exists() and not folder.exists()
+
+
+def test_a_map_is_replaced_only_by_a_complete_one(site, tmp_path, capsys, monkeypatch):
+    first, second = (recording(tmp_path / f"{rssi}.csv", site_id(capsys, site), rssi=rssi) for rssi in (-70, -60))
+    out = tmp_path / "map.bin"
+    good(capsys, "map", site, first, "--out", out)
+    old, files = out.read_bytes(), sorted(os.listdir(tmp_path))
+    out.chmod(0o640)
+
+    def full(_):
+        assert not out.exists() or out.read_bytes() == old  # still there while the new one is written
+        raise OSError(errno.ENOSPC, "")
+
+    with monkeypatch.context() as patched:
+        patched.setattr(os, "fsync", full)
+        assert "cannot write the map" in refused(capsys, "map", site, second, "--out", out)
+        assert out.read_bytes() == old
+        out.rename(tmp_path / "kept.bin")
+        assert "no space left" in refused(capsys, "map", site, second, "--out", out)
+        assert not out.exists()
+    (tmp_path / "kept.bin").rename(out)
+    good(capsys, "map", site, second, "--out", out)
+    assert out.read_bytes() != old and sorted(os.listdir(tmp_path)) == files
+    if os.name == "posix":
+        assert out.stat().st_mode & 0o777 == 0o640
+
+
+@pytest.fixture
+def small_map(site, tmp_path, capsys):
+    good(capsys, "simulate-scan", site, "--out", tmp_path / "scan.csv", "--preset", "realistic")
+    good(capsys, "map", site, tmp_path / "scan.csv", "--out", tmp_path / "map.bin")
+    return tmp_path / "map.bin"
+
+
+WALKS = ["--preset", "realistic", "--track-walks", "2", "--track-minutes", "2"]
+
+
+def test_simulate_live(site, small_map, tmp_path, capsys):
+    out = tmp_path / "live.csv"
+    report = json.loads(good(capsys, "simulate-live", site, small_map, *WALKS, "--csv", out, "--json"))
+    with open(out, encoding="ascii", newline="") as fh:
+        rows = list(csv.reader(fh))
+    assert rows[0] == ["walk", "time_s", "true_x_m", "true_y_m", "live_x_m", "live_y_m"]
+    # 120 s hold 29 updates of 4.1216 s; the middle of the first is at 2.0608 s, of the 15th at 59.8 s.
+    assert [row[0] for row in rows[1:]] == ["1"] * 29 + ["2"] * 29 and float(rows[1][1]) == pytest.approx(2.0608)
+    numbers = [[float(v) for v in row[1:]] for row in rows[1:]]
+    assert all(0 <= x <= 20 and 0 <= y <= 10 for _, _, _, x, y in numbers)
+    errors = [((a - x) ** 2 + (b - y) ** 2) ** 0.5 for t, a, b, x, y in numbers if t >= 60]
+    assert report == {"site": site_id(capsys, site), "map": small_map.read_bytes()[:-5:-1].hex(), "walks": 2,
+                      "updates": 29, "interval_s": pytest.approx(4.1216),
+                      "mean_live_m": pytest.approx(sum(errors) / 28), "p90_live_m": report["p90_live_m"]}
+    assert report["mean_live_m"] < report["p90_live_m"] < max(errors)
+    text = good(capsys, "simulate-live", site, small_map, *WALKS, "--csv", tmp_path / "again.csv")
+    assert f"Mean error:      {report['mean_live_m']:.2f} m" in text and "first 60 s" in text
+    assert (tmp_path / "again.csv").read_bytes() == out.read_bytes()
+    good(capsys, "simulate-live", site, small_map, *WALKS, "--seed", "2", "--csv", tmp_path / "other.csv")
+    assert (tmp_path / "other.csv").read_bytes() != out.read_bytes()
+
+
+def test_simulate_live_refuses(site, small_map, tmp_path, capsys):
+    raw, out = small_map.read_bytes(), tmp_path / "live.csv"
+
+    def bad(content):
+        (tmp_path / "bad.bin").write_bytes(content)
+        return refused(capsys, "simulate-live", site, tmp_path / "bad.bin", *WALKS, "--csv", out)
+
+    def signed(offset, form, value):
+        new = struct.pack(form, value)
+        body = raw[:offset] + new + raw[offset + len(new):-4]
+        return body + struct.pack("<I", zlib.crc32(body))
+
+    for content, words in ((raw[:-1], "is damaged"), (b"Dear diary", "is not a map"),
+                           (signed(4, "<H", 2), "has format version 2"), (signed(12, "<I", 1), "of another site"),
+                           # The numbers are allowed, but the square of an offset of 1e30 dB is no 32-bit float.
+                           (signed(88, "<f", 1e30), "too large to compute with")):
+        message = bad(content)
+        assert "bad.bin" in message and words in message
+    assert "missing.bin" in refused(capsys, "simulate-live", site, tmp_path / "missing.bin")
+    for path in (site, small_map):
+        assert "a file this command reads" in refused(capsys, "simulate-live", site, small_map, "--csv", path)
+    for option, words in ((["--track-walks", "0"], "--track-walks must be"), (["--refresh-gap", "5"], "--refresh-gap"),
+                          (["--width", "50"], "--width"), (["--n", "3"], "--model log-distance")):
+        assert words in refused(capsys, "simulate-live", site, small_map, "--csv", out, *option)
+    assert small_map.read_bytes() == raw and not out.exists()

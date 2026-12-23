@@ -1,6 +1,7 @@
 """Checks and writing of the files a terminal command is told to write; a refusal is a ``UsageError`` in English."""
 import contextlib
 import os
+import shutil
 
 from lorasim.arguments import UsageError
 from lorasim.reports import os_error_text
@@ -40,6 +41,26 @@ def write_output(path, what, write):
         write()
     except OSError as exc:
         raise UsageError(f"cannot write the {what} {path!r}: {os_error_text(exc)}") from None
+
+
+def replace_file(path, content):
+    """Write the bytes ``content`` to a new file beside ``path``, which takes its place only when it is complete: a full
+    disk or a power cut leaves the old file whole. OSError as from ``open``."""
+    path = os.path.realpath(path)  # a link keeps pointing to the file
+    new = os.path.join(os.path.dirname(path), f"lorasim-{os.getpid()}.tmp")
+    fh = open(new, "xb")  # never a file that exists already
+    try:
+        with fh:
+            fh.write(content)
+            fh.flush()
+            os.fsync(fh.fileno())
+        if os.path.exists(path):
+            shutil.copymode(path, new)
+        os.replace(new, path)
+    except BaseException:
+        with contextlib.suppress(OSError):
+            os.remove(new)
+        raise
 
 
 def real_path(path):

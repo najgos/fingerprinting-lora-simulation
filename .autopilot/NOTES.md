@@ -25,3 +25,8 @@
 - Stage 2, cleanup: docstring of `RadioMap` (line 80): noise in inverse proportion to the weight holds only within a group of
   stations; say so or normalize by one common mean.
 - Stage 2, cleanup: `device_map._MIN_SCATTER_DB2` repeats `radiomap._MIN_VARIANCE`.
+- Stage 2: with fewer than 10 nodes and none heard in 4 directions the guessed noise is still a share of the fitted, too small
+  terrain variance. Contrived.
+- Stage 2: `simulate-live` with 50 walks of 60 min takes 52 s without showing progress.
+- Stage 2, tests/test_live_position.py misses four mutants, two of them also missed by E2.K4 and K5: `error` never used in
+  `_weigh`; `for _ in range(1)` in `update`; TURN_SD_RAD 90 instead of 20 degrees; no jitter of `turn` or `offset` in `_resample`.

@@ -8,6 +8,7 @@ COMPARE_HEADER = ("label", "mean_error_m", "median_error_m", "p90_error_m", "fra
                   "localizations_per_hour")
 TRACK_HEADER = ("walk", "time_s", "true_x_m", "true_y_m", "now_x_m", "now_y_m", "later_x_m", "later_y_m",
                 "wknn_x_m", "wknn_y_m")
+LIVE_HEADER = ("walk", "time_s", "true_x_m", "true_y_m", "live_x_m", "live_y_m")
 
 
 def _write_lines(path, lines):
@@ -81,9 +82,21 @@ def save_track_csv(track_result, path):
     with ``repr`` so they read back exactly. An existing file is overwritten; a missing folder raises ``OSError``.
     """
     r = track_result
-    positions = np.stack([r.true_x, r.true_y, r.now_x, r.now_y, r.later_x, r.later_y, r.wknn_x, r.wknn_y], axis=-1)
-    lines = [",".join(TRACK_HEADER)]
-    for walk, updates in enumerate(positions, start=1):
-        for time_s, row in zip(r.time_s, updates, strict=True):
+    _save_walks(path, TRACK_HEADER, r.time_s,
+                (r.true_x, r.true_y, r.now_x, r.now_y, r.later_x, r.later_y, r.wknn_x, r.wknn_y))
+
+
+def save_live_csv(live_walks, path):
+    """Write :class:`~lorasim.virtual_receiver.LiveWalks` to ``path`` as :func:`save_track_csv` does, with the header
+    ``walk,time_s,true_x_m,true_y_m,live_x_m,live_y_m``."""
+    r = live_walks
+    _save_walks(path, LIVE_HEADER, r.time_s, (r.true_x, r.true_y, r.live_x, r.live_y))
+
+
+def _save_walks(path, header, times_s, columns):
+    """One row per walk (from 1) and update; every column is an array (walks, updates)."""
+    lines = [",".join(header)]
+    for walk, updates in enumerate(np.stack(columns, axis=-1), start=1):
+        for time_s, row in zip(times_s, updates, strict=True):
             lines.append(",".join((str(walk), repr(float(time_s)), *(repr(float(v)) for v in row))))
     _write_lines(path, lines)

@@ -2,12 +2,14 @@
 
 :func:`make_device_map` gives the bytes of the file, :func:`parse_device_map` and :func:`read_device_map` what they say.
 The receiver knows only this file, so every number of its calculation is in it. The numbers are those of
-``lorasim.tracking`` without a refresh walk, with two differences:
+``lorasim.tracking`` without a refresh walk, with three differences:
 
 - The noise of one update comes from the raw frames (:func:`_noise`): in a scan the receiver stands still and turns by
   quarters, so the scatter within a direction is far too small, and the guess of :class:`~lorasim.radiomap.RadioMap`
   assumes a scan in random directions.
 - A node where a station was not heard in all directions counts less (:func:`_weights`).
+- A station heard at a few nodes only gets a variance of the terrain that is assumed (``ENOUGH_NODES``): its own
+  RSSI cannot show it, and the curve through a few nodes meets all of them.
 """
 import math
 import struct
@@ -26,6 +28,7 @@ from lorasim.walks import update_timing
 MAGIC, VERSION = b"LMAP", 1
 PARTICLES, PARTICLE_RANGE = 2000, (100, 10_000)
 CELLS, CELL_RANGE = 5000, (2500, 10_000)  # aimed at, and allowed
+ENOUGH_NODES, ASSUMED_TERRAIN_DB2 = 10, 16.0  # with fewer nodes the terrain varies by 4 dB at least, an assumption
 STEPS_PER_DB = 100  # the grids are in 0.01 dBm and 0.01 dB²
 
 _HEADER = struct.Struct("<4sHHIIff8fHHBBHIIBBHI7f20x")
@@ -79,13 +82,17 @@ def make_device_map(site, scan):
     with np.errstate(over="ignore", divide="ignore", invalid="ignore", under="ignore"):
         radio_map = RadioMap(stations, width, height, scan.map_x, scan.map_y, scan.map_rssi, scan.map_frames,
                              lambda: None, _weights(mean, cosine, slope, between), (nx, ny))
-        unknown = UNKNOWN_CHANGE_SHARE * radio_map.scan_variance
+        usable = radio_map.usable
+        terrain = np.where(usable, radio_map.terrain_db2, 1.0)
+        few = _nodes_heard(scan) < ENOUGH_NODES
+        raised = np.where(few, np.maximum(ASSUMED_TERRAIN_DB2 / terrain, 1.0), 1.0)
+        field = radio_map.scan_variance + float(((raised - 1.0) * terrain)[usable].mean())
+        unknown = UNKNOWN_CHANGE_SHARE * field
         # The guess is that for a fingerprint of weight 1: of one direction.
         noise = particle_noise_db2(radio_map.noise_db2 if noise is None else noise,
-                                   radio_map.scan_variance + unknown, radio_map.correlation_m)
-        usable = radio_map.usable[:, None]
-        rssi = np.rint(radio_map.mean * usable * STEPS_PER_DB)
-        variance = np.rint((radio_map.variance + unknown) * usable * STEPS_PER_DB)
+                                   field + unknown, radio_map.correlation_m)
+        rssi = np.rint(radio_map.mean * usable[:, None] * STEPS_PER_DB)
+        variance = np.rint((radio_map.variance * raised[:, None] + unknown) * usable[:, None] * STEPS_PER_DB)
         floats = np.array([width, height, *stations.ravel(), radio_map.correlation_m, noise, 0.0, OFFSET_SD_DB,
                            0.0, MAX_BODY_LOSS_DB, leg_s(width, height)], dtype=np.float32)
     if not (np.isfinite(rssi).all() and np.isfinite(variance).all() and np.isfinite(floats).all()
@@ -98,10 +105,24 @@ def make_device_map(site, scan):
             + np.minimum(variance, 2**16 - 1).astype("<u2").tobytes())
     head = _HEADER.pack(
         MAGIC, VERSION, _HEADER.size, _HEADER.size + len(body) + _CHECKSUM.size, int(site.id, 16),
-        *floats[:10].tolist(), nx, ny, sum(1 << int(j) for j in np.flatnonzero(radio_map.usable)), 0, PARTICLES,
+        *floats[:10].tolist(), nx, ny, sum(1 << int(j) for j in np.flatnonzero(usable)), 0, PARTICLES,
         site.frequency_hz, int(s.bw_khz) * 1000, int(s.sf), int(s.payload_bytes), update_timing(s)[1], site.period_ms,
         *floats[10:].tolist())
     return head + body + _CHECKSUM.pack(zlib.crc32(head + body))
+
+
+def map_warnings(scan):
+    """What the scan lacks for a map of every station: a list of texts."""
+    heard = _nodes_heard(scan)
+    return [*(f"the map cannot use station {station}: the scan has no frame of it"
+              for station, nodes in enumerate(heard, start=1) if nodes == 0),
+            *(f"only {nodes} node{'s' if nodes > 1 else ''} heard station {station}: the uncertainty is assumed"
+              for station, nodes in enumerate(heard, start=1) if 0 < nodes < ENOUGH_NODES)]
+
+
+def _nodes_heard(scan):
+    """The number of nodes where every station was heard: (4,)."""
+    return (scan.map_frames > 0).sum(axis=0)
 
 
 def _raster(width, height):
