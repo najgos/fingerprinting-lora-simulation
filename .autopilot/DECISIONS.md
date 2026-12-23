@@ -34,9 +34,10 @@ code 2, no traceback, no output file written or changed; a message about a file 
 No output may be the site file or one of the files read: refused. Every command has `--json`: one JSON object on stdout.
 Points of the grid are called nodes in all texts, stations "station 3".
 
-`field new SITE.json [options]` writes a site file. Options: those of the groups "Area and stations" and "Radio" of
+`field new SITE.json --name TEXT [options]` writes a site file. The name is required and tells sites apart: 1 to 40 of the
+characters A-Z a-z 0-9 space - _ and no space at either end; anything else is refused. Other options: those of the groups "Area and stations" and "Radio" of
 `lorasim.options` with the same names and defaults, except `--spacing`, default 10; and `--frames-per-direction N`,
-default 5, 1 to 1000. An existing file is refused.
+default 5, 1 to 1000. `--payload` below 10 is refused: the radio frame needs 10 bytes. An existing file is refused.
 
 `field plan SITE.json --out plan.csv` writes the plan (an existing file is overwritten).
 JSON: `site` (id), `nodes`, `frames_per_direction`, `measuring_time_s` = nodes x 4 directions x frames x period.
@@ -58,6 +59,7 @@ Without `--json` the same as a readable report, warnings included.
 ```
 #lorasim-plan,1
 #site,1a2b3c4d
+#name,example
 #area,20.0,10.0
 #station,1,0.0,0.0
 #station,2,20.0,0.0
@@ -70,7 +72,7 @@ node,x_m,y_m
 1,0.0,0.0
 ...
 ```
-- `#site`: 8 lowercase hex digits computed from the area, the `#radio` line and the nodes: what a scan depends on. The
+- `#site`: 8 lowercase hex digits computed from the name, the area, the `#radio` line and the nodes. The
   station positions, the period and the frames do not count, so that a corrected typing error or another number of
   frames does not throw away hours of scanning. A station that really moved needs a new scan; the document says so.
 - `#radio`: frequency Hz, spreading factor, bandwidth Hz, Tx power dBm, payload bytes. `#period`: ms between two frames
@@ -120,9 +122,10 @@ node,direction,station,seq,rssi_dbm,snr_db
   file.
 
 ### docs/device-files.md
-Holds the plan of the site `--width 20 --height 10 --spacing 10 --frames-per-direction 2`, complete, in a fenced block that
+Holds the plan of the site `--name example --width 20 --height 10 --spacing 10 --frames-per-direction 2`, complete, in a fenced block that
 starts with "```csv plan", and a recording for it in a block "```csv scan", which loads without a warning except for
-missing or partial nodes. Both as the program writes and accepts them.
+missing or partial nodes. Both as the program writes and accepts them. The duty after a power cut uses the words
+"line end", the section on the radio frame "cycle counter", the note about a station that moved "moved".
 
 ### Window
 `python -m lorasim window --screenshot PATH` with QT_QPA_PLATFORM=offscreen.

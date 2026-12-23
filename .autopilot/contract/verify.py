@@ -183,7 +183,7 @@ SMALL_SITE = ("--width", "20", "--height", "10", "--spacing", "10", "--frames-pe
 def new_site(tmp, *options, name="site"):
     """The site file, its plan's lines and the site id."""
     site, plan = tmp / f"{name}.json", tmp / f"{name}_plan.csv"
-    good("field", "new", site, *options)
+    good("field", "new", site, *(() if "--name" in options else ("--name", "Test site")), *options)
     good("field", "plan", site, "--out", plan)
     need(b"\r" not in plan.read_bytes(), "the plan has CRLF line ends")
     lines = plan.read_text(encoding="ascii").splitlines()
@@ -269,13 +269,18 @@ def site_and_plan(tmp):
     kept = [new_site(tmp, *o, name=f"k{i}")[2] for i, o in enumerate(
         [("--frames-per-direction", "4"), ("--stations", "0,0", "100,0", "0,100", "99,100")])]
     need(kept == [site_id] * 2, "a corrected station or another number of frames changes the site id")
+    need("#name,Test site" in lines, "no #name line in the plan")
+    need(new_site(tmp, "--name", "Test site 2", name="named")[2] != site_id, "another name keeps the site id")
     before = site.read_bytes()
-    r = program("field", "new", site)
+    r = program("field", "new", site, "--name", "Test site")
     need(r.returncode == 2 and r.stderr.startswith("error: ") and site.read_bytes() == before,
          "an existing site file was not refused")
     for bad in (("--width", "0"), ("--frames-per-direction", "0"), ("--frames-per-direction", "1001"),
-                ("--spacing", "0.01")):
-        r = program("field", "new", tmp / "bad.json", *bad)
+                ("--spacing", "0.01"), ("--payload", "9"), ("--name", ""), ("--name", "a,b"),
+                ("--name", "\u0141\u0105ka"), ("--name", "x" * 41), None):
+        # The last --name counts; None: no name at all.
+        r = program("field", "new", tmp / "bad.json", *(() if bad is None else ("--name", "Test site", *bad)))
+        bad = bad or ("no --name",)
         need(r.returncode == 2 and r.stderr.startswith("error: ") and not (tmp / "bad.json").exists(),
              f"{' '.join(bad)} was not refused")
 
@@ -474,6 +479,11 @@ def refused_scan(tmp):
         "an empty file": empty, "a picture": picture, "a missing file": tmp / "nowhere.csv",
         "no complete measurement": write_scan(tmp / "unfinished.csv", site_id, ["1,1,0,0,,", "1,1,1,1,-70,8.5"]),
     }
+    # Two sites that differ only in the name and the stations: a real recording of the other one.
+    second, _, _ = new_site(tmp, *SMALL_SITE, "--name", "Other", "--stations", "5,5", "15,5", "5,9", "15,9",
+                            name="second")
+    good("field", "simulate-scan", second, "--out", tmp / "second_scan.csv")
+    cases["a real scan of another site"] = tmp / "second_scan.csv"
     out, figures = tmp / "map.csv", tmp / "figures"
     out.write_text("old")
     messages = {}
@@ -523,6 +533,13 @@ def full_scan(tmp):
     text = good("field", "scan", site, tmp / "scan.csv", "--figures", tmp / "figures")
     need("441" in text, "the readable report does not give the number of points")
     need(is_png(tmp / "figures" / "rssi.png") and is_png(tmp / "figures" / "coverage.png"), "a picture is missing")
+    # Only point 1 of 441: the list of the missing ones is cut after 20.
+    start = (tmp / "scan.csv").read_text(encoding="ascii").splitlines()
+    first = [line for line in start if line.startswith(("#", "node,", "1,"))]
+    (tmp / "start.csv").write_text("\n".join(first) + "\n", encoding="ascii", newline="\n")
+    warnings = data("field", "scan", site, tmp / "start.csv")["warnings"]
+    need(any(", 20, 21 and 420 more" in w for w in warnings) and not any("22" in w for w in warnings),
+         f"missing nodes 2 to 441: {warnings}")
     # Pictures of an incomplete scan, one point only.
     small, _, small_id = new_site(tmp, *SMALL_SITE, name="small")
     good("field", "scan", small, write_scan(tmp / "one.csv", small_id, *full_node(5)), "--figures", tmp / "one")
@@ -540,7 +557,9 @@ def documented(tmp):
     path = ROOT / "docs" / "device-files.md"
     need(path.is_file(), "docs/device-files.md does not exist")
     text = path.read_text(encoding="utf-8")
-    site, lines, _ = new_site(tmp, *SMALL_SITE)
+    for word in ("line end", "cycle counter", "moved"):
+        need(word in " ".join(text.split()), f"the document does not say anything about: {word}")
+    site, lines, _ = new_site(tmp, "--name", "example", *SMALL_SITE)
     blocks = {name: re.findall(rf"^```csv {name}\n(.*?)^```", text, re.M | re.S) for name in ("plan", "scan")}
     need(all(len(b) == 1 for b in blocks.values()), "the document needs one block 'csv plan' and one 'csv scan'")
     need(blocks["plan"][0].splitlines() == lines, "the plan in the document is not the one the program writes")

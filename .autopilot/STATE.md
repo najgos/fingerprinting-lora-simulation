@@ -14,8 +14,8 @@ Lock: cse_01YBX8EenNXh2GxAu7rfpej2, since 2026-12-23 12:58
 Waiting for: none
 
 ## Now
-Plan review: 1 blocking finding (restart after a power cut) and the minor ones fixed. Check review round 1 fixed, round 2
-of 3 running, on the changes only. Next: commit "Project setup", ask the user to approve plan and contract.
+Plan review done and answered. Check review round 2: 1 blocking finding (site id too weak), fixed with a required site
+name; round 3 of 3 running on that change. Next: commit "Project setup", ask the user to approve plan and contract.
 
 ## Remember
 - The platform allows pushing only to claude/eager-bell-tli4ux, so there is no autopilot/... branch. A new session may
