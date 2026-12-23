@@ -4,24 +4,25 @@ Program folder: the repository root (cloud session)
 Branch: claude/eager-bell-tli4ux
 Push: yes
 Conversation language: Polish
-Phase: contract
-Stage: 3 closed; writing contract 4 (stage 4 / 4, the last)
-Iteration: 0 / 8
+Phase: loop
+Stage: 4 / 4 (the last), contract 4 approved
+Iteration: 1 / 8
 No progress: 0 / 2
 Passing: all of E0 to E3
-Running: none
+Running: builder, iteration 1
 Lock: cse_01YBX8EenNXh2GxAu7rfpej2, since 2026-12-23 22:42
-Waiting for: accept stage 3 and approve contract 4, walks drawn as in the tab Tracking
+Waiting for: none
 
 ## Now
-Contract 4 is written and reviewed (3 rounds; the last finding, a stale picture after a step, fixed with the line the reviewer tried; then
-"pictures fit the tab" added to E4.K5 by the manager, then the user's wish that the picture uses the room there is: panel hidden, larger plot, and that
-the walk looks as in the tab Tracking (site_highlight, "Walk: over time", walk_time.png); tried on the throwaway
-tab, not reviewed). It waits for the user's approval,
-together with the result of stage 3. Until then only `strays` and `wait`, no `check-contract`. After it: `contract --number 4`.
+Task 1. The checks of E4.K5 for the look of the pictures (after review round 3) had no review of their own: the iteration reviews judge them too.
 
 ## Tasks
-First tasks of stage 4: the entries of NOTES.md "Stage 3, stage review" and "first task of stage 4".
+- [ ] 1. module without user interface for "make the map" and "read the walk", `stop` and `progress` also in the virtual recordings; E4.K6; project
+      test that reads tests/old-data/stage-3
+- [ ] 2. pictures of a walk as in the tab Tracking, "over time", files of `field walk --figures`; picture "Site"; sizes for a canvas (E4.K5)
+- [ ] 3. the tab "Real site": site, plan, scan, map, routes, refresh walk, walk, virtual receiver, saving, Cancel (E4.K1 to E4.K5)
+- [ ] 4. README: "In the window", "In the field", screenshots, the sentence on large sites (E4.K7)
+- [ ] 5. cleanup: entries of NOTES.md about code still in use
 
 ## What failed
 
