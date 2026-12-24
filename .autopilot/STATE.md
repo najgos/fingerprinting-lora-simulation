@@ -10,7 +10,7 @@ Iteration: 0
 No progress: 0 / 2
 Passing: all of E0
 Running: none
-Lock: none
+Lock: cse_01YBX8EeGLkXehdB18gRbnXh, since 2026-12-24 21:54
 Waiting for: Approve stage 1 (contract 6)?
 
 ## Now
