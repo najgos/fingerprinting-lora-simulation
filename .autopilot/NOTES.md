@@ -16,3 +16,11 @@
 - stage 0, iteration 3 | a new name of at most 13 characters with a broken surrogate pair would arrive under its short name (from reading, not tried)
 - stage 0, review 3 | for the user's instructions: put files directly on the disk, those in folders are not taken over; a recording in a trash folder on the disk counts as not deleted
 - stage 0, review 3 | usb_disk.cpp opens the flash file again for each changed file of the same size (400 equal ones: 8 s here); once per missing recording would do
+- stage 0, iteration 4 | a large take-over holds back the computer's writes; how long the computer waits before it resets the device must be measured on the board (trial program, for the user to check)
+- stage 0, iteration 4 | 400 moved recordings of equal size take 14 s here (8 s before)
+- stage 0, iteration 4 | accepted: a recording moved into a folder, edited, renamed and with a changed first line is not recognised, so the original goes
+- stage 0, review 4 | a write between emptying the event queue and hold_writes(true) is taken over as the first piece of a new copy; check for new writes after holding
+- stage 0, review 4 | for E0.K7: tud_msc_read10/write10 of the Arduino core return 0 (= busy, endless retry) while media_present is false: hide_disk() waits for the running command or the callbacks return -1
+- stage 0, review 4 | for E0.K7: mount, suspend and resume come late through the event task of the core, write and eject directly from the USB task; use the TinyUSB hook for times
+- stage 0, review 4 | for the trial list: try Explorer "Eject" and the tray icon "Safely remove hardware"; it is not certain that the second sends the eject command
+- stage 0, review 4 | for the user's instructions: pull the cable only after "Saved"

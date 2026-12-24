@@ -25,7 +25,9 @@ target_include_directories(fatfs SYSTEM PUBLIC ${FATFS}/src ${FATFS}/diskio esp-
 add_executable(fwhost
     main.cpp
     littlefs_files.cpp
+    session_player.cpp
     simulated_flash.cpp
+    ${FIRMWARE}/common/disk_session.cpp
     ${FIRMWARE}/common/fat_volume.cpp
     ${FIRMWARE}/common/store.cpp
     ${FIRMWARE}/common/usb_disk.cpp)

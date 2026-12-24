@@ -10,6 +10,7 @@ namespace {
 
 const std::string TEMPORARY = ".new";  // a file being replaced, left over after a power cut
 constexpr size_t LONGEST_NAME = 255;   // of littlefs, in bytes
+constexpr uint32_t RECORDING_START_BYTES = 14;
 
 // So many blocks must be free before a new name is written: littlefs may need them to enlarge the folder. If it finds
 // none, its next write stops the program with a failed assertion (littlefs 2.11.3, `pcache->block == LFS_BLOCK_NULL`).
@@ -59,6 +60,17 @@ bool same_name(const std::string& a, const std::string& b) {
         if (ff_wtoupper(of_a) != ff_wtoupper(of_b)) return false;
     }
     return i == a.size() && k == b.size();
+}
+
+bool is_recording_name(const std::string& name) {
+    if (name.size() < 9) return false;
+    const std::string start = name.substr(0, 5), end = name.substr(name.size() - 4);
+    return (same_name(start, "scan-") || same_name(start, "walk-")) && same_name(end, ".csv");
+}
+
+bool is_recording_start(const void* data, uint32_t size) {
+    return size >= RECORDING_START_BYTES && (std::memcmp(data, "#lorasim-scan,", RECORDING_START_BYTES) == 0 ||
+                                             std::memcmp(data, "#lorasim-walk,", RECORDING_START_BYTES) == 0);
 }
 
 Writer::Writer(Store& store, std::unique_ptr<OpenFile> file, std::string replaces)
@@ -150,18 +162,15 @@ Status Store::remove(const std::string& name) {
 }
 
 Status Store::is_recording(const std::string& name, bool& answer) {
-    std::string start(5, ' '), end(4, ' ');
-    if (name.size() >= 9) start = name.substr(0, 5), end = name.substr(name.size() - 4);
-    answer = (same_name(start, "scan-") || same_name(start, "walk-")) && same_name(end, ".csv");
+    answer = is_recording_name(name);
     if (answer) return Status::ok;
 
     std::unique_ptr<OpenFile> file;
     const Status status = open(name, file);
     if (status != Status::ok) return status;
-    char line[14];
-    const int32_t size = file->read(line, sizeof line);
-    answer = size == sizeof line &&
-             (std::memcmp(line, "#lorasim-scan,", size) == 0 || std::memcmp(line, "#lorasim-walk,", size) == 0);
+    char start[RECORDING_START_BYTES];
+    const int32_t size = file->read(start, sizeof start);
+    answer = size > 0 && is_recording_start(start, size);
     return size < 0 ? Status::failed : Status::ok;
 }
 

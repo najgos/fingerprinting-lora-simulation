@@ -10,6 +10,10 @@ class Store;
 bool is_possible_name(const std::string& name);  // of a file of the user: Windows must be able to show it
 bool same_name(const std::string& a, const std::string& b);
 
+// A file is a recording if its name or its first bytes say so.
+bool is_recording_name(const std::string& name);
+bool is_recording_start(const void* data, uint32_t size);
+
 // Writes one file. After an error nothing more is written, and every further call returns that error.
 class Writer {
 public:

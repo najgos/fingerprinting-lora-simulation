@@ -44,6 +44,18 @@ uint32_t folder_bytes(const std::string& name, uint32_t size) {
     return 32 + name.size() + (size <= INLINE_BYTES ? size : 0);
 }
 
+bool can_be_taken_over(const DiskFile& file) {
+    return !file.in_folder && !file.is_short_name && is_possible_name(file.name);
+}
+
+bool is_recording(const DiskFile& file, const FatVolume& disk) {
+    if (is_recording_name(file.name)) return true;
+    if (file.size == 0) return false;
+    uint32_t cluster = file.cluster, size;
+    const uint8_t* start = disk.read(cluster, file.size, size);
+    return is_recording_start(start, size);
+}
+
 // What is to be done in the flash. Nothing is written before `carry_out`.
 class Changes {
 public:
@@ -64,7 +76,9 @@ private:
         uint32_t size;
     };
     Status add_file(const DiskFile& file, bool& unchanged);
-    Status add_missing(const FileInfo& info, bool lost_clusters);
+    // Looks for a recording that is not taken over and whose content is not in the flash.
+    Status find_unknown_recording(bool& found) const;
+    Status add_missing(const FileInfo& info, bool recordings_stay);
     Status compare(const FileInfo& info, const DiskFile& file, bool& same) const;
     bool fit(int32_t free_blocks) const;
     Status remove(const std::vector<std::string>& names);
@@ -88,20 +102,37 @@ Status Changes::find(const std::vector<DiskFile>& files, bool deletions, bool lo
     if (status == Status::ok) status = store_.free_blocks(free_blocks_);
     shown_.assign(stored_.size(), false);
     for (size_t i = 0; i < files.size() && status == Status::ok; i++) {
-        const std::string& name = files[i].name;
         bool unchanged = false;
-        if (!name.empty() && name[0] != '.') status = add_file(files[i], unchanged);
+        if (!files[i].in_folder && files[i].name[0] != '.') status = add_file(files[i], unchanged);
         if (!unchanged) changed_.push_back(files[i]);
     }
-    for (size_t i = 0; i < stored_.size() && status == Status::ok && deletions; i++) {
-        if (!shown_[i]) status = add_missing(stored_[i], lost_clusters);
+    if (status != Status::ok || !deletions) return status;
+    bool recordings_stay = lost_clusters;
+    if (!recordings_stay) status = find_unknown_recording(recordings_stay);
+    for (size_t i = 0; i < stored_.size() && status == Status::ok; i++) {
+        if (!shown_[i]) status = add_missing(stored_[i], recordings_stay);
     }
     return status;
 }
 
+Status Changes::find_unknown_recording(bool& found) const {
+    found = false;
+    for (size_t i = 0; i < changed_.size() && !found; i++) {
+        const DiskFile& file = changed_[i];
+        if (can_be_taken_over(file) || !is_recording(file, disk_)) continue;
+        bool known = false;
+        for (size_t k = 0; k < stored_.size() && !known; k++) {
+            const Status status = compare(stored_[k], file, known);
+            if (status != Status::ok) return status;
+        }
+        found = !known;
+    }
+    return Status::ok;
+}
+
 Status Changes::add_file(const DiskFile& file, bool& unchanged) {
     unchanged = false;
-    if (file.is_short_name || !is_possible_name(file.name)) {
+    if (!can_be_taken_over(file)) {
         kept_.push_back(file.name);
         for (char& c : kept_.back()) {
             if (static_cast<uint8_t>(c) < ' ') c = '?';  // it could be a line end
@@ -134,9 +165,9 @@ Status Changes::add_file(const DiskFile& file, bool& unchanged) {
 
 // A file that is gone from the disk was renamed, if a new or changed one has its content. Otherwise it was deleted. But
 // a recording goes only on clear evidence: it stays when its content is still in any file of the disk, also in a
-// folder, or when clusters that belong to no file show that the disk has lost some. Files the flash holds unchanged do
-// not count: the content is safe there.
-Status Changes::add_missing(const FileInfo& info, bool lost_clusters) {
+// folder, or when `recordings_stay`, because the disk may hold it unseen. Files the flash holds unchanged do not count:
+// the content is safe there.
+Status Changes::add_missing(const FileInfo& info, bool recordings_stay) {
     Status status = Status::ok;
     for (size_t i = 0; i < copied_.size(); i++) {
         bool same = false;
@@ -149,7 +180,7 @@ Status Changes::add_missing(const FileInfo& info, bool lost_clusters) {
             return Status::ok;
         }
     }
-    bool recording = false, stays = lost_clusters;
+    bool recording = false, stays = recordings_stay;
     status = store_.is_recording(info.name, recording);
     for (size_t i = 0; i < changed_.size() && status == Status::ok && recording && !stays; i++) {
         if (info.size > 0) status = compare(info, changed_[i], stays);  // an empty one has no content to lose

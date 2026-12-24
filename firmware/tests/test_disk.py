@@ -1,65 +1,9 @@
 """The USB disk: a FAT image from the files in the flash, and its changes taken back. mtools play the computer."""
 import itertools
 import re
-import subprocess
 
 import pytest
-
-SCAN = b"#lorasim-scan,1\n#site,32a93ba7\nnode,direction,station,seq,rssi_dbm,snr_db\n1,1,0,0,,\n"
-
-
-def tool(*args):
-    r = subprocess.run([str(a) for a in args], capture_output=True, timeout=60)
-    assert r.returncode == 0, (args, r)
-    return r.stdout
-
-
-class Disk:
-    def __init__(self, host, folder):
-        self.host, self.folder, self.image = host, folder, folder / "disk.img"
-
-    def export(self):
-        self.host.ok("disk-export", self.image)
-        tool("fsck.fat", "-n", self.image)
-        return self
-
-    def files(self):
-        names = [n[3:] for n in tool("mdir", "-b", "-i", self.image, "::/").decode().splitlines()]
-        return {n: tool("mtype", "-i", self.image, f"::/{n}") for n in names if n and not n.endswith("/")}
-
-    def write(self, name, data):
-        source = self.folder / "source.tmp"
-        source.write_bytes(data)
-        tool("mcopy", "-o", "-i", self.image, source, f"::/{name}")
-
-    def delete(self, name):
-        tool("mdel", "-i", self.image, f"::/{name}")
-
-    def rename(self, old, new):
-        tool("mren", "-i", self.image, f"::/{old}", f"::/{new}")
-
-    def take_over(self, how="--eject"):
-        """The names of the kept files."""
-        *kept, last = self.host.ok("disk-import", self.image, how).decode().splitlines()
-        assert last == "Saved" and all(line.startswith("kept ") for line in kept)
-        return [line.removeprefix("kept ") for line in kept]
-
-    def refused(self, message, how="--eject"):
-        before = self.host.flash.read_bytes()
-        said = self.host.refused("disk-import", self.image, how)
-        assert re.fullmatch(f"error: {message}.*\n", said), said
-        assert self.host.flash.read_bytes() == before, "a refused disk changed the flash"
-
-
-@pytest.fixture
-def disk(host, tmp_path):
-    return Disk(host, tmp_path)
-
-
-def fill(host, content):
-    for name, data in content.items():
-        host.ok("put", name, data=data)
-
+from conftest import SCAN, fill, tool
 
 # --- the disk --------------------------------------------------------------------------------------------------------
 
@@ -183,6 +127,65 @@ def test_a_recording_moved_into_a_folder_stays(host, disk):
     disk.delete("scan-002.csv")
     assert sorted(disk.take_over()) == ["scan-001.csv", "walk-001.csv"]
     assert host.files() == {name: content[name] for name in ("scan-001.csv", "walk-001.csv")}
+
+
+def move_to_folder(disk):
+    tool("mmd", "-i", disk.image, "::/garden")
+    tool("mmove", "-i", disk.image, "::/scan-001.csv", "::/garden")
+
+
+@pytest.mark.parametrize("saved_between", [False, True])
+@pytest.mark.parametrize("edited", [SCAN * 20 + b"a note\n", b"\xef\xbb\xbf" + SCAN, b""])
+@pytest.mark.parametrize("order", ["moved, edited", "edited, moved"])
+def test_a_recording_moved_into_a_folder_and_edited_stays(host, disk, order, edited, saved_between):
+    """The disk no longer holds its content, and the copy in the folder is not taken over."""
+    content = {"scan-001.csv": SCAN * 20, "scan-002.csv": SCAN * 2, "plan.csv": b"plan"}
+    fill(host, content)
+    disk.export()
+    steps = [lambda: move_to_folder(disk), lambda: disk.write("garden/scan-001.csv", edited)]
+    if order == "edited, moved":
+        steps = [lambda: disk.write("scan-001.csv", edited), lambda: move_to_folder(disk)]
+    steps[0]()
+    if saved_between:
+        disk.take_over("--unplug")
+        assert host.files() == content
+    steps[1]()
+    disk.delete("plan.csv")
+    assert disk.take_over() == ["scan-001.csv"]
+    assert host.files() == {"scan-001.csv": SCAN * 20, "scan-002.csv": SCAN * 2}
+
+
+@pytest.mark.parametrize("name", [
+    "garden/june/scan-of the whole garden.csv", "garden/june/by its first line.txt", ".hidden", "ą" * 127 + ".csv"])
+def test_an_unknown_recording_that_is_not_taken_over_holds_deletions_back(host, disk, name):
+    """It may be the edited copy of any missing one."""
+    content = {"scan-001.csv": SCAN * 20, "walk-001.csv": SCAN * 2}
+    fill(host, content)
+    disk.export()
+    tool("mmd", "-i", disk.image, "::/garden", "::/garden/june")
+    disk.write(name, b"edited" if "scan-" in name else SCAN * 5)
+    disk.delete("scan-001.csv")
+    disk.delete("walk-001.csv")
+    assert {"scan-001.csv", "walk-001.csv"} <= set(disk.take_over())
+    assert host.files() == content
+    disk.delete(name)
+    assert disk.take_over() == []
+    assert host.files() == {}
+
+
+def test_other_files_in_folders_do_not_hold_deletions_back(host, disk):
+    """Copies of what the flash has, files that are no recordings, and a recording changed in the root folder."""
+    fill(host, {"scan-001.csv": SCAN * 20, "scan-002.csv": SCAN * 2, "walk-001.csv": SCAN * 3})
+    disk.export()
+    tool("mmd", "-i", disk.image, "::/System Volume Information")
+    disk.write("System Volume Information/WPSettings.dat", b"x" * 12)
+    disk.write("System Volume Information/plan.csv", b"new plan")
+    disk.write("System Volume Information/scan-002.csv", SCAN * 2)
+    disk.write("._scan-001.csv", b"x" * 4096)  # beside every file copied on a Mac
+    disk.write("walk-001.csv", b"spoiled")
+    disk.delete("scan-001.csv")
+    assert disk.take_over() == ["walk-001.csv"]
+    assert host.files() == {"scan-002.csv": SCAN * 2, "walk-001.csv": SCAN * 3}
 
 
 def test_a_recording_renamed_to_a_hidden_file_stays(host, disk):

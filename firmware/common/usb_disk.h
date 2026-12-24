@@ -14,8 +14,9 @@ Status make_disk(Store& store, uint8_t* image, uint32_t size);
 //  - It is checked first: a damaged one (Status::damaged_disk) or one that does not fit changes nothing.
 //  - New files come over, and changed ones, except recordings: they stay as they are.
 //  - With `deletions`, files that are gone from the disk are removed. But a recording stays when its content is still
-//    in any file of the disk, also in a folder, or when clusters that belong to no file show that it has lost some.
-//    Files the flash already holds unchanged do not count: the content is safe there.
+//    in any file of the disk, also in a folder; files the flash already holds unchanged do not count: the content is
+//    safe there. And all stay when the disk may hold one unseen: clusters that belong to no file, or a recording that
+//    is not taken over (in a folder, hidden, under an impossible name) and whose content is not in the flash.
 //  - A renamed file is renamed in the flash too, not deleted and written again: a power cut in between would lose it.
 //  - `kept` gives the recordings that stay against the disk, and the new files whose names are impossible or too long.
 //  - Folders and files whose names begin with a dot are ignored.

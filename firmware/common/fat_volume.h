@@ -11,10 +11,12 @@
 constexpr uint32_t SECTOR_BYTES = 512;
 
 struct DiskFile {
-    std::string name;  // empty for a file that is not in the root folder
+    std::string name;
+    bool in_folder;  // not in the root folder
     uint32_t size;
     uint32_t cluster;            // the first one, 0 for an empty file
-    bool is_short_name = false;  // `name` is only the short one, like LONGNA~1.CSV: the long one has over 255 bytes
+    // `name` is only the short one, like LONGNA~1.CSV: the long one has over 255 bytes. Not told for one in a folder.
+    bool is_short_name = false;
 };
 
 // Only one at a time, and nobody else may change the image while it exists.
@@ -31,9 +33,9 @@ public:
     bool format(uint32_t clusters, uint32_t entries);
     FRESULT create(const std::string& name, FIL& file);
 
-    // Checks the whole volume and gives the files of the root folder and the filled ones of all other folders. False if
-    // it is damaged: a wrong boot sector, a file whose clusters do not agree with its size, clusters that belong to two
-    // files, or more than 1024 files in the root folder. The image may hold any bytes.
+    // Checks the whole volume and gives the files of all folders, those of the root folder first. False if it is
+    // damaged: a wrong boot sector, a file whose clusters do not agree with its size, clusters that belong to two
+    // files, or more than 1024 files that are in the root folder or empty. The image may hold any bytes.
     // `lost_clusters` tells whether there are clusters that belong to no file.
     bool read_files(std::vector<DiskFile>& files, bool& lost_clusters);
 
@@ -48,10 +50,11 @@ private:
     bool take_chain(uint32_t first, uint32_t& count);
     bool check_entries(const uint8_t* entries, uint32_t count, bool in_root, std::vector<DiskFile>& files, bool& last);
     bool check_folder(uint32_t cluster, std::vector<DiskFile>& files);
-    bool read_names(std::vector<DiskFile>& files, size_t in_root);
+    bool read_names(uint32_t folder, std::vector<DiskFile>& files, size_t& count);
 
     const uint8_t* image_ = nullptr;
     std::unique_ptr<FATFS> fat_;
     std::vector<bool> taken_;        // the clusters that belong to a file or folder
-    std::vector<uint16_t> folders_;  // the first clusters of all folders found so far
+    std::vector<uint16_t> folders_;  // the first clusters of all folders found so far, 0 for the root folder
+    size_t limited_files_ = 0;       // found so far in the root folder or empty
 };

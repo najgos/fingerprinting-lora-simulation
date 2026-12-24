@@ -1,0 +1,68 @@
+// When the USB disk appears, when its changes are taken over into the flash, and when it goes.
+//  - It appears when a computer has set the device up, but never during a measurement: then at its end, or when the
+//    computer wakes up after it.
+//  - 5 s after the computer has last written, the changes are taken over without deletions. The disk stays visible.
+//  - After an eject they are taken over with deletions. The disk stays away until a computer sets the device up anew.
+//  - A pulled cable and a sleeping computer look alike: the USB bus sleeps. After 3 s of it the device leaves the bus,
+//    takes the changes over without deletions and joins the bus again, for the computer to set it up anew.
+//  - A shorter sleep changes nothing, also when the device is set up anew after it: like any USB disk that is pulled
+//    out and plugged in again, it still holds what was written to it.
+#pragma once
+
+#include "store.h"
+
+// What the session needs from the USB driver and the display.
+class DiskDriver {
+public:
+    virtual ~DiskDriver() = default;
+    virtual void show_disk() = 0;  // from now on the computer reads and writes the image
+    virtual void hide_disk() = 0;  // when it returns, the computer no longer does
+    // While held, the writes of the computer wait. When hold_writes(true) returns, none is under way.
+    virtual void hold_writes(bool held) = 0;
+    virtual void leave_bus() = 0;
+    virtual void join_bus() = 0;
+
+    // The changes are in the flash. `kept` as from `take_over`.
+    virtual void saved(const std::vector<std::string>& kept) = 0;
+    // The changes could not be taken over, or, when the disk should appear, it could not be made. The next write, eject
+    // or setting up of the device tries again.
+    virtual void failed(Status status) = 0;
+};
+
+// Gets every event together with the time when it happened, in milliseconds that may overflow, in the order of the
+// events. They must not come from an interrupt or another task: a call can take as long as writing the whole flash.
+class DiskSession {
+public:
+    // The driver shows the disk of `size` bytes at `image`, which the computer changes directly.
+    DiskSession(Store& store, DiskDriver& driver, uint8_t* image, uint32_t size)
+        : store_(store), driver_(driver), image_(image), size_(size) {}
+
+    void run(uint32_t now);  // to be called often, after the events that happened before `now`
+
+    void connected(uint32_t now);  // the computer has set the device up
+    void written(uint32_t now);    // the computer has changed the image
+    void ejected(uint32_t now);
+    void suspended(uint32_t now);  // the bus begins to sleep
+    void resumed(uint32_t now);
+
+    bool start_measurement(uint32_t now);  // false while the disk is visible: no measurement may start
+    void finish_measurement(uint32_t now);
+
+private:
+    void show_if_possible();
+    void hide();
+    void save(bool deletions);
+
+    Store& store_;
+    DiskDriver& driver_;
+    uint8_t* image_;
+    uint32_t size_;
+
+    bool wanted_ = false;     // a computer has set the device up, and neither ejected the disk nor gone since
+    bool asleep_ = false;     // the bus
+    bool measuring_ = false;
+    bool visible_ = false;    // only when wanted and not measuring
+    bool save_waits_ = false;
+    uint32_t save_at_ = 0;    // when `save_waits_`
+    uint32_t leave_at_ = 0;   // when asleep
+};

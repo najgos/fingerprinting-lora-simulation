@@ -10,6 +10,7 @@
 #include <vector>
 
 #include "littlefs_files.h"
+#include "session_player.h"
 #include "store.h"
 #include "usb_disk.h"
 
@@ -103,10 +104,12 @@ int disk_import(Store& store, const std::string& path, bool deletions) {
     return 0;
 }
 
-bool parse_number(const std::string& text, uint32_t& number) {
-    if (text.empty() || text.size() > 9 || text.find_first_not_of("0123456789") != std::string::npos) return false;
-    number = std::stoul(text);
-    return true;
+int disk_session(Store& store, uint32_t flash_size) {
+    std::vector<SessionEvent> events;
+    std::string error;
+    if (!read_events(std::cin, flash_size + DISK_EXTRA_BYTES, events, error)) return refuse(error);
+    play_session(store, flash_size + DISK_EXTRA_BYTES, events);
+    return 0;
 }
 
 int format(SimulatedFlash& flash, const std::string& size_text) {
@@ -126,6 +129,7 @@ int run_on_files(SimulatedFlash& flash, const std::vector<std::string>& args) {
     Store store(files);
     const std::string& command = args[0];
     if (command == "list") return finish(list(store), store, "");
+    if (command == "disk-session") return disk_session(store, flash.size());
     const std::string& name = args[2];
     if (command == "get") return finish(get(store, name), store, name);
     if (command == "put") return finish(put(store, name), store, name);
@@ -137,7 +141,7 @@ int run_on_files(SimulatedFlash& flash, const std::vector<std::string>& args) {
 // Whether the command exists and has the right number of arguments.
 bool is_complete(const std::vector<std::string>& args) {
     if (args.empty()) return false;
-    if (args[0] == "list") return args.size() == 2;
+    if (args[0] == "list" || args[0] == "disk-session") return args.size() == 2;
     if (args[0] == "disk-import") return args.size() == 4 && (args[3] == "--eject" || args[3] == "--unplug");
     for (const char* command : {"format", "put", "get", "append", "disk-export"}) {
         if (args[0] == command) return args.size() == 3;
@@ -164,7 +168,8 @@ int main(int count, char** values) {
     }
     if (!is_complete(args)) {
         return refuse("usage: fwhost [--cut N] [--count] format FLASH SIZE | list FLASH | (put|get|append) FLASH NAME"
-                      " | disk-export FLASH IMAGE | disk-import FLASH IMAGE (--eject|--unplug)");
+                      " | disk-export FLASH IMAGE | disk-import FLASH IMAGE (--eject|--unplug)"
+                      " | disk-session FLASH");
     }
 
     SimulatedFlash flash(args[1], cut_at);
