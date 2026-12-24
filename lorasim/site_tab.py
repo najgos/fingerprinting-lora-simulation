@@ -42,7 +42,7 @@ from lorasim import field_steps as steps
 from lorasim import site_figures
 from lorasim.device_map import DeviceMap, outdated_warnings
 from lorasim.export import save_map_csv, save_walk_csv
-from lorasim.options import parse_station
+from lorasim.options import parse_checkpoint
 from lorasim.outputs import check_output, check_output_file, refuse_existing, write_output, write_whole
 from lorasim.recordings import Scan
 from lorasim.reports import (
@@ -836,4 +836,4 @@ def _read_points(text):
     text = re.sub(r"\s*,\s*", ",", re.sub(r"[();]", " ", text).strip())
     if not text:
         raise ValueError("no checkpoints yet: type them as x,y in m with spaces between them, for example 5,5 55,5")
-    return [parse_station(part, "a checkpoint") for part in text.split()]
+    return [parse_checkpoint(part) for part in text.split()]

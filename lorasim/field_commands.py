@@ -32,7 +32,7 @@ from lorasim._checks import check_count
 from lorasim.arguments import UsageError, add_setting_options, argument_type, evaluate_settings, given_settings
 from lorasim.device_map import outdated_warnings
 from lorasim.export import save_live_csv, save_map_csv, save_walk_csv
-from lorasim.options import parse_count, parse_number, parse_station
+from lorasim.options import parse_checkpoint, parse_count, parse_number
 from lorasim.outputs import (
     EXISTING_FILE,
     EXISTING_FILES,
@@ -334,7 +334,7 @@ def _run_simulate_live(args):
 
 
 def _parse_point(text):
-    return parse_station(text, "a checkpoint")
+    return parse_checkpoint(text)
 
 
 def _progress():

@@ -64,12 +64,20 @@ def parse_payload(text):
     return value
 
 
-def parse_station(text, what="a station"):
-    """One position ``"x,y"`` in m, ``what`` in a message, as a tuple of two floats."""
+def parse_station(text):
+    """The position ``"x,y"`` of a station in m, as a tuple of two floats."""
     parts = text.split(",")
     if len(parts) != 2:
-        raise ValueError(f"{what} must be X,Y in m, got {text!r}")
+        raise ValueError(f"a station must be X,Y in m, got {text!r}")
     return parse_number(parts[0]), parse_number(parts[1])
+
+
+def parse_checkpoint(text):
+    """The position ``"x,y"`` of a checkpoint in m, as a tuple of two floats."""
+    try:
+        return parse_station(text)
+    except ValueError as exc:
+        raise ValueError(f"a checkpoint {str(exc).removeprefix('a station ')}") from None
 
 
 def parse_k_factor(text):

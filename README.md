@@ -226,7 +226,7 @@ Before you start, choose the preset **Realistic** at the top of the panel on the
 
 10. Type these checkpoints: `5,5 55,5 55,20 5,20 5,35 55,35 5,5`. Each is x,y in metres, with spaces between them. Then press **Save route...**
 
-    ![The tab Real site with the site, the refresh route and the route](docs/screenshots/stage-4/tab-site.png)
+    ![The tab Real site with the site, the refresh route and the route](docs/screenshots/real-site/tab-site.png)
 
 11. Press **Record virtual walk...**, then **Read walk...** and choose the file `virtual-walk.csv`. The report gives a mean error of 4.9 m for the live route and 4.1 m for the corrected one. On another computer the last digits may differ.
 12. Look at the pictures: the list **Show** above the picture has all of them. **Save pictures...** writes them all into a folder. **Save routes as CSV...** writes the positions for a spreadsheet.
@@ -267,7 +267,7 @@ A refresh walk that you have read corrects every map you make after it. **Forget
 
 This is a scan whose last hundred lines are missing. The report names the nodes to measure again:
 
-![The tab Real site with a scan that is not complete](docs/screenshots/stage-4/tab-scan.png)
+![The tab Real site with a scan that is not complete](docs/screenshots/real-site/tab-scan.png)
 
 #### The report, and how to read the error
 
@@ -281,7 +281,7 @@ After a walk the report compares three routes:
 
 The **error** is the distance to the known route at the same moment. The **mean error** is the average. The **90th percentile** is the bound that 9 of 10 positions stay below. The first minute does not count, because the receiver is still finding you. Where the known route is missing, nothing is compared. A late or forgotten press makes the known route wrong, and the error looks larger than it is.
 
-![The tab Real site with a walk that was read](docs/screenshots/stage-4/tab-walk.png)
+![The tab Real site with a walk that was read](docs/screenshots/real-site/tab-walk.png)
 
 What to expect: these are the mean errors in 12 simulated sites of 100 m x 100 m with a node every 10 m and two walks of about 10 minutes on each.
 

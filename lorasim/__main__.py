@@ -68,7 +68,6 @@ _number = argument_type(parse_number)
 _integer = argument_type(parse_count)
 _payload = argument_type(parse_payload)
 
-_check_output_file = check_output_file  # not used here: the tests of commit a7eb699 import this name
 
 
 def _positive(text):

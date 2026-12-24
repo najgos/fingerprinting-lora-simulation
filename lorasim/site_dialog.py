@@ -23,6 +23,7 @@ from lorasim.widgets import LABELS, CountBox, choice_texts, default_text, make_i
 # As in the panel of the simulator, but among the heights above ground here "Height" alone could be one of those.
 SITE_LABELS = {**LABELS, "width_m": "Area width (m)", "height_m": "Area height (m)"}
 SITE_ROWS = {name: dataclasses.replace(OPTIONS_BY_FIELD[name], label=SITE_LABELS[name]) for name in SITE_FIELDS}
+NOT_KNOWN = "Nodes and measuring time: not known yet."
 
 
 class SiteDialog(QDialog):
@@ -146,7 +147,7 @@ class SiteDialog(QDialog):
         try:
             site = self._read("site")  # the name does not matter here
         except ValueError as exc:
-            self._summary.setText(f"Nodes and measuring time: not known yet. {_sentence(exc)}")
+            self._summary.setText(f"{NOT_KNOWN} {_sentence(exc)}")
             return
         self._summary.setText(f"{len(site.nodes)} nodes; measuring takes {duration_text(site.measuring_time_s)}, "
                               "without walking and turning.")
@@ -155,6 +156,8 @@ class SiteDialog(QDialog):
         try:
             self.site = self._read(self._name_input.text())
         except ValueError as exc:
+            if _sentence(exc) in self._summary.text():
+                self._summary.setText(NOT_KNOWN)  # the reason moves to the error line
             self._error.setText(_sentence(exc))
             return
         self.accept()

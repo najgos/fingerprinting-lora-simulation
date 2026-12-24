@@ -216,7 +216,8 @@ def test_refused_steps_keep_everything(tab, recorded, tmp_path):
 
 
 @pytest.mark.parametrize("text, reason", [("", "no checkpoints yet"), ("5,5", ""), ("5,5 x", "a checkpoint"),
-                                          ("5,5 500,5", "")])
+                                          ("5,5 500,5", ""),
+                                          ("5,5 nan,5", "a checkpoint must be a finite number, got 'nan'")])
 def test_a_wrong_route_is_refused_before_a_file_is_asked_for(tab, recorded, text, reason):
     tab.up_to(recorded, "site")
     tab.asked.clear()
@@ -437,6 +438,7 @@ def test_the_dialog_of_a_new_site(tab, tmp_path):
         part(dialog, "site_stations").setText("1,1")
         dialog.findChild(QPushButton, "site_create").click()
         assert dialog.isVisible() and part(dialog, "site_error").text().startswith("Stations")
+        assert part(dialog, "site_summary").text().endswith("not known yet.")  # the reason does not stand twice
 
     in_dialog(tab, wrong)
     assert tab.views == [] and tab.status == "Ready."

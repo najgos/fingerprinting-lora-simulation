@@ -4,14 +4,14 @@ Program folder: the repository root (cloud session)
 Branch: claude/eager-bell-tli4ux
 Push: yes
 Conversation language: Polish
-Phase: closing
+Phase: finished
 Stage: 4 / 4 (the last), contract 4 approved
 Iteration: 8 / 8
 No progress: 0 / 2
 Passing: all of E0 to E4
 Running: none
 Lock: cse_01YBX8EenNXh2GxAu7rfpej2, since 2026-12-24 10:35
-Waiting for: Does the user accept the result of the project?
+Waiting for: none
 
 ## Now
 Stage 4 closed: 32/32, stage review OK. The user has the final report and decides whether to accept. After acceptance: the small corrections below,
