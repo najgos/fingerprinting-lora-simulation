@@ -14,7 +14,7 @@ Lock: cse_01YBX8EeGLkXehdB18gRbnXh, since 2026-12-24 15:58
 Waiting for: none
 
 ## Now
-Closing stage 0: old data made, all 7 criteria pass (full check, runs 51664844103 and 51664844173 of c99e04676). Next: result of the stage review; then "Stage 0 closed", contract of stage 1 (contract 6), and show both to the user together with the link to the image and the trial list.
+Closing stage 0: old data made, all 7 criteria pass (full check, runs 51664844103 and 51664844173 of c99e04676). Next: result of the stage review; then "Stage 0 closed", contract of stage 1 (contract 6), and show both to the user. The user has no devices yet: trials on the board are postponed, not a condition for going on (NOTES.md).
 - No branch but this one may be pushed. Agents are agreed to by the user. Slow commands: run independent ones at the same time.
 
 ## Tasks
