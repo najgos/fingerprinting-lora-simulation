@@ -6,15 +6,15 @@ Push: yes
 Conversation language: Polish
 Phase: loop
 Stage: 0 / 5, contract 5 approved (1 to 4 belong to the earlier project)
-Iteration: 6 / 12
+Iteration: 7 / 12
 No progress: 0 / 2
 Passing: E0.K1, E0.K2, E0.K3, E0.K4, E0.K5, E0.K6
-Running: none
+Running: builder, iteration 7, BLOCKING and minor findings of review 6
 Lock: cse_01YBX8EeGLkXehdB18gRbnXh, since 2026-12-24 15:58
 Waiting for: none
 
 ## Now
-Iteration 6 done (BLOCKING of review 5 fixed, trial image built; review FIX with 1 blocking in the README). Next: look at the first run of firmware.yml (E0.K7), then iteration 7: that, the BLOCKING task and the minor findings of review 6.
+Iteration 7: BLOCKING and minor findings of review 6. The first run of firmware.yml (51656535442) succeeded.
 - No branch but this one may be pushed. Agents are agreed to by the user. Slow commands: run independent ones at the same time.
 
 ## Tasks
