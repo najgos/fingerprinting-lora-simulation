@@ -9,12 +9,12 @@ Stage: 0 / 5, contract 5 approved (1 to 4 belong to the earlier project)
 Iteration: 9 / 12
 No progress: 0 / 2
 Passing: E0.K1, E0.K2, E0.K3, E0.K4, E0.K5, E0.K6, E0.K7
-Running: builder, closing stage 0: old data and the test of review 9
+Running: reviewer, stage mode, closing stage 0
 Lock: cse_01YBX8EeGLkXehdB18gRbnXh, since 2026-12-24 15:58
 Waiting for: none
 
 ## Now
-Iteration 9 done, all tasks done, both runs of b7702737f succeeded. Closing stage 0: builder makes old data and the missing test of review 9; then commit, full check, review of the stage, "Stage 0 closed".
+Closing stage 0: old data made, all 7 criteria pass (full check, runs 51664844103 and 51664844173 of c99e04676). Next: result of the stage review; then "Stage 0 closed", contract of stage 1 (contract 6), and show both to the user together with the link to the image and the trial list.
 - No branch but this one may be pushed. Agents are agreed to by the user. Slow commands: run independent ones at the same time.
 
 ## Tasks
