@@ -156,6 +156,75 @@ def test_a_renamed_recording_is_never_missing(host, disk):
     assert cut > 1 and host.files() == {"garden in june.csv": SCAN * 200, "map.bin": b"m" * 2000}
 
 
+def test_a_renamed_and_edited_recording_is_never_missing(host, disk):
+    original, edited = SCAN * 200, SCAN * 200 + b"a note\n"
+    fill(host, {"scan-001.csv": original, "map.bin": b"m" * 2000})
+    disk.export()
+    disk.delete("scan-001.csv")
+    disk.write("garden.csv", edited)
+    start = host.flash.read_bytes()
+    count = host.operations("disk-import", disk.image, "--eject")
+    for cut in range(1, count + 1):
+        host.flash.write_bytes(start)
+        assert host.run("disk-import", disk.image, "--eject", options=["--cut", cut]).returncode == 3
+        found = host.files()
+        assert found.get("scan-001.csv") == original or found.get("garden.csv") == edited, f"cut {cut}"
+        assert disk.take_over() == []
+        assert host.files() == {"garden.csv": edited, "map.bin": b"m" * 2000}, f"cut {cut}"
+
+
+def test_a_recording_moved_into_a_folder_stays(host, disk):
+    content = {"scan-001.csv": SCAN * 20, "walk-001.csv": SCAN * 31, "scan-002.csv": SCAN * 2, "plan.csv": b"plan"}
+    fill(host, content)
+    disk.export()
+    tool("mmd", "-i", disk.image, "::/garden", "::/garden/june")
+    tool("mmove", "-i", disk.image, "::/scan-001.csv", "::/plan.csv", "::/garden")
+    tool("mmove", "-i", disk.image, "::/walk-001.csv", "::/garden/june")
+    disk.delete("scan-002.csv")
+    assert sorted(disk.take_over()) == ["scan-001.csv", "walk-001.csv"]
+    assert host.files() == {name: content[name] for name in ("scan-001.csv", "walk-001.csv")}
+
+
+def test_a_recording_renamed_to_a_hidden_file_stays(host, disk):
+    fill(host, {"scan-001.csv": SCAN})
+    disk.export()
+    disk.rename("scan-001.csv", ".scan")
+    assert disk.take_over() == ["scan-001.csv"]
+    assert host.files() == {"scan-001.csv": SCAN}
+
+
+def test_a_recording_renamed_in_two_steps_leaves_its_old_name(host, disk):
+    """The device saves 5 s after renaming, without deletions, and once more after the eject."""
+    fill(host, {"scan-001.csv": SCAN * 20, "plan.csv": b"plan"})
+    disk.export()
+    disk.rename("scan-001.csv", "garden.csv")
+    assert disk.take_over("--unplug") == []
+    assert host.files() == {"scan-001.csv": SCAN * 20, "garden.csv": SCAN * 20, "plan.csv": b"plan"}
+    assert disk.take_over() == []
+    assert host.files() == {"garden.csv": SCAN * 20, "plan.csv": b"plan"}
+
+
+def test_duplicate_recordings_can_be_deleted(host, disk):
+    fill(host, {"scan-001.csv": SCAN, "copy.csv": SCAN, "scan-002.csv": SCAN * 2})
+    disk.export()
+    disk.delete("scan-001.csv")
+    start = host.flash.read_bytes()
+    assert disk.take_over() == []
+    assert host.files() == {"copy.csv": SCAN, "scan-002.csv": SCAN * 2}
+    disk.delete("copy.csv")
+    host.flash.write_bytes(start)  # both at once
+    assert disk.take_over() == []
+    assert host.files() == {"scan-002.csv": SCAN * 2}
+
+
+def test_a_formatted_disk_deletes_everything(host, disk):
+    fill(host, {"scan-001.csv": SCAN * 20, "plan.csv": b"plan"})
+    disk.export()
+    tool("mformat", "-i", disk.image, "::")
+    assert disk.take_over() == []
+    assert host.files() == {}
+
+
 def test_a_recording_renamed_to_a_kept_one_stays(host, disk):
     content = {"scan-001.csv": SCAN, "scan-002.csv": SCAN * 2}
     fill(host, content)
@@ -227,19 +296,74 @@ def test_wrong_entries_of_the_folder(changed):
                 entry[:28] + bytes(4),             # empty, but with clusters
                 entry[:26] + bytes(2) + entry[28:],
                 b"B" + entry[1:],                  # a second b.bin
-                b"\x01" + entry[1:],               # no character of a name
                 entry[:11] + b"\x18" + entry[12:]):
         changed.damage(changed.root, bad)
         changed.refused("the disk is damaged")
         changed.refused("the disk is damaged", "--unplug")
 
 
-def test_a_lost_folder_deletes_nothing(changed, host):
+def test_a_lost_folder_deletes_no_recording(host, disk):
     """The disk looks empty, but its table still knows the clusters of the files."""
-    changed.damage(changed.root, bytes(512))
-    changed.refused("the disk is damaged")
-    changed.take_over("--unplug")  # nothing new, and deletions do not count
-    assert set(host.files()) == {"a.bin", "b.bin", "c.bin"}
+    content = {"scan-001.csv": SCAN, "walk-001.csv": SCAN * 9}
+    fill(host, content)
+    disk.export()
+    image = bytearray(disk.image.read_bytes())
+    root = image.index(b"SCAN-001CSV")
+    image[root:root + 512] = bytes(512)
+    disk.image.write_bytes(image)
+    assert disk.take_over("--unplug") == []
+    assert sorted(disk.take_over()) == ["scan-001.csv", "walk-001.csv"]
+    assert host.files() == content
+
+
+def test_lost_clusters_do_not_hold_other_changes_back(host, disk):
+    fill(host, {"scan-001.csv": SCAN, "scan-002.csv": SCAN * 2, "plan.csv": b"old", "map.bin": b"m"})
+    disk.export()
+    disk.write("lost.bin", b"l" * 2000)
+    image = disk.image.read_bytes()
+    assert image.count(b"LOST    BIN") == 1
+    disk.image.write_bytes(image.replace(b"LOST    BIN", b"\xe5OST    BIN"))  # only its entry is marked as deleted
+    disk.write("new.txt", b"new")
+    disk.write("plan.csv", b"new plan")
+    disk.delete("map.bin")
+    disk.delete("scan-001.csv")
+    disk.rename("scan-002.csv", "garden.csv")
+    assert disk.take_over() == ["scan-001.csv"]
+    assert host.files() == {"scan-001.csv": SCAN, "garden.csv": SCAN * 2, "plan.csv": b"new plan", "new.txt": b"new"}
+
+
+@pytest.mark.parametrize("name, reported", [
+    ("a\x7f.txt", r"a\x7f\.txt"),
+    ("ą" * 127 + ".csv", r".{1,8}\.CSV"),  # 258 bytes: only the short name can be read
+    ("日" * 86, r".{1,12}"),
+])
+def test_only_the_file_with_an_impossible_name_is_left_out(host, disk, name, reported):
+    fill(host, {"scan-001.csv": SCAN, "scan-002.csv": SCAN * 2})
+    disk.export()
+    disk.write("new.txt", b"new")
+    disk.write(name, SCAN)
+    for how in ("--unplug", "--eject"):
+        kept, = disk.take_over(how)
+        assert re.fullmatch(reported, kept)
+        assert host.files() == {"scan-001.csv": SCAN, "scan-002.csv": SCAN * 2, "new.txt": b"new"}
+    disk.delete("scan-001.csv")  # its content is only under the impossible name now, as after renaming
+    assert len(disk.take_over()) == 2
+    assert host.files() == {"scan-001.csv": SCAN, "scan-002.csv": SCAN * 2, "new.txt": b"new"}
+
+
+def test_a_long_name_of_255_bytes_is_no_impossible_one(host, disk):
+    disk.export()
+    names = ["ą" * 125 + ".csv", "x" * 255, "a name.txt", "Mixed Case.t"]
+    for name in names:
+        disk.write(name, name.encode())
+    assert disk.take_over() == []
+    assert host.files() == {name: name.encode() for name in names}
+
+
+def test_a_control_character_in_a_name_is_not_printed(changed, host):
+    changed.damage(changed.root, b"\n")
+    assert changed.take_over() == ["?.bin"]
+    assert set(host.files()) == {"b.bin", "c.bin", "new.bin"}
 
 
 def test_a_folder_that_contains_itself(changed):
@@ -287,6 +411,30 @@ def test_what_does_not_fit_changes_nothing(host, disk):
     disk.write("map.bin", b"n" * 20_000)
     disk.take_over()
     assert host.files() == {**content, "a.bin": b"a" * 1000, "map.bin": b"n" * 20_000}
+
+
+def test_what_does_not_fit_because_the_folder_grows_changes_nothing(host, disk):
+    """Small files lie in the blocks of the folder. Here two new ones each make a full pair of blocks divide."""
+    content = {f"{i:02} file": b"%02d" % i * 225 for i in range(9)}
+    new = {"00a": b"a" * 400, "07a": b"b" * 400, "zz": b"z" * 4088}
+    disk.export()
+    for name, data in content.items():
+        disk.write(name, data)
+    disk.take_over()
+    small_files = host.flash.read_bytes()
+    free = int(re.search(r"(\d+) bytes are free", host.refused("put", "map.bin", data=bytes(131_072)))[1]) // 4096
+    results = set()
+    for left in range(1, 12):
+        host.flash.write_bytes(small_files)
+        rest = {**content, "map.bin": b"m" * 4088 * (free - left)}
+        host.ok("put", "map.bin", data=rest["map.bin"])
+        disk.export()
+        for name, data in new.items():
+            disk.write(name, data)
+        code = host.run("disk-import", disk.image, "--eject").returncode
+        assert host.files() == (rest if code else {**rest, **new}), f"{left} blocks left"
+        results.add(code)
+    assert results == {0, 1}
 
 
 def test_deletions_make_room(host, disk):

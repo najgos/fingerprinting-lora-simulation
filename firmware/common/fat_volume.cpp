@@ -16,6 +16,8 @@ constexpr size_t MOST_FILES = 1024;        // a damaged disk could show 65535
 
 constexpr uint8_t VOLUME_LABEL = 0x08;
 constexpr uint8_t LONG_NAME = 0x0F;  // the attributes of an entry that holds a part of a long name
+constexpr uint32_t NO_LONG_NAME = 0xFFFFFFFF;
+constexpr size_t LONGEST_SHORT_NAME = 12;
 
 // The image FatFs works on: its functions for the drive know only the number of the drive.
 uint8_t* writable = nullptr;
@@ -100,7 +102,7 @@ FRESULT FatVolume::create(const std::string& name, FIL& file) {
     return f_open(&file, (ROOT + name).c_str(), FA_WRITE | FA_CREATE_NEW);
 }
 
-bool FatVolume::read_files(bool allow_lost_clusters, std::vector<DiskFile>& files) {
+bool FatVolume::read_files(std::vector<DiskFile>& files, bool& lost_clusters) {
     files.clear();
     // FatFs checks the boot sector, but not whether the volume ends inside the image.
     if (f_mount(fat_.get(), ROOT.c_str(), 1) != FR_OK) return false;
@@ -112,14 +114,16 @@ bool FatVolume::read_files(bool allow_lost_clusters, std::vector<DiskFile>& file
     taken_.assign(fat_->n_fatent, false);
     folders_.clear();
     bool last = false;
-    if (!check_entries(image_ + fat_->dirbase * SECTOR_BYTES, fat_->n_rootdir, &files, last)) return false;
+    if (!check_entries(image_ + fat_->dirbase * SECTOR_BYTES, fat_->n_rootdir, true, files, last)) return false;
+    const size_t in_root = files.size();
     for (size_t i = 0; i < folders_.size(); i++) {  // the list grows meanwhile
-        if (!check_folder(folders_[i])) return false;
+        if (!check_folder(folders_[i], files)) return false;
     }
-    for (uint32_t cluster = 2; cluster < fat_->n_fatent && !allow_lost_clusters; cluster++) {
-        if (next(cluster) != 0 && !taken_[cluster]) return false;
+    lost_clusters = false;
+    for (uint32_t cluster = 2; cluster < fat_->n_fatent; cluster++) {
+        if (next(cluster) != 0 && !taken_[cluster]) lost_clusters = true;
     }
-    return read_names(files);
+    return read_names(files, in_root);
 }
 
 const uint8_t* FatVolume::read(uint32_t& cluster, uint32_t left, uint32_t& size) const {
@@ -162,9 +166,10 @@ bool FatVolume::take_chain(uint32_t first, uint32_t& count) {
     return count > 0;
 }
 
-// Checks the entries of a folder, or of a part of it, and adds its files to `files`, without names. It skips the same
-// entries as FatFs: deleted ones, "." and "..", parts of long names and the volume label.
-bool FatVolume::check_entries(const uint8_t* entries, uint32_t count, std::vector<DiskFile>* files, bool& last) {
+// Checks the entries of a folder, or of a part of it, and adds its files to `files`, still without names. It skips the
+// same entries as FatFs: deleted ones, "." and "..", parts of long names and the volume label.
+bool FatVolume::check_entries(const uint8_t* entries, uint32_t count, bool in_root, std::vector<DiskFile>& files,
+                              bool& last) {
     for (const uint8_t* entry = entries; entry < entries + count * ENTRY_BYTES; entry += ENTRY_BYTES) {
         const uint8_t attributes = entry[11] & 0x3F;
         last = entry[0] == 0;
@@ -182,31 +187,35 @@ bool FatVolume::check_entries(const uint8_t* entries, uint32_t count, std::vecto
         }
         if (first != 0 && !take_chain(first, clusters)) return false;
         if (clusters != size / cluster_bytes() + (size % cluster_bytes() != 0)) return false;
-        if (files) {
-            if (files->size() == MOST_FILES) return false;
-            files->push_back({"", size, first});
-        }
+        if (in_root && files.size() == MOST_FILES) return false;
+        if (in_root || size > 0) files.push_back({"", size, first});  // so there are not more of them than clusters
     }
     return true;
 }
 
-bool FatVolume::check_folder(uint32_t cluster) {
+bool FatVolume::check_folder(uint32_t cluster, std::vector<DiskFile>& files) {
     for (bool last = false; !last && !is_end(cluster); cluster = next(cluster)) {
-        if (!check_entries(content(cluster), cluster_bytes() / ENTRY_BYTES, nullptr, last)) return false;
+        if (!check_entries(content(cluster), cluster_bytes() / ENTRY_BYTES, false, files, last)) return false;
     }
     return true;
 }
 
-// Lets FatFs read the names: it finds the files in the same order as `check_entries`.
-bool FatVolume::read_names(std::vector<DiskFile>& files) {
+// Lets FatFs read the names in the root folder: it finds the files in the same order as `check_entries`.
+bool FatVolume::read_names(std::vector<DiskFile>& files, size_t in_root) {
+    const uint8_t* entries = image_ + fat_->dirbase * SECTOR_BYTES;
     FF_DIR root;
     const auto found = std::make_unique<FILINFO>();
     if (f_opendir(&root, ROOT.c_str()) != FR_OK) return false;
     for (size_t count = 0;;) {
         if (f_readdir(&root, found.get()) != FR_OK) return false;
-        if (found->fname[0] == 0) return count == files.size();
+        if (found->fname[0] == 0) return count == in_root;
         if (found->fattrib & AM_DIR) continue;
-        if (count == files.size() || files[count].size != found->fsize) return false;
-        files[count++].name = found->fname;
+        if (count == in_root || files[count].size != found->fsize) return false;
+        files[count].name = found->fname;
+        // The first entry of a long name tells how many there are, for 13 characters each. FatFs gives the short name
+        // instead when the long one does not fit into 255 bytes of UTF-8.
+        files[count].is_short_name = root.blk_ofs != NO_LONG_NAME && (entries[root.blk_ofs] & 0x3F) > 1 &&
+                                     files[count].name.size() <= LONGEST_SHORT_NAME;
+        count++;
     }
 }

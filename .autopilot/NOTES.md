@@ -14,3 +14,5 @@
 - stage 0, review 2 | for the user's instructions: a half-copied new recording must be deleted before it is copied again; a quick format and eject deletes all recordings
 - stage 0, iteration 3 | on an almost full flash a second import of the same image after a power cut can be refused with "not enough space" (12 of 5956 random cuts), no recording lost; on the board the disk is made anew after a power cut
 - stage 0, iteration 3 | a new name of at most 13 characters with a broken surrogate pair would arrive under its short name (from reading, not tried)
+- stage 0, review 3 | for the user's instructions: put files directly on the disk, those in folders are not taken over; a recording in a trash folder on the disk counts as not deleted
+- stage 0, review 3 | usb_disk.cpp opens the flash file again for each changed file of the same size (400 equal ones: 8 s here); once per missing recording would do

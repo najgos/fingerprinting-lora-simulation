@@ -9,18 +9,19 @@ Stage: 0 / 5, contract 5 approved (1 to 4 belong to the earlier project)
 Iteration: 3 / 12
 No progress: 0 / 2
 Passing: E0.K1, E0.K2, E0.K3, E0.K4
-Running: builder, iteration 3, BLOCKING of review 2
+Running: none
 Lock: cse_01YBX8EeGLkXehdB18gRbnXh, since 2026-12-24 15:58
 Waiting for: none
 
 ## Now
-Iteration 3: repair of the BLOCKING task built; the builder applies one more settled rule (a renamed recording leaves its old name). Next: check, review, commit. The code is uncommitted.
+Iteration 3 done (BLOCKING of review 2 fixed; review FIX with 1 new blocking of the same kind). Next: iteration 4, that one and the task disk session (E0.K5).
 - No branch but this one may be pushed. Agents are agreed to by the user. Slow commands: run independent ones at the same time.
 
 ## Tasks
 - [x] storage: setup.sh, build_host.py, littlefs on a simulated flash with power cuts, fwhost format/list/put/get/append (E0.K3)
 - [x] USB disk: FAT image from the files, taking over changes (E0.K4)
-- [ ] BLOCKING (review 2): a recording moved into a folder on the disk is deleted from the flash after an eject, and the device answers "Saved". Flash with scan-001.csv, walk-001.csv, plan.csv; disk-export; mmd ::/garden; mmove ::/scan-001.csv ::/walk-001.csv ::/garden; disk-import --eject prints only `Saved`, the flash holds only plan.csv. Expected: a recording whose content is still in a file in any folder of the disk stays and is reported as `kept`. With a test. (usb_disk.cpp add_missing, fat_volume.cpp check_folder)
+- [x] BLOCKING (review 2): a recording moved into a folder on the disk is deleted from the flash after an eject, and the device answers "Saved". Flash with scan-001.csv, walk-001.csv, plan.csv; disk-export; mmd ::/garden; mmove ::/scan-001.csv ::/walk-001.csv ::/garden; disk-import --eject prints only `Saved`, the flash holds only plan.csv. Expected: a recording whose content is still in a file in any folder of the disk stays and is reported as `kept`. With a test. (usb_disk.cpp add_missing, fat_volume.cpp check_folder)
+- [ ] BLOCKING (review 3): a recording moved into a folder and edited in the same session is lost, without a `kept` line. Flash with scan-001.csv, scan-002.csv, plan.csv; disk-export; mmd ::/garden; mmove ::/scan-001.csv ::/garden; overwrite ::/garden/scan-001.csv with its content and one more line; disk-import --eject prints only `Saved`, the flash holds plan.csv and scan-002.csv. Also with an --unplug pass in between, and when edited first and then moved. Expected: the original stays and is reported as `kept` (new rule in DECISIONS.md). With a test. (usb_disk.cpp, Changes::add_missing; scripts rev3/b.py and c.py)
 - [ ] disk session: when the disk appears, saves and goes (E0.K5)
 - [ ] serial fallback: protocol, fwhost serial, serial_files.py (E0.K6)
 - [ ] trial image usb-disk for the board: platformio.ini, partitions.csv, firmware.yml, short firmware/README.md with flashing and trial steps, licences (E0.K7); also compile here

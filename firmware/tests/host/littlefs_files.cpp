@@ -116,6 +116,9 @@ Status LittlefsFiles::rename(const std::string& from, const std::string& to) {
 
 Status LittlefsFiles::remove(const std::string& name) {
     if (open_.count(name) > 0) return Status::failed;
+    lfs_info info;  // the board looks for the file first, and calls `lfs_remove` only when there is one
+    const int found = lfs_stat(&lfs_, name.c_str(), &info);
+    if (found < 0) return status_of(found);
     return status_of(lfs_remove(&lfs_, name.c_str()));
 }
 
