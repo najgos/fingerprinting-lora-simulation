@@ -125,7 +125,8 @@ Measured in the 12 worlds of E2.K5, several random streams each; the existing tr
 - The walk shares the drawing code of `figure_track` / `figure_track_time`. Legend and time bars beside or below the map, whichever leaves the
   larger map; beside it the names stand above the bars. Known route from press to press (`Walk.known_path`), so corners are not cut.
   A route the walk does not have gets no bar and no legend entry; highlighting it shows all routes.
-- A title in the window is one line: smaller first, then the site name is cut. Numbers without room are left out.
+- A title in the window is one line: smaller first, then the site name is cut. A checkpoint number is shown only when it is clearly nearer to its own checkpoint
+  than to any other (of both routes) and has a digit of space beside it; the first and the last choose first. The files keep all numbers.
 - More than 3000 updates are drawn in fewer shades, for speed.
 
 ## Interface

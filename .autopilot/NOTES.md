@@ -38,7 +38,7 @@
 - Stage 4: `field_steps.save_figures` has no `stop` and `progress` yet (task 3).
 - Stage 4, for the reviews: E4.K5 does not measure the look of the files of `field walk --figures`, the size of the map without its legend,
   text over text, other site shapes, or `site_highlight` on "Walk: over time": project tests and screenshots have to.
-- Stage 4: on maps of 300 x 30 m, and on all shapes at 400 x 300 pixels, the station marks at the corners are hardly visible (site_figures `on_panel`).
-- Stage 4: `figure_site` with both routes: node numbers, checkpoint numbers and station names can crowd ("11s1" on 300 x 30 m).
 - Stage 4: small white notches at right-angled corners of the known route, as in Tracking. Cosmetic.
 - Stage 4: the one-line title of a walk does not say that the known route has a gap: the tab has to show the report beside the picture.
+- Stage 4: where both routes lie close (300 x 300 m, lines 10 m apart) even the first and last checkpoint numbers are missing in the window.
+- Stage 4: `_checkpoint_labels`: a last checkpoint about 1 m from the first, but not equal to it, hides both numbers on a small canvas.

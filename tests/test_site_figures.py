@@ -19,6 +19,8 @@ from lorasim.figures import save_figure
 from lorasim.recordings import read_scan
 from lorasim.routes import Route, make_lines, make_route
 from lorasim.site_figures import (
+    NODE_ARROW_COLOUR,
+    ROUTE_COLOURS,
     figure_device_map_rssi,
     figure_device_map_uncertainty,
     figure_scan_coverage,
@@ -213,6 +215,24 @@ def test_walk_figure_shows_the_routes_like_a_tracked_walk():
     title = fig.get_suptitle()
     for words in ("Garden, 4.0 min", "live 3.0 m, corrected 1.0 m", "not pressed: checkpoint 3"):
         assert words in title
+
+
+@pytest.mark.parametrize("size_px", [None, USUAL])
+@pytest.mark.parametrize("numbers, walked_y", [((1, 2, 4), 0), ((1, 3, 4), 30)])
+def test_the_marks_of_the_known_route_stand_at_the_first_and_the_last_press(numbers, walked_y, size_px):
+    """Also where the checkpoint next to it was not pressed, so that no line leads there."""
+    site, device_map, result = walk_result(300.0, 30.0)
+    places = {1: (0, 0), 2: (300, 0), 3: (300, 30), 4: (0, 30)}
+    result.walk.presses[:] = [Press(60_000 * number, number, *places[number]) for number in numbers]
+    for highlight in (None, "true"):
+        fig = figure_walk(site, device_map, result, highlight, size_px=size_px)
+        found = by_gid(fig)
+        assert found["start true"].get_xydata().tolist() == [[0, 0]]
+        assert found["stop true"].get_xydata().tolist() == [[0, 30]]
+        # The line still shows the one leg that is known.
+        known = np.concatenate(segments(fig, "true"))
+        assert set(known[:, 1]) == {walked_y} and np.ptp(known[:, 0]) == 300
+        drawn(fig)
 
 
 def test_walk_figure_does_not_smooth_over_a_gap():
@@ -512,6 +532,91 @@ def test_checkpoint_numbers_cover_no_station_and_no_mark():
         for line in marks:
             for place in ax.transData.transform(line.get_xydata()):
                 assert not any(box.contains(*place) for box in numbers)
+
+
+def lines_walk(site, route):
+    """A walk of 4 minutes along the ``route``, whose checkpoints are pressed one after the other at the same pace."""
+    _, device_map, result = walk_result(site.settings.width_m, site.settings.height_m)
+    device_map.stations = np.asarray(site.stations, dtype=float)
+    pressed_ms = np.linspace(0, 240_000, len(route.points)).round().astype(int).tolist()
+    known = np.column_stack([np.interp(result.walk.time_s * 1000, pressed_ms, route.points[:, k]) for k in (0, 1)])
+    presses = [Press(ms, i, x, y) for i, (ms, (x, y)) in enumerate(zip(pressed_ms, route.points.tolist(), strict=True),
+                                                                   start=1)]
+    walk = dataclasses.replace(result.walk, known=known, live=known + (3, 4), presses=presses)
+    return site, device_map, WalkResult(walk, known + (2, 1))
+
+
+def numbers_shown(fig, colour=None):
+    """``{number: box}`` of the checkpoint numbers seen, those of the ``colour`` given."""
+    return {int(text.get_text()): text.get_window_extent() for text in fig.axes[0].texts
+            if text.get_visible() and text.get_text().isdigit() and colour in (None, text.get_color())}
+
+
+def assert_numbers_are_clear(fig, points, numbers, where):
+    """The first and the last of the ``numbers`` are there, everyone is nearest to its own of the checkpoints
+    ``points``, by its edge and by its middle, and two on the same height do not read as one number."""
+    assert {1, len(points)} <= set(numbers), where
+    pixels = fig.axes[0].transData.transform(points)
+    for number, box in numbers.items():
+        middle = np.array([box.x0 + box.x1, box.y0 + box.y1]) / 2
+        beyond = np.abs(pixels - middle) - (box.width / 2, box.height / 2)
+        for distances in (np.hypot(*np.maximum(beyond, 0).T), np.hypot(*(pixels - middle).T)):
+            others = np.delete(distances, number - 1)
+            assert distances[number - 1] < others.min(), (where, number, "nearer to", int(others.argmin()))
+    boxes = list(numbers.items())
+    for i, (number, box) in enumerate(boxes):
+        for other, there in boxes[:i]:
+            if min(box.y1, there.y1) - max(box.y0, there.y0) > 1:  # 4 px: a space of the smallest text is 3 wide
+                assert max(box.x0, there.x0) - min(box.x1, there.x1) >= 4, (where, number, other)
+
+
+@pytest.mark.parametrize("size_px", [USUAL, SMALLEST])
+@pytest.mark.parametrize("width, height", [(100.0, 100.0), (30.0, 150.0), (300.0, 300.0), (300.0, 30.0), (60.0, 40.0)])
+def test_checkpoint_numbers_on_a_canvas_belong_to_their_checkpoint(width, height, size_px):
+    site = Site("Garden", Settings(width_m=width, height_m=height, spacing_m=10.0), 2)
+    route = make_lines(site, 10.0)
+    corners = make_route(site, np.array([(0.1, 0.1), (0.9, 0.1), (0.9, 0.9), (0.1, 0.9)]) * (width, height))
+    for name, figure in {"walk": figure_walk(*lines_walk(site, route), size_px=size_px),
+                         "site": figure_site(site, None, route, size_px=size_px),
+                         "both": figure_site(site, route, corners, size_px=size_px)}.items():
+        drawn(figure)
+        colour = {"walk": None, "site": ROUTE_COLOURS["route"], "both": ROUTE_COLOURS["refresh"]}[name]
+        shown = numbers_shown(figure, colour)
+        assert_numbers_are_clear(figure, route.points, shown, name)
+        if name == "both":
+            assert_numbers_are_clear(figure, corners.points, numbers_shown(figure, ROUTE_COLOURS["route"]), name)
+        if name != "walk":  # its map has no names
+            names = {text.get_text() for text in figure.axes[0].texts if text.get_visible()}
+            assert {"s1", "s2", "s3", "s4"} <= names, name
+        if (width, height) == (100, 100) and size_px == USUAL:
+            assert len(shown) == len(route.points) == 20, name  # there is room for all
+
+
+@pytest.mark.parametrize("size_px", [USUAL, SMALLEST])
+def test_the_number_of_a_node_does_not_stand_beside_that_of_a_checkpoint(size_px):
+    site = Site("Garden", Settings(width_m=300.0, height_m=30.0, spacing_m=30.0), 2)
+    route = make_route(site, [(0, 0), (300, 0), (300, 30), (0, 30)])
+    fig = figure_site(site, make_lines(site, 10.0), route, size_px=size_px)
+    drawn(fig)
+    nodes = numbers_shown(fig, NODE_ARROW_COLOUR).values()
+    others = [text.get_window_extent() for text in fig.axes[0].texts
+              if text.get_visible() and text.get_text() and text.get_color() != NODE_ARROW_COLOUR]
+    assert len(others) >= 8
+    for node, other in itertools.product(nodes, others):
+        beside = min(node.y1, other.y1) > max(node.y0, other.y0)
+        assert not beside or max(node.x0, other.x0) - min(node.x1, other.x1) >= 10
+    # Without a route they show the order of the scan.
+    fig = figure_site(site, size_px=size_px)
+    drawn(fig)
+    assert {1, 11} <= set(numbers_shown(fig, NODE_ARROW_COLOUR))
+
+
+@pytest.mark.parametrize("width, height", SHAPES)
+def test_the_stations_are_seen_on_four_small_maps(width, height, tmp_path):
+    for name in ("scan rssi", "map uncertainty", "opened map rssi"):
+        fig = canvas_pictures(width, height, tmp_path)[name][0](size_px=SMALLEST)
+        drawn(fig)
+        assert all(ax.lines[0].get_markersize() >= 8 for ax in fig.axes if ax.images and ax.lines), name
 
 
 @pytest.mark.parametrize("width, height", SHAPES)

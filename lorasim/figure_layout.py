@@ -8,6 +8,7 @@ arrangements: one map with its legend and time bars beside or below it (:func:`a
 All sizes are in inches of the figure, the origin is its lower left corner. Texts have their full size on a figure as
 large as the picture in the window at its usual size and shrink a little on a smaller one.
 """
+import itertools
 import math
 from dataclasses import dataclass
 
@@ -26,7 +27,11 @@ PANEL_GAP_IN = 0.25  # between maps side by side: half a tick label of both
 PANEL_ROW_GAP_IN = 0.06
 
 LABEL_REACHES_PT = (4.0, 9.0, 15.0, 22.0)  # tried distances of a label from its place
+CLEARLY_NEARER = 1.25  # a number is farther from every other place than from its own by at least this factor
 _SIDES = np.array([(1, -1), (1, 1), (-1, -1), (-1, 1), (0, -1), (0, 1), (1, 0), (-1, 0)], dtype=float)
+# And between those, for a number close to several places.
+_MORE_SIDES = np.vstack([_SIDES, [(x, y) for x, y in itertools.product((-1, -0.5, 0.5, 1), repeat=2)
+                                  if abs(x) != abs(y)]])
 
 
 class CanvasLayout(LayoutEngine):
@@ -347,20 +352,33 @@ class Label:
     size: float  # of the font at full scale
     away: tuple = ()  # unit vectors to what the label should rather not cover
     minor: bool = False  # left out where there is no room close to the place
+    among: np.ndarray | None = None  # (n, 2) places in m that the label must not be taken for the one of
+    space: tuple = (0.0, 0.0)  # kept free to the labels beside it and to those above and below, in font sizes
 
 
-def add_label(ax, text, place, size, away=(), minor=False, **look):
+def add_label(ax, text, place, size, away=(), minor=False, among=None, space=(0.0, 0.0), **look):
     """A :class:`Label` of ``text`` at the ``place`` (x, y) in m, on top of everything else on the map."""
     drawn = ax.annotate(text, place, xytext=(0, 0), textcoords="offset points", horizontalalignment="center",
                         verticalalignment="center", zorder=12, **look)
     drawn.set_in_layout(False)
-    return Label(drawn, size, tuple(away), minor)
+    return Label(drawn, size, tuple(away), minor, among, space)
+
+
+def _belongs(centres, half, place, others):
+    """(k,) whether a text around each of the ``centres``, reaching ``half`` its size from there, is clearly nearer to
+    its ``place`` than to any of the ``others``, by its edge and by its middle. All in pixels."""
+    def distances(places):
+        ways = np.abs(places - centres[:, None])
+        return np.hypot(*np.maximum(ways - half, 0).T).T, np.hypot(*ways.T).T
+
+    return np.all([other.min(axis=1) > CLEARLY_NEARER * own[:, 0]
+                   for own, other in zip(distances(place[None]), distances(others), strict=True)], axis=0)
 
 
 def place_labels(ax, labels, marks):
     """Move every label close to its place, where it covers no other one and, if possible, none of the ``marks``,
     ``(x, y in m, radius in points)``, and stays on the map. The first labels have the first choice; one without a free
-    place is not shown."""
+    place, or without one that shows what it belongs to, is not shown."""
     fig, scale = ax.figure, text_scale(ax.figure)
     renderer, point = fig._get_renderer(), fig.dpi / 72
     frame = ax.get_window_extent(renderer)
@@ -375,19 +393,26 @@ def place_labels(ax, labels, marks):
         box = text.get_window_extent(renderer)
         half = np.array([box.width, box.height]) / 2 + 1
         place = ax.transData.transform(text.xy)
+        others = np.empty((0, 2)) if label.among is None else label.among[(label.among != text.xy).any(axis=1)]
+        others = ax.transData.transform(others) if len(others) else others
+        space = np.array(label.space) * text.get_fontsize() * point
         # First the sides that point away from what the label should not cover.
-        units = _SIDES / np.hypot(*_SIDES.T)[:, None]
+        sides = _SIDES if label.among is None else _MORE_SIDES
+        units = sides / np.hypot(*sides.T)[:, None]
         towards = np.max(units @ np.transpose(label.away), axis=1) if label.away else np.zeros(len(units))
         order = np.argsort(np.round(towards, 3), kind="stable")
         # Better on a mark, where there is no other room, than not shown.
         tries = [(reach, 0) for reach in LABEL_REACHES_PT[:2 if label.minor else None]]
         tries += [] if label.minor else [(reach, len(marks)) for reach in LABEL_REACHES_PT]
         for reach, ignored in tries:
-            centres = place + units[order] * reach * scale * point + _SIDES[order] * half
+            centres = place + units[order] * reach * scale * point + sides[order] * half
             low, high = centres - half, centres + half
             free = ((low >= (frame.x0, frame.y0)) & (high <= (frame.x1, frame.y1))).all(axis=1)
-            overlaps = (low[:, None] < taken[None, ignored:, 2:]) & (high[:, None] > taken[None, ignored:, :2])
-            free &= ~overlaps.all(axis=2).any(axis=1)
+            for around, there in ((0, taken[ignored:len(marks)]), (space, taken[len(marks):])):
+                overlaps = (low[:, None] - around < there[None, :, 2:]) & (high[:, None] + around > there[None, :, :2])
+                free &= ~overlaps.all(axis=2).any(axis=1)
+            if len(others):
+                free &= _belongs(centres, half - 1, place, others)
             if free.any():
                 i = int(np.argmax(free))
                 text.xyann = tuple((centres[i] - place) / point)

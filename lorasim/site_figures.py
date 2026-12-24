@@ -64,7 +64,8 @@ HATCH = {"facecolor": "white", "edgecolor": "#a8a8a8", "hatch": "///", "linewidt
 NO_FRAME_COLOUR = "#c9c9c9"
 PARTIAL_COLOUR = "black"
 SCAN_TOP_IN = 1.0  # the two-line title and the legend
-FULL_PANEL_IN, MIN_PANEL_SCALE = 2.0, 0.5  # on a panel with a shorter side than this the marks get smaller
+# On a panel with a shorter side than this the marks get smaller; that of the station stays large enough to be found.
+FULL_PANEL_IN, MIN_PANEL_SCALE, MIN_STATION_SCALE = 2.0, 0.5, 0.85
 
 # Room in inches around the map of a file for its labels and the legend, with the time bars if there are any, beside
 # and below; how high the title is.
@@ -74,6 +75,9 @@ WALK_EXTRA_IN, WALK_TOP_IN = ((0.85 + 1.8, 0.75), (0.85, 0.75 + 1.7)), 0.95
 ROUTE_COLOURS = {"refresh": TRACK_MAIN["later"], "route": TRACK_MAIN["now"]}
 NODE_COLOUR, NODE_ARROW_COLOUR = "#8a8a8a", "#5f5f5f"
 MAX_NODE_NUMBERS = 40  # tried on the map
+# Kept free on a canvas between a number and its neighbour at the side, in font sizes: about the width of a digit, so
+# that two numbers do not read as one, and more around the number of a node, which looks like that of a checkpoint.
+NUMBER_SPACE, NODE_NUMBER_SPACE = (0.6, 0.0), (2.0, 0.5)
 ROUTE_LINES = 25  # a route longer than this many times the longer side of the area gets a thinner line
 
 # The routes of a walk have the names of the paths of a tracked walk.
@@ -121,9 +125,13 @@ def figure_site(site, refresh_route=None, route=None, size_px=None):
     triangles, = ax.plot(*stations.T, linestyle="none", marker="^", markersize=11, color=STATION_COLOUR,
                          markeredgecolor="black", zorder=6, clip_on=False)
     halo = {"path_effects": [withStroke(linewidth=2.5, foreground="white")]}
-    labels = [add_label(ax, f"s{i}", place, 11, fontweight="bold", **halo) for i, place in enumerate(stations, start=1)]
-    lines = {}
-    for name, text, given in (("refresh", "refresh route", refresh_route), ("route", "route", route)):
+    names = [add_label(ax, f"s{i}", place, 11, fontweight="bold", **halo) for i, place in enumerate(stations, start=1)]
+    routes = [("refresh", "refresh route", refresh_route), ("route", "route", route)]
+    checkpoints = [given.points for *_, given in routes if given is not None]
+    # Given to the numbers on a canvas only.
+    checkpoints = np.concatenate(checkpoints) if checkpoints and size_px is not None else None
+    lines, numbers = {}, []
+    for name, text, given in routes:
         if given is None:
             continue
         thin = min(1.0, max(0.4, math.sqrt(ROUTE_LINES * max(s.width_m, s.height_m) / given.length_m)))
@@ -132,10 +140,13 @@ def figure_site(site, refresh_route=None, route=None, size_px=None):
                         zorder=3 + len(lines), gid=name, clip_on=False)
         lines[name] = line
         entries[text] = _handle(line)
-        labels += _checkpoint_labels(ax, enumerate(given.points.tolist(), start=1), 10,
-                                     color=ROUTE_COLOURS[name], **halo)
+        numbers.append(_checkpoint_labels(ax, enumerate(given.points.tolist(), start=1), 10, checkpoints,
+                                          color=ROUTE_COLOURS[name], **halo))
     entries["stations"] = _handle(triangles)
-    labels += _node_labels(ax, site, color=NODE_ARROW_COLOUR, **halo)
+    ends = 0 if size_px is None else 2  # the first and the last number of both routes choose before all others
+    labels = [*(label for some in numbers for label in some[:ends]), *names,
+              *(label for some in numbers for label in some[ends:])]
+    labels += _node_labels(ax, site, checkpoints, color=NODE_ARROW_COLOUR, **halo)
     spacing_m = np.hypot(*(site.nodes[1] - site.nodes[0]))
     full_sizes = {line: (line.get_linewidth(), line.get_markersize(), line.get_markeredgewidth())
                   for line in lines.values()}
@@ -190,20 +201,27 @@ def _remove(artists):
     artists.clear()
 
 
-def _node_labels(ax, site, **look):
-    """The numbers of the first and the last node and of those at the ends of the lines, as far as there is room."""
+def _node_labels(ax, site, checkpoints, **look):
+    """The numbers of the first and the last node and of those at the ends of the lines, as far as there is room. On a
+    canvas, for which the places (n, 2) of the ``checkpoints`` are given if there are any, none that could be taken for
+    theirs."""
     n = len(site.nodes)
     per_line = int(np.count_nonzero(site.nodes[:, 1] == site.nodes[0, 1]))
     ends = [i for first in range(0, n, per_line) for i in (first, first + per_line - 1)][1:-1]
-    chosen = [0, n - 1, *ends[::math.ceil(len(ends) / MAX_NODE_NUMBERS) or 1]]
+    chosen = dict.fromkeys([0, n - 1, *ends[::math.ceil(len(ends) / MAX_NODE_NUMBERS) or 1]])
+    if checkpoints is not None:
+        chosen = [i for i in chosen if not (checkpoints == site.nodes[i]).all(axis=1).any()]
+        look |= {"among": checkpoints, "space": NODE_NUMBER_SPACE}
     return [add_label(ax, str(i + 1), site.nodes[i], 8, _legs(site.nodes[max(i - 1, 0):i + 2], min(i, 1)), minor=True,
                       **look)
-            for i in dict.fromkeys(chosen)]
+            for i in chosen]
 
 
-def _checkpoint_labels(ax, numbered, size, **look):
+def _checkpoint_labels(ax, numbered, size, among=None, **look):
     """The numbers of the checkpoints ``numbered``, pairs of a number and a place in walking order. Those at one place
-    share a label, on the side where the route does not pass."""
+    share a label, on the side where the route does not pass. ``among`` is given for a canvas, which may be too small
+    for all: the places (n, 2) of all checkpoints on the map. A number that would not clearly belong to its
+    own is left out, and the first and the last checkpoint choose first."""
     numbered = list(numbered)
     numbers, legs = {}, {}
     places = np.array([place for _, place in numbered], dtype=float).reshape(-1, 2)
@@ -212,10 +230,15 @@ def _checkpoint_labels(ax, numbered, size, **look):
         if number not in there:
             there.append(number)
         legs.setdefault(tuple(place), []).extend(_legs(places[max(i - 1, 0):i + 2], min(i, 1)))
+    chosen = list(numbers)[::math.ceil(len(numbers) / MAX_CHECKPOINT_NAMES) or 1]
+    if among is not None and numbered:
+        chosen = dict.fromkeys([chosen[0], tuple(numbered[-1][1]), *chosen])
     labels = []
-    for place, there in list(numbers.items())[::math.ceil(len(numbers) / MAX_CHECKPOINT_NAMES) or 1]:
+    for place in chosen:
+        there = numbers[place]
         text = ", ".join(map(str, there[:3])) + (", ..." if len(there) > 3 else "")
-        labels.append(add_label(ax, text, place, size, legs[place], **look))
+        labels.append(add_label(ax, text, place, size, legs[place], among=among,
+                                **({} if among is None else {"space": NUMBER_SPACE}), **look))
     return labels
 
 
@@ -354,10 +377,13 @@ def _figure_maps(site, result, values, title, short, colours, draw_marks, entrie
     spacing_m = float(np.hypot(*(site.nodes[1] - site.nodes[0])))
 
     def on_panel(inch_m, side_in):
-        scale = min(1.0, max(MIN_PANEL_SCALE, side_in / FULL_PANEL_IN))
+        scale = side_in / FULL_PANEL_IN
+        room = max(0.45 * spacing_m / inch_m * 72, 1.0)
         for line, size in sizes.items():
-            room = 0.45 * spacing_m / inch_m * 72 if line.get_gid() == "nodes" else math.inf
-            line.set_markersize(min(size * scale, max(room, 1.0)))
+            if line.get_gid() == "nodes":
+                line.set_markersize(min(size * min(1.0, max(MIN_PANEL_SCALE, scale)), room))
+            else:
+                line.set_markersize(size * min(1.0, max(MIN_STATION_SCALE, scale)))
 
     fig.set_layout_engine(CanvasLayout(functools.partial(
         arrange_panels, panels=panels, colour_bar=colour_bar, title=Title(fig, site.name, short),
@@ -373,7 +399,8 @@ def figure_walk(site, device_map, result, highlight=None, size_px=None):
     checkpoints pressed. ``highlight`` as there; a route that the walk does not have cannot be highlighted.
 
     The known route is drawn from checkpoint to checkpoint; where it is not known, it has a gap, and so have the others
-    where they have no position. Where a route ends at its start, the square stands inside the ring.
+    where they have no position. It starts at the first press and stops at the last one, whether or not the leg there is
+    known. Where a route ends at its start, the square stands inside the ring.
     """
     walk, area = result.walk, (device_map.width_m, device_map.height_m)
     stations = np.asarray(device_map.stations, dtype=float)
@@ -385,6 +412,9 @@ def figure_walk(site, device_map, result, highlight=None, size_px=None):
     lines = dict(positions)
     if "now" in lines:
         lines["now"] = smoothed(lines["now"], walk.interval_s)
+    pressed = np.array([(press.x, press.y) for press in walk.presses], dtype=float).reshape(-1, 2)
+    if "true" in positions:
+        positions["true"] = pressed  # for the marks
     walked_m = np.nansum(np.hypot(*np.diff(result.corrected, axis=0).T))
     drawn = draw_paths(ax, stations, lines, positions, minutes, look, thinner(walked_m, max(area)),
                        MAX_STEPS)
@@ -395,6 +425,7 @@ def figure_walk(site, device_map, result, highlight=None, size_px=None):
     moving = lengths_m > (1e-6 if look.highlight == "true" else WALK_MOVING_MPS * walk.interval_s)
     outline = look.highlight == "true"
     numbers = _checkpoint_labels(ax, [(press.number, (press.x, press.y)) for press in walk.presses], 10,
+                                 None if size_px is None else pressed,
                                  path_effects=[withStroke(linewidth=3, foreground="white")])
     ends = {name: tuple(np.array(marks[name].get_xydata()[0]) for marks in (drawn.rings, drawn.squares))
             for name in labels}
