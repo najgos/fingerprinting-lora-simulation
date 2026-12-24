@@ -70,6 +70,7 @@ public:
     Status hide_for_serial(uint32_t now);
     bool is_visible() const { return visible_; }
     bool is_measuring() const { return measuring_; }
+    bool is_unsaved() const { return save_waits_; }  // the computer has written to the visible disk
 
 private:
     bool is_copying(uint32_t now) const;

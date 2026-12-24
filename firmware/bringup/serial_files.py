@@ -6,9 +6,10 @@
     python serial_files.py --port COM5 delete scan-001.csv
 
 It needs pyserial:  python -m pip install pyserial==3.5
-The Device Manager of Windows shows the port of the device under "Ports (COM & LPT)". Only one program at a time can use
-a port. If a changed file is copied to the device or one is deleted while the USB disk of the device is visible, that
-disk goes; it comes back when the cable is pulled and plugged in again.
+Write out every name: Windows does not expand *.csv. The Device Manager of Windows shows the port of the device under
+"Ports (COM & LPT)". Only one program at a time can use a port. While the USB disk of the device is visible, `put` and
+`delete` make it go, also when they change nothing in the end; it comes back when the cable is pulled and plugged in
+again.
 
 --command "PROGRAM ARGS" talks to a program through its standard input and output instead, for the tests.
 
@@ -24,7 +25,6 @@ import random
 import shlex
 import subprocess
 import sys
-import tempfile
 import threading
 import time
 import zlib
@@ -268,23 +268,22 @@ def is_recording(name, content):
 
 def save(content, target):
     """Writes the file whole or not at all."""
-    temporary = None
+    # Not from `tempfile`: on Windows it tries almost for ever in a folder without write permission (Python < 3.14.4).
+    temporary = target.parent / f".arriving-{random.randrange(1 << 64):016x}"
     try:
         if target.exists():
             old = target.read_bytes()
             # A recording of the computer is as safe as one of the device. The same one may have grown.
             if is_recording(target.name, old) and not content.startswith(old):
                 raise Failed(f"{target} is another recording, and a recording is never replaced: use another folder")
-        number, temporary = tempfile.mkstemp(prefix=".arriving-", dir=target.parent)
-        with open(number, "wb") as file:
-            file.write(content)
-        os.replace(temporary, target)
-        temporary = None
+        try:
+            with open(temporary, "xb") as file:
+                file.write(content)
+            os.replace(temporary, target)
+        finally:
+            temporary.unlink(missing_ok=True)
     except OSError as e:
         raise Failed(f"{target} cannot be written: {e.strerror or e}") from None
-    finally:
-        if temporary is not None:
-            os.unlink(temporary)
 
 
 def list_files(device):
@@ -321,6 +320,12 @@ def put_file(device, path):
 def delete_file(device, name):
     device.delete(encoded(name))
     print(f"{name} is deleted", flush=True)
+
+
+def repeated(names):
+    """The first name that stands there twice, for a device and for Windows, or None."""
+    names = [name.lower() for name in names]
+    return next((name for i, name in enumerate(names) if name in names[:i]), None)
 
 
 def carry_out(device, jobs):
@@ -362,14 +367,20 @@ def main():
     commands = parser.add_subparsers(dest="action", required=True)
     commands.add_parser("list", help="show the size and the name of every file on the device")
     get = commands.add_parser("get", help="copy files from the device")
-    get.add_argument("names", nargs="+", metavar="NAME")
+    get.add_argument("names", nargs="+", metavar="NAME", help="every name written out, *.csv does not work")
     get.add_argument("--to", type=pathlib.Path, required=True, metavar="DIR", help="folder of the computer")
     put = commands.add_parser("put", help="copy files to the device; an existing recording is never replaced")
-    put.add_argument("names", nargs="+", type=pathlib.Path, metavar="FILE")
+    put.add_argument("names", nargs="+", type=pathlib.Path, metavar="FILE",
+                     help="every name written out, *.csv does not work on Windows")
     delete = commands.add_parser("delete", help="delete files on the device")
     delete.add_argument("names", nargs="+", metavar="NAME")
     args = parser.parse_args()
 
+    if args.action in ("get", "put"):
+        name = repeated(path.name for path in map(pathlib.PurePath, args.names))
+        if name is not None:
+            complain(f"{name}: there are two files with this name, but only one of them can stay: nothing is copied")
+            return 1
     try:
         link = Port(args.port, args.timeout) if args.port is not None else Program(args.command)
     except Disconnected as e:

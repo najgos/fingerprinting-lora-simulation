@@ -1,0 +1,44 @@
+# Tests the code of the firmware on the computer, compiles the images for the board and leaves them to download:
+# firmware/README.md tells how to flash them.
+name: Firmware
+
+on: push
+
+permissions:
+  contents: read
+
+jobs:
+  firmware:
+    runs-on: ubuntu-latest
+    env:
+      PLATFORMIO_SETTING_ENABLE_TELEMETRY: "no"
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
+        id: python
+        with:
+          python-version: "3.13"
+      - name: Install what the tests need
+        run: sh firmware/tests/setup.sh
+      - name: Run the tests
+        run: .venv/bin/python -m pytest -q firmware/tests
+      - name: Keep the compiler and the Arduino core between runs
+        uses: actions/cache@v6
+        with:
+          path: ~/.platformio
+          key: platformio-6.2.0-${{ steps.python.outputs.python-version }}-${{ hashFiles('firmware/platformio.ini') }}
+      - name: Compile
+        run: |
+          python -m pip install platformio==6.2.0
+          python -m platformio run -d firmware
+      - name: Collect the images for address 0
+        run: |
+          mkdir images
+          for folder in firmware/.pio/build/*/; do
+            cp "$folder/firmware.factory.bin" "images/$(basename "$folder").bin"
+          done
+      - uses: actions/upload-artifact@v7
+        with:
+          name: firmware-images
+          path: images/
+          if-no-files-found: error

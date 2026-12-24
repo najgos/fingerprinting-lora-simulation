@@ -32,7 +32,8 @@ add_executable(fwhost
     ${FIRMWARE}/common/fat_volume.cpp
     ${FIRMWARE}/common/serial_files.cpp
     ${FIRMWARE}/common/store.cpp
-    ${FIRMWARE}/common/usb_disk.cpp)
+    ${FIRMWARE}/common/usb_disk.cpp
+    ${FIRMWARE}/common/usb_events.cpp)
 target_include_directories(fwhost PRIVATE ${FIRMWARE}/common)
 target_compile_options(fwhost PRIVATE -Wall -Wextra)
 target_link_libraries(fwhost PRIVATE littlefs fatfs)

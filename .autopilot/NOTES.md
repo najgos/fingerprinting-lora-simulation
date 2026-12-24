@@ -8,23 +8,17 @@
 - plan | the artifacts of GitHub Actions can be downloaded only when signed in to GitHub, and expire after 90 days at most
 - stage 0, iteration 1 | about 6 flash operations per synchronized row (measured, 512 other files): matters for the timing of syncs in stage 1
 - stage 0, review 1 | "about 6 operations per row" is not exact on the board: esp_littlefs also stores a modification time with each sync
-- stage 0, review 1 | confirm the littlefs version and settings inside the prebuilt core libraries when the trial image is built
 - stage 0, review 1 | simulated_flash ignores an attempt to raise a bit from 0 to 1; a counter or abort would show such a mistake directly
 - stage 0, iteration 2 | `append` checks the reserve of 4 blocks only for a new file, not for each row: stage 1 must stop a recording before the reserve is used up
-- stage 0, review 2 | for the user's instructions: a half-copied new recording must be deleted before it is copied again; a quick format and eject deletes all recordings
 - stage 0, iteration 3 | on an almost full flash a second import of the same image after a power cut can be refused with "not enough space" (12 of 5956 random cuts), no recording lost; on the board the disk is made anew after a power cut
 - stage 0, iteration 3 | a new name of at most 13 characters with a broken surrogate pair would arrive under its short name (from reading, not tried)
-- stage 0, review 3 | for the user's instructions: put files directly on the disk, those in folders are not taken over; a recording in a trash folder on the disk counts as not deleted
 - stage 0, review 3 | usb_disk.cpp opens the flash file again for each changed file of the same size (400 equal ones: 8 s here); once per missing recording would do
 - stage 0, iteration 4 | a large take-over holds back the computer's writes; how long the computer waits before it resets the device must be measured on the board (trial program, for the user to check)
 - stage 0, iteration 4 | 400 moved recordings of equal size take 14 s here (8 s before)
 - stage 0, iteration 4 | accepted: a recording moved into a folder, edited, renamed and with a changed first line is not recognised, so the original goes
-- stage 0, review 4 | for E0.K7: tud_msc_read10/write10 of the Arduino core return 0 (= busy, endless retry) while media_present is false: hide_disk() waits for the running command or the callbacks return -1
-- stage 0, review 4 | for E0.K7: mount, suspend and resume come late through the event task of the core, write and eject directly from the USB task; use the TinyUSB hook for times
-- stage 0, review 4 | for the trial list: try Explorer "Eject" and the tray icon "Safely remove hardware"; it is not certain that the second sends the eject command
-- stage 0, review 4 | for the user's instructions: pull the cable only after "Saved"
-- stage 0, iteration 5 | for E0.K7: call setRxBufferSize with at least 4200 before begin, the default of 256 bytes drops data
-- stage 0, iteration 5 | for the trial list: run the serial tool several times in a row; opening and closing the port can match the DTR/RTS pattern of the core for the boot loader; port errors on Windows were only imitated
-- stage 0, review 5 | serial put/delete hides the disk before the request is examined, also when nothing changes; the help text says otherwise
-- stage 0, review 5 | `put A/plan.csv B/plan.csv` reports both as done, only the second is there; refuse equal names in one call, for get too
-- stage 0, review 5 | Windows does not expand `*.csv`: say in one sentence that each name must be written out
+- stage 0, iteration 6 | for stage 3: the boot ROM and the error log of the core write to UART0, whose default TX pin is GPIO43, the SDA of the screen
+- stage 0, iteration 6 | in the emulator a save of 1 MB in 20 files took 24 s; the real time, and whether Windows waits that long, comes from the user's trial (points 3 and 9 in firmware/README.md)
+- stage 0, review 6 | README "Flash it", step 4: `Hash of data verified.` is not the last line of esptool ("near the end it must say")
+- stage 0, review 6 | README: `python -m ...` may not work for someone who only uses run.bat; point to "In the terminal" (activate.bat) of the root README, or mention `py`
+- stage 0, review 6 | usb_disk_trial.cpp: `DISK VISIBLE, made in N ms` counts the rest of a measurement when the disk appears at its end
+- stage 0, review 6 | README, trial points 4 to 6: without a battery the log is lost at unplugging, and `SAVED` may not be readable after Eject; say so

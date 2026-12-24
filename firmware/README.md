@@ -1,0 +1,138 @@
+# Firmware
+
+Programs for the real devices: a Seeed Studio XIAO ESP32S3 with a Wio-SX1262 radio board. So far there is one, **`usb-disk`**, a trial program. It shows whether the board works as a USB disk with your computer. Radio, screen and buttons are not needed, only the XIAO and a USB cable that carries data.
+
+- [Download](#download)
+- [Flash it on Windows](#flash-it-on-windows)
+- [See what it does](#see-what-it-does)
+- [What to try](#what-to-try)
+- [Rules for use](#rules-for-use)
+- [Versions and licences](#versions-and-licences)
+- [For developers](#for-developers)
+
+## Download
+
+1. Sign in to GitHub. Without that, the download is not offered.
+2. On the page of this project open **Actions**, on the left **Firmware**, and then the newest run with a green tick.
+3. At the bottom, under **Artifacts**, click **firmware-images**. If it is no longer there (GitHub deletes it after 90 days at the latest), choose **Re-run all jobs** at the top right and wait a few minutes.
+4. Unpack the ZIP file, for example into `C:\lora`. It contains `usb-disk.bin`.
+
+## Flash it on Windows
+
+You need `esptool`, a program by the maker of the chip. It does not have to be installed.
+
+1. Download [esptool-v5.6.0-windows-amd64.zip](https://github.com/espressif/esptool/releases/download/v5.6.0/esptool-v5.6.0-windows-amd64.zip), unpack it and copy `esptool.exe` into the folder with `usb-disk.bin`.
+2. Get the board ready to be flashed: unplug it (also a battery), hold its small button **B** (BOOT), plug in the USB cable, and let go of the button after a second.
+3. Find its port: right-click the Start button, choose **Device Manager** and open **Ports (COM & LPT)**. The new entry is the board, for example `USB Serial Device (COM5)`. If you are not sure which one it is, unplug the board and see which one goes, then repeat step 2.
+4. Open the folder in the Explorer, type `cmd` in the address bar and press Enter. Type this, with your number instead of 5:
+
+   ```
+   esptool.exe --chip esp32s3 --port COM5 write-flash 0x0 usb-disk.bin
+   ```
+
+   It must end with `Hash of data verified.`
+5. Unplug the board and plug it in again, this time without holding a button.
+
+To flash a newer image, do the same again; the files on the board stay. If `esptool` cannot connect, repeat step 2: the board has to be started with the button held each time.
+
+The first start prepares the part of the flash that is for files. **If another program with its own files was on the board before, they are lost.**
+
+## See what it does
+
+**Text.** The running program has a serial port too, often with **another COM number** than for flashing: look it up again in the Device Manager. Any terminal program will do. With Python, which the program in the main folder needs anyway:
+
+```
+python -m pip install pyserial==3.5
+python -m serial.tools.miniterm COM6 115200
+```
+
+It first shows what has happened since the start. Every line begins with the seconds since then. Close it with Ctrl and `]`, or close the window. Type a word and press Enter:
+
+| Word | What it does |
+|---|---|
+| `start`, `finish` | begins and ends a pretended measurement, which writes ten rows per second into a new `scan-001.csv`, `scan-002.csv`, … The button **B** does the same |
+| `state` | faults, memory and the files in the flash |
+| `log` | the last 100 lines again |
+| `format` | deletes all files; works only when they cannot be read |
+
+When the cable is pulled, the terminal loses the port and must be started again.
+
+**The green light** of the radio board, if it is there:
+
+| Light | Meaning |
+|---|---|
+| one flash, pause | the disk is visible, everything on it is saved |
+| on all the time | something is being saved, or will be in a few seconds: **do not pull the cable** |
+| two flashes, pause | there is no disk, ready for a measurement |
+| three flashes, pause | the pretended measurement is running |
+| quick flicker | a fault, or the last change could not be saved: read the text |
+
+## What to try
+
+Please write down for each point whether it was as described. If not, copy the text of the terminal, and note the version of Windows. Use copies of files, nothing that exists only once.
+
+| | Do this | This should happen | Write down |
+|---|---|---|---|
+| 1 | Open the terminal and type `state` | No line with `FAULT`; `PSRAM: 8388608 bytes`; about 7,000,000 bytes for files | the whole text |
+| 2 | Look into the Explorer | A new disk of about 7 MB. The text says `DISK VISIBLE` | seconds from plugging in until the disk appears |
+| 3 | Copy a small file onto the disk and wait | After 5 seconds `SAVED`; the disk stays | the milliseconds behind `SAVED` |
+| 4 | Right-click the disk, **Eject** | The disk goes and does not come back; `Computer: has ejected the disk`, `SAVED` | |
+| 5 | Unplug, plug in again | The file is still there | |
+| 6 | Click **Safely remove hardware** near the clock instead | The same as with **Eject**. It is not certain that Windows tells the board | which lines appear |
+| 7 | Delete the file on the disk, then **Eject**, unplug, plug in | The file is gone | |
+| 8 | Delete a file and pull the cable without **Eject** | The file is there again: files are deleted only after **Eject** | |
+| 9 | Copy about 5 MB at once, some of it in many small files. While it is being saved, copy one more file | Everything arrives, Windows shows no error | the milliseconds behind `SAVED`; how long Windows seemed to hang |
+| 10 | *With a battery on the board:* copy a file and pull the cable after 2 seconds, plug in again after 20 | `Computer: silent`, 3 seconds later `SAVED`; the file is there | |
+| 11 | Pull the cable in the middle of a large copy | With a battery `NOT SAVED: the computer was still copying`. The older files are unharmed | |
+| 12 | With the disk visible, let the computer sleep for a minute, then wake it | The disk is there again with all files. The computer must not wake up by itself | whether it woke up; which lines appear |
+| 13 | Leave the disk alone for 10 minutes with the computer on | Nothing. The disk must not go and come back | any line `Computer: silent` |
+| 14 | Type `start` while the disk is visible | `REFUSED` | |
+| 15 | **Eject**, type `start`, wait a minute, type `finish`, unplug, plug in | The disk stays away while it measures. Afterwards there is a new `scan-….csv` with about 600 rows | the number behind `the slowest took` |
+| 16 | *With a battery:* start with the button **B** without a cable, plug the cable in, wait, press **B** again | The disk appears only after the end of the measurement | |
+| 17 | Close the terminal. Use the serial tool below ten times in a row, `list`, `get` and `put` mixed | It works each time, and the board does not restart | any error message |
+| 18 | Finally type `state` | | the line `Memory` |
+
+The serial tool copies files when the USB disk does not work. Its description is at the top of [`bringup/serial_files.py`](bringup/serial_files.py). In the main folder of the project:
+
+```
+python firmware/bringup/serial_files.py --port COM6 list
+python firmware/bringup/serial_files.py --port COM6 get scan-001.csv --to C:\lora
+python firmware/bringup/serial_files.py --port COM6 put C:\lora\plan.csv
+```
+
+Write out the name of each file: Windows does not expand `*.csv`. `put` and `delete` make the USB disk go; it comes back when you unplug the board and plug it in again.
+
+## Rules for use
+
+- Put files directly on the disk. Those in folders are not taken over.
+- Pull the cable only after `SAVED`, better after **Eject**.
+- Files you delete on the disk are deleted in the flash only by **Eject**.
+- Recordings (`scan-….csv`) cannot be changed on the disk; the board keeps its own and says `NOT TAKEN OVER`. If copying one **onto** the disk broke off, delete the half one before you copy it again.
+- A recording in the recycle bin of the disk, or moved into a folder there, does not count as deleted. Empty the bin before **Eject**.
+- **Never format the disk.** Followed by **Eject**, that deletes all recordings, also with a quick format.
+
+## Versions and licences
+
+Everything has a fixed version.
+
+| Part | Version | Licence |
+|---|---|---|
+| [pioarduino platform](https://github.com/pioarduino/platform-espressif32), which brings the parts below and the compiler | 55.03.313 | Apache-2.0 |
+| [Arduino core for ESP32](https://github.com/espressif/arduino-esp32) | 3.3.13 | LGPL-2.1-or-later |
+| [ESP-IDF](https://github.com/espressif/esp-idf) | 5.5.6 (`a45de8ccca1`) | Apache-2.0 |
+| [TinyUSB](https://github.com/hathach/tinyusb) | `ad7c83db8` | MIT |
+| [esp_littlefs](https://github.com/joltwallet/esp_littlefs) | 1.23.1 | MIT |
+| [littlefs](https://github.com/littlefs-project/littlefs) | 2.11.3 | BSD-3-Clause |
+| [FatFs](http://elm-chan.org/fsw/ff/) by ChaN, changed by Espressif | R0.15 | its own, like BSD with one clause |
+
+Only used as tools, not part of the image: [PlatformIO Core](https://github.com/platformio/platformio-core) 6.2.0 (Apache-2.0), [esptool](https://github.com/espressif/esptool) 5.6.0 (GPL-2.0-or-later), [pyserial](https://github.com/pyserial/pyserial) 3.5 (BSD-3-Clause).
+
+## For developers
+
+`sh firmware/tests/setup.sh` and `.venv/bin/python -m pytest -q firmware/tests` run the tests on Debian or Ubuntu, without a board. `pio run -d firmware` with PlatformIO Core 6.2.0 compiles; the merged image is `firmware/.pio/build/usb-disk/firmware.factory.bin`.
+
+- `common/`: what all programs share; `common/board/` needs the board, the rest also runs in the tests
+- `bringup/`: the trial program and the serial tool
+- `partitions.csv`: 1.25 MB for the program, 6.7 MB for files. All programs must keep it, so that the files survive a change of the program
+- The disk is announced when the program starts, in the constructor of `UsbDriver`. The class `USBMSC` of the Arduino core must not be used beside it
+- GPIO21, the yellow light of the XIAO, must never be an output: a button of the radio board connects it to ground

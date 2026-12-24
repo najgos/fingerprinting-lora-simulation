@@ -17,6 +17,7 @@
 #include "session_player.h"
 #include "store.h"
 #include "usb_disk.h"
+#include "usb_events.h"
 
 namespace {
 
@@ -117,6 +118,32 @@ int disk_session(Store& store, uint32_t flash_size) {
     return 0;
 }
 
+// Reads lines `MS WORD`: what TinyUSB reports, or `take`, which prints all events for the session as `MS EVENT`.
+int usb_events() {
+    const char* const names[] = {"connected", "suspended", "resumed", "written", "ejected"};
+    UsbEvents events;
+    uint32_t time;
+    std::string word;
+    while (std::cin >> time >> word) {
+        if (word == "set-up") events.set_up(time);
+        if (word == "reset") events.reset(time);
+        if (word == "sleep") events.sleep(time);
+        if (word == "wake") events.wake(time);
+        if (word == "write") events.write(time);
+        if (word == "eject") events.eject(time);
+        if (word != "take") continue;
+        const bool writes = events.has_writes();
+        bool found = false;
+        UsbEvent event;
+        while (events.take(event)) {
+            std::cout << event.time << " " << names[event.kind] << "\n";
+            found = found || event.kind == UsbEvent::written;
+        }
+        if (writes != found) return refuse("has_writes is wrong");
+    }
+    return 0;
+}
+
 class StandardOutput : public SerialPort {
 public:
     void send(const std::string& bytes) override { std::cout << bytes << std::flush; }
@@ -151,6 +178,7 @@ int run_on_files(SimulatedFlash& flash, const std::vector<std::string>& args) {
     if (command == "list") return finish(list(store), store, "");
     if (command == "disk-session") return disk_session(store, flash.size());
     if (command == "serial") return serial(store);
+    if (command == "usb-events") return usb_events();
     const std::string& name = args[2];
     if (command == "get") return finish(get(store, name), store, name);
     if (command == "put") return finish(put(store, name), store, name);
@@ -162,7 +190,9 @@ int run_on_files(SimulatedFlash& flash, const std::vector<std::string>& args) {
 // Whether the command exists and has the right number of arguments.
 bool is_complete(const std::vector<std::string>& args) {
     if (args.empty()) return false;
-    if (args[0] == "list" || args[0] == "disk-session" || args[0] == "serial") return args.size() == 2;
+    for (const char* command : {"list", "disk-session", "serial", "usb-events"}) {
+        if (args[0] == command) return args.size() == 2;
+    }
     if (args[0] == "disk-import") return args.size() == 4 && (args[3] == "--eject" || args[3] == "--unplug");
     for (const char* command : {"format", "put", "get", "append", "disk-export"}) {
         if (args[0] == command) return args.size() == 3;

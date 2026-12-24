@@ -7,6 +7,7 @@ import re
 import shlex
 import subprocess
 import sys
+import tempfile
 import threading
 import time
 import zlib
@@ -337,6 +338,44 @@ def test_messages_about_files(host, device, tmp_path):
         said = r.stderr.decode()
         assert r.returncode == 1 and said.startswith("error: ") and message in said and said.count("\n") <= 2, said
     assert host.files() == {}
+
+
+def test_a_folder_without_write_permission(host, tmp_path, capsys, monkeypatch):
+    """As on Windows, where `tempfile` of Python before 3.14.4 tries 2147483647 times."""
+    fill(host, CONTENT)
+    link = serial_files.Program(shlex.join([host.program, "serial", str(host.flash)]))
+    device, tries = serial_files.Device(link, 1), []
+
+    def refuse(*args, **options):
+        tries.append(args)
+        if len(tries) > 9:
+            pytest.fail("it tries again and again")
+        raise PermissionError(13, "Permission denied")
+    with monkeypatch.context() as windows:
+        windows.setattr(os, "open", refuse)
+        windows.setattr(serial_files, "open", refuse, raising=False)
+        windows.setattr(tempfile, "TMP_MAX", 2147483647)
+        windows.setattr(os, "name", "nt")
+        good = serial_files.carry_out(device, [("map.bin", lambda: serial_files.get_file(device, "map.bin", tmp_path))])
+    link.close()
+    assert not good and tries
+    target = tmp_path / "map.bin"
+    assert capsys.readouterr().err == f"error: map.bin: {target} cannot be written: Permission denied\n"
+    assert [p.name for p in tmp_path.iterdir()] == ["flash.bin"]
+
+
+def test_equal_names_in_one_call_are_refused(host, device, tmp_path):
+    """The later file would take the place of the earlier one, on the device or on the computer."""
+    fill(host, CONTENT)
+    for folder, name in (("a", "plan.csv"), ("b", "PLAN.csv")):
+        (tmp_path / folder).mkdir()
+        (tmp_path / folder / name).write_bytes(b"new")
+    for args in (["put", tmp_path / "a" / "plan.csv", tmp_path / "b" / "PLAN.csv"],
+                 ["get", "map.bin", "Map.bin", "--to", tmp_path / "out"]):
+        r = run_tool(*device, *args)
+        assert r.returncode == 1 and r.stdout == b""
+        assert r.stderr.decode().startswith(f"error: {pathlib.Path(args[1]).name}: there are two")
+    assert host.files() == CONTENT and not (tmp_path / "out").exists()
 
 
 def test_a_real_serial_port(host, tmp_path):
