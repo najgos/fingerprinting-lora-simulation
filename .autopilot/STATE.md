@@ -6,10 +6,10 @@ Push: yes
 Conversation language: Polish
 Phase: loop
 Stage: 0 / 5, contract 5 approved (1 to 4 belong to the earlier project)
-Iteration: 1 / 12
+Iteration: 2 / 12
 No progress: 0 / 2
 Passing: E0.K1, E0.K2, E0.K3
-Running: none
+Running: builder, iteration 2, task USB disk (E0.K4)
 Lock: cse_01YBX8EeGLkXehdB18gRbnXh, since 2026-12-24 15:58
 Waiting for: none
 
