@@ -39,11 +39,20 @@ jobs:
           for folder in firmware/.pio/build/*/; do
             cp "$folder/firmware.factory.bin" "images/$(basename "$folder").bin"
           done
+      - uses: actions/upload-artifact@v7
+        with:
+          name: firmware-images
+          path: images/
+          if-no-files-found: error
+      - uses: actions/download-artifact@v8
+        with:
+          name: firmware-images
+          path: uploaded
       - name: Describe the images
         run: |
-          # size, boot loader, partition table and start of the app: so the log alone shows what is uploaded
+          # size, boot loader, partition table and start of the app: so the log alone shows what was uploaded
           set -o pipefail
-          for image in images/*; do
+          for image in uploaded/*; do
             name=$(basename "$image")
             size=$(stat -c %s "$image")
             echo "image $name $size"
@@ -52,8 +61,3 @@ jobs:
               echo "bytes $name ${part%:*} $hex"
             done
           done
-      - uses: actions/upload-artifact@v7
-        with:
-          name: firmware-images
-          path: images/
-          if-no-files-found: error

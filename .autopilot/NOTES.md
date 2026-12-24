@@ -18,5 +18,5 @@
 - stage 0, iteration 4 | accepted: a recording moved into a folder, edited, renamed and with a changed first line is not recognised, so the original goes
 - stage 0, iteration 6 | for stage 3: the boot ROM and the error log of the core write to UART0, whose default TX pin is GPIO43, the SDA of the screen
 - stage 0, iteration 6 | in the emulator a save of 1 MB in 20 files took 24 s; the real time, and whether Windows waits that long, comes from the user's trial (points 3 and 9 in firmware/README.md)
-- stage 0, review 7 | README:63 with a battery only the last 100 lines of the log are kept; README:23 say whom to ask for a new push; README:79 wait 10 seconds "or until the green light is no longer on all the time"
 - stage 0, review 7 | after the merge: try the button "Run workflow" once
+- stage 0, review 8 | README:79: "unplug when the green light flashes twice, pause; without that light after 10 seconds" is clearer than "no longer on all the time"

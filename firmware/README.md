@@ -20,7 +20,7 @@ Programs for the real devices: a Seeed Studio XIAO ESP32S3 with a Wio-SX1262 rad
 If the image is no longer there, a new one has to be made. That takes a few minutes; then begin again with step 2.
 
 - Once `firmware/` is on the branch `main`: open **Actions**, **Firmware**, click **Run workflow** above the list of runs, leave the branch `main` and click the green **Run workflow**.
-- Before that, GitHub does not show this button. A new image is then made only when a change of the project is pushed to GitHub. Each push makes one, on every branch.
+- Before that, GitHub does not show this button. A new image is then made only by a push to GitHub, on any branch. Ask whoever writes the code for one, for example Claude in a session of this project; an empty commit is enough.
 
 ## Flash it on Windows
 
@@ -60,7 +60,7 @@ It first shows what has happened since the start. Every line begins with the sec
 | `log` | the last 100 lines again |
 | `format` | deletes all files; works only when they cannot be read |
 
-When the cable is pulled, the terminal loses the port and must be started again. With a battery you can then still read everything. **Without a battery the board forgets its text when you unplug it.**
+When the cable is pulled, the terminal loses the port and must be started again. With a battery you can then still read the last 100 lines. **Without a battery the board forgets its text when you unplug it.**
 
 **The green light** of the radio board, if it is there:
 
@@ -76,7 +76,7 @@ When the cable is pulled, the terminal loses the port and must be started again.
 
 Please write down for each point whether it was as described. If not, copy the text of the terminal, and note the version of Windows. Use copies of files, nothing that exists only once.
 
-Points 4 to 7: the terminal may lose the port as soon as you eject, so that you cannot read `SAVED`. Wait 10 seconds before you unplug. With a battery the lines are there after plugging in again; without one they are lost, and only the files on the disk show whether it was saved.
+Points 4 to 7: the terminal may lose the port as soon as you eject, so that you cannot read `SAVED`. Unplug when the green light is no longer on all the time, without that light after 10 seconds. With a battery the lines are there after plugging in again; without one they are lost, and only the files on the disk show whether it was saved.
 
 | | Do this | This should happen | Write down |
 |---|---|---|---|
@@ -99,12 +99,12 @@ Points 4 to 7: the terminal may lose the port as soon as you eject, so that you 
 | 17 | Close the terminal. Use the serial tool below ten times in a row, `list`, `get` and `put` mixed | It works each time, and the board does not restart | any error message |
 | 18 | Finally type `state` | | the line `Memory` |
 
-The serial tool copies files when the USB disk does not work. Its description is at the top of [`bringup/serial_files.py`](bringup/serial_files.py). In a terminal prepared as above:
+The serial tool copies files when the USB disk does not work. Open [`bringup/serial_files.py`](bringup/serial_files.py) on GitHub, click **Download raw file** (the arrow at the top right of the text) and put the file into `C:\lora`. Its description is at its top. In a terminal prepared as above, with pyserial installed:
 
 ```
-python firmware/bringup/serial_files.py --port COM6 list
-python firmware/bringup/serial_files.py --port COM6 get scan-001.csv --to C:\lora
-python firmware/bringup/serial_files.py --port COM6 put C:\lora\plan.csv
+python C:\lora\serial_files.py --port COM6 list
+python C:\lora\serial_files.py --port COM6 get scan-001.csv --to C:\lora
+python C:\lora\serial_files.py --port COM6 put C:\lora\plan.csv
 ```
 
 Write out the name of each file: Windows does not expand `*.csv`. `put` and `delete` make the USB disk go; it comes back when you unplug the board and plug it in again.
