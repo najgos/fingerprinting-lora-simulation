@@ -29,7 +29,10 @@ Commands (Linux; run in the repository root):
   - Connected while measuring: the disk comes at `finish`, unless the bus sleeps then (no disk until `resume` or `connect`); an eject during the measurement cancels it.
   - The disk cannot be made at `connect`: `failed`, measuring stays possible, the next `connect` tries again.
   - After a take-over that failed at an eject or sleep, the next connect shows a fresh disk from the flash; the user copies again.
-  - A write also ends a sleep.
+  - A write that arrives during a sleep restarts the 3 s; it does not end the sleep, because it may be one that was held back.
+  - Interrupted copy: when the last write came less than 500 ms before the sleep began, the disk is not taken over but reported as `failed`, or half a `plan.csv` could replace a whole one.
+  - The board reports `suspended` also when the computer drops the device without a suspend (bus reset, configuration 0): "not mounted or asleep" counts. Only START STOP UNIT with `start == 0 && load_eject` is an eject.
+  - Serial fallback: before the first `put` or `delete` while the disk is visible, the disk is taken over without deletions and hidden until the next `connect` (the device stays on the bus). Otherwise the later eject would delete the new file as missing on the disk. If that take-over fails, the serial command fails too.
 - After an eject the disk stays away until the computer sets the device up anew (cable pulled and plugged in again).
 - `ARDUINO_USB_MODE=0` (TinyUSB) is needed for the disk; the board definition says 1. Flashing again may then need the BOOT button.
 - **Erasing stalls the chip** (code in flash and the PSRAM) for about 45 ms, sometimes more. The time of a frame is taken in an interrupt that runs from the internal memory, and syncs are placed right after a station's turn. The fake radio of stages 1 and 2 models the stall.
