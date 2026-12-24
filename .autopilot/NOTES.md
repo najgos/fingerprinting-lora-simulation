@@ -6,3 +6,10 @@
 - plan | the drawings: the divider 330+330 ohm takes 5.6 mA all the time (told to the user, with a remedy)
 - plan | only real devices can show: does Windows accept the disk, does pulling the cable and sleeping of the computer work as decided, the time of one live update on the chip, the radio range. For the user to check.
 - plan | the artifacts of GitHub Actions can be downloaded only when signed in to GitHub, and expire after 90 days at most
+- stage 0, iteration 1 | names: case is ignored for A to Z only; `Ż.csv` and `ż.csv` are one name on a FAT disk, to be solved in the disk task
+- stage 0, iteration 1 | about 6 flash operations per synchronized row (measured, 512 other files): matters for the timing of syncs in stage 1
+- stage 0, review 1 | an open file can be renamed, replaced and removed on the host but not on the board: state the rule in file_system.h and let LittlefsFiles refuse it (disk task)
+- stage 0, review 1 | `find()` lists the whole folder with sizes: 35 MB of reads for one find with 503 files on the board; the disk task lists once and opens by stored name
+- stage 0, review 1 | "about 6 operations per row" is not exact on the board: esp_littlefs also stores a modification time with each sync
+- stage 0, review 1 | confirm the littlefs version and settings inside the prebuilt core libraries when the trial image is built
+- stage 0, review 1 | simulated_flash ignores an attempt to raise a bit from 0 to 1; a counter or abort would show such a mistake directly

@@ -27,6 +27,13 @@ Commands (Linux; run in the repository root):
 - **Fallback:** the same files through the serial port of the same USB cable, with a small Python script on the computer.
 - **Partitions:** no over-the-air slots; one app partition as small as the app allows, the rest for files.
 
+## File store (`firmware/common/store.*`, `file_system.h`)
+- `FileSystem`/`OpenFile` is the boundary: littlefs on the simulated flash here, the file API of the Arduino core on the board (it does not expose littlefs itself). `Store` holds all shared logic and compiles without exceptions and RTTI.
+- `Store::replace` and `append` give a `Writer`, one at a time. `commit()` means "survives a power cut", for a replaced file also the moment of the swap. Errors stick, because littlefs reports success for a sync after a failed write.
+- On the board `FileSystem` is built on the POSIX calls of the mount path (`open`, `write`, `fsync`, `rename`, `unlink` with errno), not on the `File`/`FS` classes, whose `flush()` hides errors; free blocks come from `LittleFS.totalBytes()` and `usedBytes()`. A file that is open cannot be renamed, replaced or removed there (EBUSY).
+- Names that start with a dot are internal (`.new` is the temporary file). Names Windows cannot show are refused.
+- The host uses littlefs 2.11.3 (BSD-3-Clause, commit 6cb4e865) with the settings of Arduino core 3.3.13.
+
 ## Stations
 - **No master.** Every station listens when it does not send, and takes cycle and counter from any station of the same site it hears. So any station may be switched off and on.
 - **Which cycle wins:** the higher counter; with equal counters the lower station number. So groups that meet become one, and drift is corrected by the lowest station heard.
@@ -40,7 +47,7 @@ Host tools, used from the repository root on Linux with the Python of `.venv`.
 
 **`firmware/tests/build_host.py --out DIR`** builds the host program from the same sources as the firmware (within 5 minutes, sources of libraries from `firmware/.deps/`) and prints its path as the last line. Several builds may run at once in different folders.
 
-**`fwhost [--cut N] [--count] COMMAND ...`** Exit code 0: done; 1: refused, with one line `error: ...` first on stdout; 3: power cut. FLASH is a file with the raw bytes of the files partition (4096-byte blocks); every command mounts it, works and writes it back, also after a cut. `--cut N`: the power fails during the N-th flash operation (program or erase, counted from 1); that operation is done only in part (program: the first half of its bytes; erase: the first half of the block is erased, the rest holds random bytes), no later one happens. `--count`: at the end prints `operations N` on stderr, the program and erase operations of this command (0 when only reading).
+**`fwhost [--cut N] [--count] COMMAND ...`** Exit code 0: done; 1: refused, with one line `error: ...` first on stdout (for `append` after the `synced K` lines already printed); 3: power cut. FLASH is a file with the raw bytes of the files partition (4096-byte blocks); every command mounts it, works and writes it back, also after a cut. `--cut N`: the power fails during the N-th flash operation (program or erase, counted from 1); that operation is done only in part (program: the first half of its bytes; erase: the first half of the block is erased, the rest holds random bytes), no later one happens. `--count`: at the end prints `operations N` on stderr, the program and erase operations of this command (0 when only reading).
 
 | Command | Does |
 |---|---|

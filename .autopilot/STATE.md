@@ -8,17 +8,17 @@ Phase: loop
 Stage: 0 / 5, contract 5 approved (1 to 4 belong to the earlier project)
 Iteration: 1 / 12
 No progress: 0 / 2
-Passing: E0.K1, E0.K2
-Running: builder, iteration 1, task storage (E0.K3)
+Passing: E0.K1, E0.K2, E0.K3
+Running: none
 Lock: cse_01YBX8EeGLkXehdB18gRbnXh, since 2026-12-24 15:58
 Waiting for: none
 
 ## Now
-Iteration 1: task storage (E0.K3). Builder started; next: check, review, commit.
+Iteration 1 done (storage, review OK). Next: iteration 2, task USB disk (E0.K4).
 - No branch but this one may be pushed. Agents are agreed to by the user. Slow commands: run independent ones at the same time.
 
 ## Tasks
-- [ ] storage: setup.sh, build_host.py, littlefs on a simulated flash with power cuts, fwhost format/list/put/get/append (E0.K3)
+- [x] storage: setup.sh, build_host.py, littlefs on a simulated flash with power cuts, fwhost format/list/put/get/append (E0.K3)
 - [ ] USB disk: FAT image from the files, taking over changes (E0.K4)
 - [ ] disk session: when the disk appears, saves and goes (E0.K5)
 - [ ] serial fallback: protocol, fwhost serial, serial_files.py (E0.K6)
