@@ -1,10 +1,9 @@
 #include "serial_files.h"
 
 #include <algorithm>
-#include <charconv>
-#include <cstdio>
 
 #include "crc32.h"
+#include "text.h"
 
 namespace {
 
@@ -21,17 +20,6 @@ std::string_view take_word(std::string_view& text) {
     const std::string_view word = text.substr(0, end);
     text.remove_prefix(std::min(end + 1, text.size()));
     return word;
-}
-
-bool read_number(std::string_view text, uint32_t& number, int base = 10) {
-    const auto [end, error] = std::from_chars(text.data(), text.data() + text.size(), number, base);
-    return error == std::errc() && end == text.data() + text.size();
-}
-
-std::string hex(uint32_t number) {
-    char text[CRC_DIGITS + 1];
-    std::snprintf(text, sizeof text, "%08lx", static_cast<unsigned long>(number));
-    return text;
 }
 
 void add_base64(const std::string& data, std::string& text) {

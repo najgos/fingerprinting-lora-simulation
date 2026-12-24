@@ -56,6 +56,13 @@ Commands (Linux; run in the repository root):
 - Names that start with a dot are internal (`.new` is the temporary file). Names Windows cannot show are refused.
 - The host uses littlefs 2.11.3 (BSD-3-Clause, commit 6cb4e865) with the settings of Arduino core 3.3.13.
 
+## Shared code for plan and radio (`firmware/common/`)
+- `read_plan(OpenFile&, Plan&)` returns the reason of a refusal, or an empty text; it takes any open file. `Plan` keeps the number of nodes and the file position of every 64th node (2.5 kB for 40,000); `read_node` goes through at most 64 lines and fails when the file no longer matches.
+- Coordinates are whole mm in 32 bits: more than 2,000 km is refused. Also refused: a node outside the area, more than 3 decimals, no node at all. `12` for `12.0` is accepted.
+- `read_station_files(Store&, StationFiles&)` for the stations. `frame_end_us(station, period_ms)` and `time_on_air_us` give exact whole microseconds.
+- `LineReader` and `split` in `text.h` are for recordings and skip marks too: they give the start of every line and whether it has its line end. A line above 400 characters is shortened and counts as not whole.
+- `fwhost radio FLASH` answers questions about frames, time on air and turns, for the tests.
+
 ## Old data
 `firmware/tests/old-data/stage-N/` holds a flash of each stage, made at its end with `.venv/bin/python firmware/tests/make_old_data.py stage-N`; `test_old_data.py` opens every set with the present program. Offset and size of the partition `files` must never change, or the user's files are lost (the test sees only the size). The contents of stage-0 are made up: no valid map or plan.
 

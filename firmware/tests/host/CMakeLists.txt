@@ -27,11 +27,17 @@ add_executable(fwhost
     littlefs_files.cpp
     session_player.cpp
     simulated_flash.cpp
+    site_commands.cpp
     ${FIRMWARE}/common/crc32.cpp
     ${FIRMWARE}/common/disk_session.cpp
     ${FIRMWARE}/common/fat_volume.cpp
+    ${FIRMWARE}/common/frame.cpp
+    ${FIRMWARE}/common/plan.cpp
+    ${FIRMWARE}/common/radio_settings.cpp
     ${FIRMWARE}/common/serial_files.cpp
+    ${FIRMWARE}/common/station_files.cpp
     ${FIRMWARE}/common/store.cpp
+    ${FIRMWARE}/common/text.cpp
     ${FIRMWARE}/common/usb_disk.cpp
     ${FIRMWARE}/common/usb_events.cpp)
 target_include_directories(fwhost PRIVATE ${FIRMWARE}/common)

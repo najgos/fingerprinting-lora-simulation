@@ -15,17 +15,12 @@
 #include "littlefs_files.h"
 #include "serial_files.h"
 #include "session_player.h"
+#include "site_commands.h"
 #include "store.h"
 #include "usb_disk.h"
 #include "usb_events.h"
 
 namespace {
-
-// Prints why a command is refused; its result is the exit code.
-int refuse(const std::string& reason) {
-    std::cout << "error: " << reason << "\n";
-    return 1;
-}
 
 int finish(Status status, Store& store, const std::string& name) {
     switch (status) {
@@ -179,7 +174,14 @@ int run_on_files(SimulatedFlash& flash, const std::vector<std::string>& args) {
     if (command == "disk-session") return disk_session(store, flash.size());
     if (command == "serial") return serial(store);
     if (command == "usb-events") return usb_events();
+    if (command == "station") return show_station(store);
+    if (command == "radio") return radio();
     const std::string& name = args[2];
+    if (command == "plan") {
+        std::unique_ptr<OpenFile> file;
+        const Status status = store.open(name, file);
+        return status == Status::ok ? show_plan(*file, {args.begin() + 3, args.end()}) : finish(status, store, name);
+    }
     if (command == "get") return finish(get(store, name), store, name);
     if (command == "put") return finish(put(store, name), store, name);
     if (command == "append") return finish(append(store, name), store, name);
@@ -190,9 +192,10 @@ int run_on_files(SimulatedFlash& flash, const std::vector<std::string>& args) {
 // Whether the command exists and has the right number of arguments.
 bool is_complete(const std::vector<std::string>& args) {
     if (args.empty()) return false;
-    for (const char* command : {"list", "disk-session", "serial", "usb-events"}) {
+    for (const char* command : {"list", "disk-session", "serial", "usb-events", "station", "radio"}) {
         if (args[0] == command) return args.size() == 2;
     }
+    if (args[0] == "plan") return args.size() >= 3;
     if (args[0] == "disk-import") return args.size() == 4 && (args[3] == "--eject" || args[3] == "--unplug");
     for (const char* command : {"format", "put", "get", "append", "disk-export"}) {
         if (args[0] == command) return args.size() == 3;
@@ -201,6 +204,11 @@ bool is_complete(const std::vector<std::string>& args) {
 }
 
 }  // namespace
+
+int refuse(const std::string& reason) {
+    std::cout << "error: " << reason << "\n";
+    return 1;
+}
 
 int main(int count, char** values) {
     std::vector<std::string> args(values + 1, values + count);
@@ -220,7 +228,7 @@ int main(int count, char** values) {
     if (!is_complete(args)) {
         return refuse("usage: fwhost [--cut N] [--count] format FLASH SIZE | list FLASH | (put|get|append) FLASH NAME"
                       " | disk-export FLASH IMAGE | disk-import FLASH IMAGE (--eject|--unplug)"
-                      " | (disk-session|serial) FLASH");
+                      " | (disk-session|serial|station) FLASH | plan FLASH NAME [NODE...]");
     }
 
     SimulatedFlash flash(args[1], cut_at);

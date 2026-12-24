@@ -25,3 +25,6 @@
 - stage 0, stage review | test_old_data.py: one assertion on the offset 0x150000 of `files`
 - contract 6 | tell the user at the end of stage 1: a recording saved again on the computer by an editor (CR LF, byte order mark) is no recording for the receiver
 - contract 6 | the reference program of the reviewer (scratchpad check6/ref3, C++) passes E1.K1 to K7; it is gone with the container, never copy it into the project
+- stage 1, review 1 | plan.cpp: a Tx power outside -9 to 22 dBm (which `field new` allows) and an area above 2000 km are refused with "line 9 of the plan is wrong": a text of its own, or the user copies the same file again and again
+- stage 1, review 1 | plan.h: `read_node` "fails when the file is another one now" promises too much, also in DECISIONS.md: a plan with lines of the same length is not noticed
+- stage 1, review 1 | a plan line above 400 characters is reported as "cut off"; `#name, example ` and `003,...` are accepted (harmless)
