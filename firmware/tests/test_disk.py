@@ -134,6 +134,17 @@ def move_to_folder(disk):
     tool("mmove", "-i", disk.image, "::/scan-001.csv", "::/garden")
 
 
+def test_a_moved_recording_stays_beside_a_new_file_of_its_size(host, disk):
+    """Its content is compared with the new file first, and must then be read from its beginning again."""
+    recording, new = SCAN + b"a" * 5000, b"b" * (len(SCAN) + 5000)
+    fill(host, {"scan-001.csv": recording})
+    disk.export()
+    move_to_folder(disk)
+    disk.write("new.bin", new)
+    assert disk.take_over() == ["scan-001.csv"]
+    assert host.files() == {"scan-001.csv": recording, "new.bin": new}
+
+
 @pytest.mark.parametrize("saved_between", [False, True])
 @pytest.mark.parametrize("edited", [SCAN * 20 + b"a note\n", b"\xef\xbb\xbf" + SCAN, b""])
 @pytest.mark.parametrize("order", ["moved, edited", "edited, moved"])

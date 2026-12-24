@@ -56,6 +56,9 @@ Commands (Linux; run in the repository root):
 - Names that start with a dot are internal (`.new` is the temporary file). Names Windows cannot show are refused.
 - The host uses littlefs 2.11.3 (BSD-3-Clause, commit 6cb4e865) with the settings of Arduino core 3.3.13.
 
+## Old data
+`firmware/tests/old-data/stage-N/` holds a flash of each stage, made at its end with `.venv/bin/python firmware/tests/make_old_data.py stage-N`; `test_old_data.py` opens every set with the present program. Offset and size of the partition `files` must never change, or the user's files are lost (the test sees only the size). The contents of stage-0 are made up: no valid map or plan.
+
 ## Stations
 - **No master.** Every station listens when it does not send, and takes cycle and counter from any station of the same site it hears. So any station may be switched off and on.
 - **Which cycle wins:** the higher counter; with equal counters the lower station number. So groups that meet become one, and drift is corrected by the lowest station heard.

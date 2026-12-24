@@ -19,5 +19,4 @@
 - stage 0, iteration 9 | 400 recordings of equal size moved into a folder take 4.5 s here (find_unknown_recording opens flash files again for each); unlikely in practice
 - stage 0, iteration 9 | usb_disk_trial.cpp prints "NOT SAVED" also when the disk could not be made, where nothing was to be saved: for the text on the screen in stage 3
 - stage 0, contract | technical repair of E0.K7: the image is judged from the log of the run, because the storage of the artifacts cannot be reached here. Three check reviews; the repair of the last finding (the describing step is compared word for word) was accepted by the user without a fourth. Report at the end of the stage.
-- stage 0, review 9 | no test covers `stored->seek(0)` in usb_disk.cpp: flash with scan-001.csv (first line and 5000 x `a`), moved into ::/g on the disk, a new file of the same size with other content, --eject; expected `kept scan-001.csv`, both files in the flash
-- stage 0, review 9 | tests/test_serial.py:319 is indented two columns too far
+- stage 0, closing | test_old_data.py compares the size of the partition `files`, not its offset; moving it would lose the user's files too

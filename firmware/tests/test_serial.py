@@ -317,7 +317,7 @@ SILENT = shlex.join([sys.executable, "-c", "import sys; sys.stdin.read()"])
     ([*through(SILENT), "put", TOOL, "b", "c"], "error: {tool}: The program does not answer.\n"
                                                 "error: not tried any more: b, c\n"),
     ([*through("false"), "list"], "error: The program has ended the connection.\n"
-                                    "error: The program has failed with exit code 1.\n"),
+                                  "error: The program has failed with exit code 1.\n"),
     ([*through("no-such-program"), "list"], "error: The program cannot be started: "),
     (["--command", "", "list"], "error: The program cannot be started: "),
     (["--port", "/dev/no-such-port", "list"], "error: There is no port /dev/no-such-port. Ports of this computer: "),
