@@ -10,7 +10,7 @@ Iteration: 0 / 8
 No progress: 0 / 2
 Passing: none
 Running: none
-Lock: none
+Lock: cse_01YBX8EeGLkXehdB18gRbnXh, since 2026-12-24 15:58
 Waiting for: approval of the stage 0 contract; compile in this container too?
 
 ## Now
