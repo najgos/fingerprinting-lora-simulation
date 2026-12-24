@@ -161,7 +161,8 @@ def test_a_refresh_walk_with_too_few_updates_is_refused_when_it_is_read(folder, 
     scan = steps.open_scan(SITE, [str(folder / "scan.csv")])
     few = tmp_path / "few.csv"
     save_walk(SITE, steps.record_virtual_walk(SITE, make_route(SITE, [(5, 5), (35, 5)]), SAME_WORLD).walk, few)
-    with pytest.raises(UsageError, match=r"scan.csv', '.*few.csv': the refresh walk has \d+ updates .* 20 are needed"):
+    with pytest.raises(UsageError, match=r"^'[^']*few.csv' cannot correct a map: .* the refresh walk has "
+                                         r"\d+ updates; 20 are needed$"):
         steps.open_refresh_walk(SITE, scan, str(few))
 
 

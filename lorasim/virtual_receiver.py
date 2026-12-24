@@ -154,18 +154,22 @@ def live_positions(device_map, updates, rng, stop=None, progress=None):
     return positions
 
 
-def simulate_live(site, device_map, settings):
+def simulate_live(site, device_map, settings, progress=None):
     """Simulated walks at the ``site`` and the live position of a receiver that knows only the ``device_map``.
 
     ``settings`` gives the seed, the propagation, the real-world effects and the walks; its area, stations and radio are
-    replaced by those of the site, and there is no refresh walk. ValueError for settings that are not allowed. The
-    positions are not finite when the numbers in the map are too large to compute with.
+    replaced by those of the site, and there is no refresh walk. ``progress`` as for :func:`simulate_scan`. ValueError
+    for settings that are not allowed. The positions are not finite when the numbers in the map are too large to compute
+    with.
     """
     s = dataclasses.replace(_at_site(site, settings), refresh_gap_m=0.0)
-    world = simulate_walks(s)
+    world = simulate_walks(s, progress=_counted(progress, "simulated walks", s.track_walks, "done"))
     live = np.empty((*world.true_x.shape, 2))
+    said = _counted(progress, "live position", world.true_x.size, "updates")
     for walk, updates in enumerate(world.rssi):
-        live[walk] = live_positions(device_map, updates, np.random.default_rng([int(s.seed), 9, walk]))
+        before = walk * len(updates)
+        live[walk] = live_positions(device_map, updates, np.random.default_rng([int(s.seed), 9, walk]), None,
+                                    None if said is None else lambda done, before=before: said(before + done))
     mean, p90 = position_errors(world.time_s, world.true_x, world.true_y, live[..., 0], live[..., 1])
     return LiveWalks(interval_s=world.interval_s, time_s=world.time_s, true_x=world.true_x, true_y=world.true_y,
                      live_x=live[..., 0], live_y=live[..., 1], mean_live_m=mean, p90_live_m=p90)

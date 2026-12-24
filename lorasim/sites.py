@@ -96,7 +96,7 @@ class Site:
 
     @property
     def period_ms(self):
-        """The same time in whole ms, rounded up, as in the files of the receiver."""
+        """:attr:`frame_s` in whole ms, rounded up, as in the files of the receiver."""
         return math.ceil(round(self.frame_s * 1000, 6))  # rounded first, so that 412.0000000001 stays 412
 
     @property

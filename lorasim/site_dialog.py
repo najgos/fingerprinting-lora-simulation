@@ -1,5 +1,8 @@
 """The dialog of the tab "Real site" that asks for the values of a new site, those of ``field new``."""
+import dataclasses
+
 from PySide6.QtWidgets import (
+    QAbstractSpinBox,
     QComboBox,
     QDialog,
     QFormLayout,
@@ -16,6 +19,10 @@ from lorasim.reports import MODEL_ERRORS, duration_text
 from lorasim.simulation import MAX_PAYLOAD_BYTES, Settings
 from lorasim.sites import DEFAULT_FRAMES, DEFAULT_SPACING_M, MIN_PAYLOAD_BYTES, SITE_FIELDS, SITE_GROUPS, Site
 from lorasim.widgets import LABELS, CountBox, choice_texts, default_text, make_input, read_input, show_input
+
+# As in the panel of the simulator, but among the heights above ground here "Height" alone could be one of those.
+SITE_LABELS = {**LABELS, "width_m": "Area width (m)", "height_m": "Area height (m)"}
+SITE_ROWS = {name: dataclasses.replace(OPTIONS_BY_FIELD[name], label=SITE_LABELS[name]) for name in SITE_FIELDS}
 
 
 class SiteDialog(QDialog):
@@ -44,8 +51,7 @@ class SiteDialog(QDialog):
             form.setFieldGrowthPolicy(QFormLayout.FieldGrowthPolicy.AllNonFixedFieldsGrow)
         self._add(groups["Name and scan"], "Name", self._name_input)
         self._add(groups["Name and scan"], "Frames per direction", self._frames)
-        for name in SITE_FIELDS:
-            row = OPTIONS_BY_FIELD[name]
+        for name, row in SITE_ROWS.items():
             field = self._inputs[name] = make_input(row)
             field.setObjectName(f"site_{name}")
             default = {"spacing_m": f"{DEFAULT_SPACING_M:g}"}.get(name) or default_text(name)
@@ -94,6 +100,8 @@ class SiteDialog(QDialog):
         for field in (self._frames, *self._inputs.values()):
             changed = field.currentTextChanged if isinstance(field, QComboBox) else field.textChanged
             changed.connect(self._update_summary)
+            if isinstance(field, QAbstractSpinBox):  # its own signal does not come for a text that is no number
+                field.lineEdit().textChanged.connect(self._update_summary)
         self._name_input.textChanged.connect(self._error.clear)
         self._update_summary()
         self.setMinimumWidth(max(720, self.sizeHint().width()))
@@ -111,7 +119,7 @@ class SiteDialog(QDialog):
         self._name_input.clear()
         self._frames.setValue(DEFAULT_FRAMES)
         for name, field in self._inputs.items():
-            row, value = OPTIONS_BY_FIELD[name], getattr(settings, name)
+            row, value = SITE_ROWS[name], getattr(settings, name)
             show_input(field, choice_texts(row).index(str(value)) if row.kind == CHOICE
                        else row.show(value) if row.kind == TEXT else value)
 
@@ -126,12 +134,12 @@ class SiteDialog(QDialog):
             frames = self._frames.shown_value()
         except ValueError as exc:
             raise ValueError(f"Frames per direction: {exc}") from None
-        settings = Settings(**{field: read_input(OPTIONS_BY_FIELD[field], widget)
+        settings = Settings(**{field: read_input(SITE_ROWS[field], widget)
                                for field, widget in self._inputs.items()})
         try:
             return Site(name, settings, frames)
         except MODEL_ERRORS as exc:
-            raise ValueError(name_settings(str(exc), LABELS)) from None
+            raise ValueError(name_settings(str(exc), SITE_LABELS)) from None
 
     def _update_summary(self, *_):
         self._error.clear()  # it may be put right now

@@ -3,6 +3,7 @@
 No user interface here: ``lorasim.__main__`` prints these texts, ``lorasim.window`` shows them.
 """
 import errno
+import os
 
 import numpy as np
 
@@ -185,7 +186,7 @@ def format_route(site, report):
     return "\n".join([
         f"Site:            {site.name} (id {report['site']})",
         f"Checkpoints:     {report['points']}",
-        f"Length:          {report['length_m']:.1f} m, {report['walking_time_s'] / 60:.1f} min at 1 m/s, "
+        f"Length:          {report['length_m']:.1f} m, {duration_text(report['walking_time_s'])} at 1 m/s, "
         "without pauses",
         *(f"warning: {text}" for text in report["warnings"]),
     ])
@@ -203,7 +204,7 @@ def format_virtual_walk(site, report):
     return "\n".join([
         f"Site:            {site.name} (id {report['site']})",
         f"Map:             {'none, so no live positions' if report['map'] is None else 'id ' + report['map']}",
-        f"Duration:        {report['duration_s'] / 60:.1f} min",
+        f"Duration:        {duration_text(report['duration_s'])}",
         f"Rows:            {report['rows']}, simulated and not measured",
         *(f"warning: {text}" for text in report["warnings"]),
     ])
@@ -373,7 +374,7 @@ def format_live(site, report):
     lines = [
         f"Site:            {site.name} (id {report['site']})",
         f"Map:             id {report['map']}",
-        f"Walks:           {report['walks']} of {updates * interval_s / 60:.1f} min, "
+        f"Walks:           {report['walks']} of {duration_text(updates * interval_s)}, "
         f"{updates_text(updates)} each, one every {interval_s:.2f} s; simulated, not measured",
         f"Mean error:      {report['mean_live_m']:.2f} m",
         f"90th percentile: {report['p90_live_m']:.2f} m",
@@ -400,15 +401,15 @@ def format_scan(site, report):
     return "\n".join(lines)
 
 
-def format_refresh_walk(site, name, walk, updates, warnings):
-    """Readable text about the recording ``name`` of a refresh ``walk`` (:class:`~lorasim.walk_recordings.Walk`), of
-    which so many ``updates`` can correct the map; ``warnings`` on 'warning:' lines."""
+def format_refresh_walk(site, walk, updates):
+    """Readable text about the recording of a refresh ``walk`` (:class:`~lorasim.walk_recordings.Walk`), of which so
+    many ``updates`` can correct the map; its warnings on 'warning:' lines."""
     return "\n".join([
         f"Site:            {site.name} (id {site.id})",
-        f"Refresh walk:    {name}, {duration_text(walk.duration_s)}",
+        f"Refresh walk:    {os.path.basename(walk.path)}, {duration_text(walk.duration_s)}",
         f"Usable:          {updates} of {updates_text(len(walk.rssi))} can correct the map: those on the way between "
         "two checkpoints with a station of the map heard",
-        *(f"warning: {text}" for text in warnings),
+        *(f"warning: {text}" for text in walk.warnings),
     ])
 
 

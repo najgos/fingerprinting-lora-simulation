@@ -5,6 +5,7 @@ import errno
 import json
 import math
 import os
+import re
 import struct
 import subprocess
 import sys
@@ -711,6 +712,24 @@ def test_walk_refuses(site, small_map, tmp_path, capsys):
     assert {path: path.read_bytes() for path in before} == before and not new.exists()
 
 
+def test_long_durations_are_given_in_hours(tmp_path, capsys):
+    site, route, walk = (tmp_path / name for name in ("site.json", "route.csv", "walk.csv"))
+    good(capsys, "new", site, "--name", "Field", "--width", "1000", "--height", "1000", "--spacing", "100")
+    # 10 lines of 1000 m between two checkpoints: 10,000 s at 1 m/s; walked at 0.6 to 1.4 m/s.
+    points = ["0,0", "1000,0"] * 5 + ["0,0"]
+    assert "10000.0 m, 2.8 h at 1 m/s" in good(capsys, "route", site, "--out", route, "--points", *points)
+    text = good(capsys, "simulate-walk", site, route, "--out", walk)
+    assert re.search(r"Duration: +\d\.\d h$", text, re.M), text
+
+
+def test_a_setting_name_in_the_name_of_a_site_stays(tmp_path, capsys):
+    site, message = tmp_path / "site.json", "got 'tx_dbm '"
+    assert message in refused(capsys, "new", site, "--name", "tx_dbm ")
+    assert "--tx-dbm" in refused(capsys, "new", site, "--name", "tx_dbm", "--tx-dbm", "1000")
+    good(capsys, "new", site, "--name", "tx_dbm", "--spacing", "1", "--frames-per-direction", "1000")
+    assert "of the site 'tx_dbm' would" in refused(capsys, "simulate-scan", site, "--out", tmp_path / "scan.csv")
+
+
 def _route(site, tmp_path, capsys):
     good(capsys, "route", site, "--out", tmp_path / "route.csv", "--points", "0,0", "20,0")
     return tmp_path / "route.csv"
@@ -724,3 +743,13 @@ def test_a_long_walk_says_how_far_it_is(site, small_map, tmp_path, capsys, monke
     assert json.loads(captured.out)["updates"] == 20
     said = captured.err.splitlines()
     assert said[0] == "map check: 1 of 20 updates" and said[-1] == "corrected route: 20 of 20 updates"
+
+
+def test_simulated_live_walks_say_how_far_they_are(site, small_map, capsys, monkeypatch):
+    monkeypatch.setattr(field_commands, "PROGRESS_S", 0.0)
+    assert main(["field", "simulate-live", str(site), str(small_map), "--track-walks", "3", "--track-minutes", "1",
+                 "--json"]) == 0
+    captured = capsys.readouterr()
+    total = 3 * json.loads(captured.out)["updates"]
+    assert captured.err.splitlines() == [*(f"simulated walks: {k} of 3 done" for k in (1, 2)),
+                                         *(f"live position: {k} of {total} updates" for k in range(1, total + 1))]

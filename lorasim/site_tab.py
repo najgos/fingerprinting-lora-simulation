@@ -62,6 +62,7 @@ from lorasim.reports import (
     virtual_scan_report,
 )
 from lorasim.routes import Route, make_lines, make_route, save_route
+from lorasim.simulation import _check_settings
 from lorasim.site_dialog import SiteDialog
 from lorasim.sites import Site, save_plan, save_site
 from lorasim.sweeps import Cancelled
@@ -197,6 +198,10 @@ class _State:
         return [self.site_path, *(self.scan.paths if self.scan else ()),
                 *(walk.path for walk in (self.refresh, self.routes and self.routes.result.walk) if walk)]
 
+    def files_and_map(self):
+        """The same with the map."""
+        return [*self.files_read(), *([self.map_path] if self.map_path else [])]
+
 
 class Stop:
     """What tells a step in the worker thread to stop, as a ``threading.Event`` does, until it writes its file."""
@@ -232,7 +237,7 @@ class SiteTab(QWidget):
         self._state = _State()
         self._dialog = None  # made when it is needed first; keeps the values of a site that was not saved
         self._folder = ""  # where the file dialogs open: at first Qt's choice
-        self._stop, self._what, self._said = None, "", []  # of the step that runs; its latest progress
+        self._stop, self._said = None, []  # of the step that runs; its latest progress
         self._came_from = None  # the button whose step runs, and what has had the focus since
         self._buttons = {}
         self._timer = QTimer(self)
@@ -393,6 +398,11 @@ class SiteTab(QWidget):
         layout.addWidget(self._place, 1)
         return side
 
+    @property
+    def pictures_button(self):
+        """The button "Save pictures...", for the menu of the window."""
+        return self._buttons["pictures_save"]
+
     # --- what the tab shows -------------------------------------------------------------------------------
 
     def update_buttons(self):
@@ -483,7 +493,7 @@ class SiteTab(QWidget):
         def progress(text):  # called in the worker thread: only keeps the text
             said[:] = [text]
 
-        self._stop, self._what, self._said = stop, what, said
+        self._stop, self._said = stop, said
         button = QApplication.focusWidget()
         self._host.start_work(lambda: job(stop, progress), show, f"{what} ...", stop, what)
         self._came_from = (button, QApplication.focusWidget()) if button in self._buttons.values() else None
@@ -491,7 +501,8 @@ class SiteTab(QWidget):
 
     def _show_progress(self):
         if self._host.is_busy() and not self._stop.is_set() and self._said:
-            self._host.say(f"{self._what}: {self._said[0]}")
+            text = self._said[0]
+            self._host.say(text[:1].upper() + text[1:])
 
     # --- asking for files ---------------------------------------------------------------------------------
 
@@ -582,7 +593,7 @@ class SiteTab(QWidget):
         path = self._ask_save(f"Save the {what} as CSV", name, CSV)
         if not path:
             return
-        read = [*self._state.files_read(), *([self._state.map_path] if self._state.map_path else [])]
+        read = self._state.files_and_map()
 
         def write(stop, _):
             check_output(path, "CSV file", read)
@@ -688,7 +699,7 @@ class SiteTab(QWidget):
             walk, updates = value
             self._done(f"Read the refresh walk: {updates} updates can correct the map{_warnings_text(walk.warnings)}. "
                        "Next: make the map again.", dataclasses.replace(self._state, refresh=walk),
-                       report=format_refresh_walk(site, os.path.basename(path), walk, updates, walk.warnings))
+                       report=format_refresh_walk(site, walk, updates))
 
         self._run("Reading the refresh walk", read, show)
 
@@ -704,8 +715,10 @@ class SiteTab(QWidget):
 
         def show(routes):
             result, report = routes
+            compared = any(result.errors(route)[0] for route in ("live", "corrected"))
             self._done(f"Read the walk of {duration_text(report['duration_s'])}{_warnings_text(report['warnings'])}. "
-                       "The report has the errors.", dataclasses.replace(self._state, routes=routes), "Walk: routes",
+                       f"The report {'has the errors' if compared else 'says why there is no error'}.",
+                       dataclasses.replace(self._state, routes=routes), "Walk: routes",
                        format_walk(state.site, report, result))
 
         self._run("Reading the walk", lambda stop, progress: steps.work_out_routes(
@@ -726,8 +739,7 @@ class SiteTab(QWidget):
         names = [name for files, _ in groups for name, _ in files]
 
         def draw(stop, progress):
-            steps.check_figures(folder, [file for files, _ in groups for file in files], [
-                *state.files_read(), *([state.map_path] if state.map_path else [])])
+            steps.check_figures(folder, [file for files, _ in groups for file in files], state.files_and_map())
             steps.save_figures(folder, groups, stop.is_set, progress, stop.commit)
 
         self._run("Saving the pictures", draw, lambda _: self._done(
@@ -741,6 +753,7 @@ class SiteTab(QWidget):
         self.update_world()
         try:
             world = self._host.world_settings()
+            _check_settings(world)
         except ValueError as exc:
             self._host.say_error(ValueError(f"{exc} (in the panel of the other tabs)"))
             return
@@ -817,7 +830,9 @@ def _warnings_text(warnings):
 
 
 def _read_points(text):
-    """The checkpoints typed as ``"5,5 55,5"``, pairs of m; brackets and spaces beside the commas do not matter."""
+    """The checkpoints typed as ``"5,5 55,5"``, pairs of m; brackets, spaces beside the commas and commas between two
+    pairs in brackets do not matter."""
+    text = re.sub(r"\)\s*,\s*\(", " ", text)
     text = re.sub(r"\s*,\s*", ",", re.sub(r"[();]", " ", text).strip())
     if not text:
         raise ValueError("no checkpoints yet: type them as x,y in m with spaces between them, for example 5,5 55,5")

@@ -592,6 +592,20 @@ def test_checkpoint_numbers_on_a_canvas_belong_to_their_checkpoint(width, height
             assert len(shown) == len(route.points) == 20, name  # there is room for all
 
 
+@pytest.mark.parametrize("draw", ["walk", "site"])
+def test_ends_that_look_like_one_place_share_their_numbers(draw):
+    """300 m on about 300 pixels: 1 m apart is one place there, 40 m apart are two."""
+    site = Site("Garden", Settings(width_m=300.0, height_m=300.0, spacing_m=30.0), 2)
+    for gap_m, expected in ((1, {"1, 4"}), (40, {"1", "4"})):
+        route = make_route(site, [(100, 100), (200, 100), (200, 200), (100, 100 + gap_m)])
+        fig = (figure_walk(*lines_walk(site, route), size_px=SMALLEST) if draw == "walk"
+               else figure_site(site, None, route, size_px=SMALLEST))
+        drawn(fig)
+        shown = {text.get_text() for text in fig.axes[0].texts if text.get_visible() and text.get_text()[:1].isdigit()
+                 and text.get_color() != NODE_ARROW_COLOUR}
+        assert shown == {"2", "3", *expected}, gap_m
+
+
 @pytest.mark.parametrize("size_px", [USUAL, SMALLEST])
 @pytest.mark.parametrize("width, height, spacing, points", [
     (50.0, 80.0, 10.0, [(5, 5), (45, 5), (45, 75), (5, 75), (5, 5)]),

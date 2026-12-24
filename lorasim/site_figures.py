@@ -9,6 +9,7 @@ window: a title of one line, and plots as large as they can be, also after the w
 import functools
 import math
 from types import SimpleNamespace
+from typing import NamedTuple
 
 import numpy as np
 from matplotlib.colors import ListedColormap
@@ -19,6 +20,7 @@ from matplotlib.patheffects import withStroke
 
 from lorasim.figure_layout import (
     CanvasLayout,
+    Label,
     Legend,
     Title,
     WrappedTitle,
@@ -78,6 +80,7 @@ MAX_NODE_NUMBERS = 40  # tried on the map
 # Kept free on a canvas between a number and its neighbour at the side, in font sizes: about the width of a digit, so
 # that two numbers do not read as one, and more around the number of a node, which looks like that of a checkpoint.
 NUMBER_SPACE, NODE_NUMBER_SPACE = (0.6, 0.0), (2.0, 0.5)
+SAME_PLACE_PT = 3.0  # two checkpoints nearer to each other than this look like one, too close for a number each
 ROUTE_LINES = 25  # a route longer than this many times the longer side of the area gets a thinner line
 
 # The routes of a walk have the names of the paths of a tracked walk.
@@ -145,8 +148,7 @@ def figure_site(site, refresh_route=None, route=None, size_px=None):
         numbers.append(_checkpoint_labels(ax, enumerate(given.points.tolist(), start=1), 10, checkpoints,
                                           color=ROUTE_COLOURS[name], **halo))
     entries["stations"] = _handle(triangles)
-    first = 0 if size_px is None else 2  # on a canvas the ends of both routes choose before the other numbers
-    ends, rest = ([label for some in numbers for label in some[part]] for part in (slice(first), slice(first, None)))
+    rest = [label for some in numbers for label in some.others]
     rest += _node_labels(ax, site, checkpoints, color=NODE_ARROW_COLOUR, **halo)
     spacing_m = np.hypot(*(site.nodes[1] - site.nodes[0]))
     full_sizes = {line: (line.get_linewidth(), line.get_markersize(), line.get_markeredgewidth())
@@ -170,6 +172,7 @@ def figure_site(site, refresh_route=None, route=None, size_px=None):
             arrows_for = inch_m
         size_arrows(arrows, scale, False)
         marks = [(x, y, 6 * scale) for x, y in stations]
+        ends = [label for some in numbers for label in some.ends_at(inch_m)]
         # On a canvas even before the names, but not at the cost of a name.
         if size_px is None or not place_labels(ax, [*ends, *names, *rest], marks):
             place_labels(ax, [*names, *ends, *rest], marks)
@@ -221,11 +224,29 @@ def _node_labels(ax, site, checkpoints, **look):
             for i in chosen]
 
 
+class _Numbers(NamedTuple):
+    """The labels of the checkpoints of a route. On a canvas the ends of all routes choose their places first."""
+
+    ends: list  # the first two to choose: those of the first and the last checkpoint; none for a file
+    together: Label | None  # of both, where they are too close for a number each; None when they are at one place
+    others: list
+
+    def ends_at(self, inch_m):
+        """The labels to place for the ends on a map of so many metres per inch; what they do without is hidden."""
+        if self.together is None:
+            return self.ends
+        first, last = (label.text for label in self.ends)
+        joined = math.dist(first.xy, last.xy) / inch_m * 72 < SAME_PLACE_PT
+        for text in (first, last) if joined else (self.together.text,):
+            text.set_visible(False)
+        return [self.together] if joined else self.ends
+
+
 def _checkpoint_labels(ax, numbered, size, among=None, **look):
-    """The numbers of the checkpoints ``numbered``, pairs of a number and a place in walking order. Those at one place
-    share a label, on the side where the route does not pass. ``among`` is given for a canvas, which may be too small
-    for all: the places (n, 2) of all checkpoints on the map. A number that would not clearly belong to its
-    own is left out, and the first and the last checkpoint choose first."""
+    """The :class:`_Numbers` of the checkpoints ``numbered``, pairs of a number and a place in walking order. Those at
+    one place share a label, on the side where the route does not pass. ``among`` is given for a canvas, which may be
+    too small for all: the places (n, 2) of all checkpoints on the map. A number that would not clearly belong to its
+    own is left out."""
     numbered = list(numbered)
     numbers, legs = {}, {}
     places = np.array([place for _, place in numbered], dtype=float).reshape(-1, 2)
@@ -235,15 +256,20 @@ def _checkpoint_labels(ax, numbered, size, among=None, **look):
             there.append(number)
         legs.setdefault(tuple(place), []).extend(_legs(places[max(i - 1, 0):i + 2], min(i, 1)))
     chosen = list(numbers)[::math.ceil(len(numbers) / MAX_CHECKPOINT_NAMES) or 1]
-    if among is not None and numbered:
-        chosen = dict.fromkeys([chosen[0], tuple(numbered[-1][1]), *chosen])
-    labels = []
-    for place in chosen:
-        there = numbers[place]
+
+    def label(among, place, *more):
+        """One at the ``place`` for the checkpoints there and at the ``more`` places."""
+        there = [number for one in (place, *more) for number in numbers[one]]
         text = ", ".join(map(str, there[:3])) + (", ..." if len(there) > 3 else "")
-        labels.append(add_label(ax, text, place, size, legs[place], among=among,
-                                **({} if among is None else {"space": NUMBER_SPACE}), **look))
-    return labels
+        return add_label(ax, text, place, size, [leg for one in (place, *more) for leg in legs[one]], among=among,
+                         **({} if among is None else {"space": NUMBER_SPACE}), **look)
+
+    if among is None or not numbered:
+        return _Numbers([], None, [label(None, place) for place in chosen])
+    first, last = chosen[0], tuple(numbered[-1][1])
+    labels = [label(among, place) for place in dict.fromkeys([first, last, *chosen])]
+    together = label(among[(among != last).any(axis=1)], first, last) if first != last else None
+    return _Numbers(labels[:2], together, labels[2:])
 
 
 def _legs(points, i):
@@ -450,7 +476,8 @@ def figure_walk(site, device_map, result, highlight=None, size_px=None):
         size_arrows(arrows, scale, outline)
         marks = [(*place, scale * (MARK_SIZES[name] + RING_WIDTHS[name]) / 2)
                  for name, places in ends.items() for place in places]
-        place_labels(ax, numbers, [*marks, *((x, y, 6 * scale) for x, y in stations)])
+        marks += [(x, y, 6 * scale) for x, y in stations]
+        place_labels(ax, [*numbers.ends_at(inch_m), *numbers.others], marks)
 
     bars = [fig.add_axes((0.1, 0.02 + 0.05 * i, 0.5, 0.03)) for i in range(len(labels), 0, -1)]
     draw_time_bars(bars, look, labels, "time (min), light to dark")

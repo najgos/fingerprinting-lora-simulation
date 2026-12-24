@@ -154,22 +154,16 @@ def figure_map(result):
     ax.set_ylabel("y (m)")
     fig.suptitle(f"Map: {result.n_nodes} grid nodes, {test_x.size} test points, mean error {result.mean_error_m:.1f} m"
                  "\n(lines join each test point to its estimate)")
-    _legend_outside(fig, ax, place, ncols=4)
-    return fig
-
-
-def _legend_outside(fig, ax, place, ncols, **legend):
-    """The legend of a map beside it (``place`` "right") or under it ("below", in ``ncols`` columns)."""
-    # It is anchored to the axes, moved in inches past the station names beside them or past the x label under them;
-    # "compressed" keeps the title and the legend next to the axes when the figure has room to spare.
+    # The legend is anchored to the axes, moved in inches past the station names beside them or past the x label
+    # under them; "compressed" keeps the title and the legend next to the axes when the figure has room to spare.
     if place == "right":
         beside = offset_copy(ax.transAxes, fig=fig, x=MAP_LEGEND_SHIFT_IN["right"], units="inches")
-        ax.legend(loc="upper left", bbox_to_anchor=(1.0, 1.0), bbox_transform=beside, borderaxespad=0.0, **legend)
+        ax.legend(loc="upper left", bbox_to_anchor=(1.0, 1.0), bbox_transform=beside, borderaxespad=0.0)
     else:
         below = offset_copy(ax.transAxes, fig=fig, y=-MAP_LEGEND_SHIFT_IN["below"], units="inches")
-        ax.legend(loc="upper center", bbox_to_anchor=(0.5, 0.0), bbox_transform=below, ncols=ncols, borderaxespad=0.0,
-                  **legend)
+        ax.legend(loc="upper center", bbox_to_anchor=(0.5, 0.0), bbox_transform=below, ncols=4, borderaxespad=0.0)
     fig.set_layout_engine("compressed")
+    return fig
 
 
 def grid_shape(result):
@@ -248,7 +242,7 @@ def figure_rssi(result):
     """One panel per station with that station's map fingerprints on the grid (see :func:`station_maps`)."""
     rssi = np.asarray(result.map_rssi, dtype=float)
     return station_maps(result, rssi, "RSSI map: mean fingerprint per grid node and station "
-                         "(one colour scale, 1st-99th percentile)", "RSSI (dBm)", *rssi_scale(rssi), "both")
+                        "(one colour scale, 1st-99th percentile)", "RSSI (dBm)", *rssi_scale(rssi), "both")
 
 
 def figure_coverage(result, scan_frames):
@@ -261,7 +255,7 @@ def figure_coverage(result, scan_frames):
         raise ValueError(f"scan_frames must be a whole number of at least 1, got {scan_frames!r}")
     share = 100.0 * np.asarray(result.map_frames, dtype=float) / scan_frames
     return station_maps(result, share, f"Coverage: received scan frames per grid node and station "
-                         f"(of {scan_frames} per station)", "received frames (%)", 0.0, 100.0, "neither")
+                        f"(of {scan_frames} per station)", "received frames (%)", 0.0, 100.0, "neither")
 
 
 def figure_errors(result):

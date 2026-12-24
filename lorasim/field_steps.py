@@ -108,7 +108,7 @@ def refresh_updates(scan, walk):
     try:
         return refresh_walk(scan, walk)
     except MODEL_ERRORS as exc:
-        raise _no_map(scan, walk, exc) from None
+        raise UsageError(f"{str(walk.path)!r} cannot correct a map: {exc}") from None
 
 
 def make_map(site, scan, walk=None, stop=None, progress=None):
@@ -119,7 +119,8 @@ def make_map(site, scan, walk=None, stop=None, progress=None):
         raw = make_device_map(site, scan, refresh, stop, None if progress is None else lambda done: progress(
             f"making the map: {done} steps done"))
     except MODEL_ERRORS as exc:
-        raise _no_map(scan, walk, exc) from None
+        paths = [*scan.paths, *([] if walk is None else [walk.path])]
+        raise UsageError(f"no map can be made from {', '.join(repr(str(path)) for path in paths)}: {exc}") from None
     device_map = parse_device_map(raw)
     updates, warnings = None, map_warnings(scan)
     if walk is not None:
@@ -127,11 +128,6 @@ def make_map(site, scan, walk=None, stop=None, progress=None):
         updates, warnings = len(refresh.rssi), [*walk.warnings_beside(scan.paths), *warnings]
     warnings = [*scan.warnings_beside([] if walk is None else [walk.path]), *warnings]
     return MadeMap(raw, device_map, device_map_report(site, scan, device_map, updates, warnings))
-
-
-def _no_map(scan, walk, reason):
-    paths = [*scan.paths, *([] if walk is None else [walk.path])]
-    return UsageError(f"no map can be made from {', '.join(repr(str(path)) for path in paths)}: {reason}")
 
 
 # --- a walk ----------------------------------------------------------------------------------------------------------

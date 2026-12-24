@@ -97,8 +97,9 @@ def refresh_walk(scan, walk):
     heard = np.isfinite(walk.rssi[:, scan.map_frames.any(axis=0)]).any(axis=1)
     used = np.isfinite(walk.facing) & heard
     if used.sum() < MIN_REFRESH_UPDATES:
-        raise ValueError(f"the refresh walk has {updates_text(used.sum())} on the way between two checkpoints pressed "
-                         f"one after the other with a station of the map heard; {MIN_REFRESH_UPDATES} are needed")
+        # The numbers stand at the end, which the status line of the window shows also of a long text.
+        raise ValueError("on the way between two checkpoints pressed one after the other, with a station of the map "
+                         f"heard, the refresh walk has {updates_text(used.sum())}; {MIN_REFRESH_UPDATES} are needed")
     return RefreshWalk(*walk.known[used].T, walk.facing[used], walk.rssi[used])
 
 
@@ -170,7 +171,7 @@ def make_device_map(site, scan, refresh=None, stop=None, progress=None):
 
 def _check_heard(scan):
     if not scan.map_frames.any():
-        raise ValueError("no station was heard in any measurement")
+        raise ValueError("no station was heard in any measurement of the scan")
 
 
 def map_warnings(scan):

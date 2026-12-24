@@ -326,7 +326,7 @@ def _run_simulate_live(args):
         check_output(args.csv, "CSV file", [args.site, args.map])
     site = steps.open_site(args.site)
     device_map = steps.open_map(site, args.map)
-    live = simulate_live(site, device_map, settings)
+    live = simulate_live(site, device_map, settings, _progress())
     steps.check_live(live.mean_live_m, args.map)
     if args.csv is not None:
         write_output(args.csv, "CSV file", lambda: save_live_csv(live, args.csv))

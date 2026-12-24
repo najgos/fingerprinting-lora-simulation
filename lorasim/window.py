@@ -14,7 +14,8 @@ result; it stops the tracking within a few seconds. Closing the window does the 
 
 The File menu saves the figures as PNG files and exports the map, sweep, comparison and tracking CSV files; its entries
 open a file dialog and then call ``save_figures`` / ``export_csv`` / ``export_sweep_csv`` / ``export_compare_csv`` /
-``export_track_csv``, which never open one.
+``export_track_csv``, which never open one. While the tab Real site is shown, Save figures presses its button
+"Save pictures..." instead.
 
 The tab Real site is in ``lorasim.site_tab``. It starts its work through the window too, so that only one thing works at
 a time, and Cancel and the status line serve both. While it is shown the panel is hidden.
@@ -151,6 +152,7 @@ PANEL_GROUPS = tuple((title, tuple((row.field, row.label) for row in SETTING_OPT
                      for title in dict.fromkeys(row.group for row in SETTING_OPTIONS))
 
 OPTIONS = {row.field: row.option for row in SETTING_OPTIONS}
+
 
 def parse_sweep_values(text):
     """The values typed into ``sweep_values``: ``None`` when empty (the defaults), else a list of floats.
@@ -487,7 +489,8 @@ class MainWindow(QMainWindow):
         for name, text, tip, slot, keys in (
                 ("save_figures", "Save figures...", "Saves map.png, rssi.png, coverage.png and errors.png after a "
                  "run, sweep.png after a sweep, compare.png after a comparison, and track.png and track_time.png "
-                 "(the walk and highlight shown) after a tracking, into a folder.",
+                 "(the walk and highlight shown) after a tracking, into a folder. In the tab Real site it saves the "
+                 "pictures of that tab instead, as its button \"Save pictures...\".",
                  self._ask_save_figures, QKeySequence.StandardKey.Save),
                 ("export_csv", "Export map CSV...", "Writes the fingerprint map of the last run as a CSV file "
                  "(x_m, y_m, rssi_s1..s4, frames_s1..s4).", self._ask_export_csv, None),
@@ -780,6 +783,7 @@ class MainWindow(QMainWindow):
             world = self.world_settings()
         except ValueError:
             return "settings that cannot be read"
+
         def like(key):
             """The preset with what does not belong to the world as it is now."""
             return dataclasses.replace(preset_settings(key), seed=world.seed,
@@ -974,15 +978,18 @@ class MainWindow(QMainWindow):
         """What starts work or saves its results is enabled only while no work runs."""
         for button in self._work_buttons:
             button.setEnabled(not self._busy)
-        self._update_save_actions()
         self._site_tab.update_buttons()
+        self._update_save_actions()
 
-    def _tab_changed(self, index):
+    def _in_site_tab(self):
+        return self._tabs.currentWidget() is self._site_tab
+
+    def _tab_changed(self, *_):
         """The panel belongs to the simulator; the tab Real site has its room for the picture."""
-        in_site_tab = self._tabs.widget(index) is self._site_tab
-        self._panel.setVisible(not in_site_tab)
-        if in_site_tab:
+        self._panel.setVisible(not self._in_site_tab())
+        if self._in_site_tab():
             self._site_tab.update_world()
+        self._update_save_actions()
 
     def _cancelled_status(self):
         """The status line after Cancel stopped the running work."""
@@ -1193,13 +1200,18 @@ class MainWindow(QMainWindow):
         """The File menu's entries work only when there is something to save and no work runs."""
         idle = not self._busy
         results = (self._result, self._sweep_result, self._compare_result, self._track_result)
-        self._save_actions["save_figures"].setEnabled(idle and any(r is not None for r in results))
+        self._save_actions["save_figures"].setEnabled(
+            self._site_tab.pictures_button.isEnabled() if self._in_site_tab()
+            else idle and any(r is not None for r in results))
         self._save_actions["export_csv"].setEnabled(idle and self._result is not None)
         self._save_actions["export_sweep_csv"].setEnabled(idle and self._sweep_result is not None)
         self._save_actions["export_compare_csv"].setEnabled(idle and self._compare_result is not None)
         self._save_actions["export_track_csv"].setEnabled(idle and self._track_result is not None)
 
     def _ask_save_figures(self):
+        if self._in_site_tab():
+            self._site_tab.pictures_button.click()
+            return
         folder = QFileDialog.getExistingDirectory(self, "Save the figures into a folder", self._save_folder)
         if folder:
             self._save_folder = folder

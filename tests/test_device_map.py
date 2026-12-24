@@ -388,8 +388,8 @@ def test_a_refresh_walk_that_is_too_short_is_refused(tmp_path):
     walk.facing[20:] = np.nan
     assert parse_device_map(corrected(LARGE, scan, walk)).refreshed
     walk.facing[19] = np.nan
-    with pytest.raises(ValueError, match="the refresh walk has 19 updates on the way .*; 20 are needed"):
+    with pytest.raises(ValueError, match="the refresh walk has 19 updates; 20 are needed"):
         refresh_walk(scan, walk)
     walk.facing[1:] = np.nan
-    with pytest.raises(ValueError, match="the refresh walk has 1 update on the way"):
+    with pytest.raises(ValueError, match="the refresh walk has 1 update;"):
         refresh_walk(scan, walk)

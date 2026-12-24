@@ -138,6 +138,10 @@ Measured in the 12 worlds of E2.K5, several random streams each; the existing tr
 - Several scan files are read in the order of their names (scan-2 before scan-10).
 - Size of the pictures: the user first found "Site" and "Walk: routes" small (300 x 30 m in the smallest window), then decided to leave them as they are:
   true proportions, no stretching, layout unchanged.
+- Ctrl+S (File > Save figures) presses "Save pictures..." of the tab while "Real site" is shown, and is enabled with it.
+- On a canvas the first and last checkpoint share one label ("1, 4") when they are closer than 3 pt (`SAME_PLACE_PT`).
+- A refusal in the status line ends with its reason: long texts are cut in the middle.
+- The New site dialog says "Area width/height"; the simulator panel keeps "Width (m)", "Height (m)".
 - `figure_site`: station names choose their place first only if one would otherwise not be clear.
 
 ## Interface

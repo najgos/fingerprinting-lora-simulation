@@ -231,12 +231,43 @@ def test_checkpoints_may_be_typed_with_brackets_and_spaces(tab, recorded, tmp_pa
     assert (tmp_path / "route.csv").read_bytes() == open(recorded["route.csv"], "rb").read()
 
 
+def test_commas_between_checkpoints_in_brackets_do_not_matter():
+    assert site_tab._read_points("(1,2),(3, 4) , (5,6)") == [(1, 2), (3, 4), (5, 6)]
+
+
 def test_a_wrong_setting_of_the_panel_is_named_for_the_virtual_receiver(tab, recorded):
     tab.up_to(recorded, "site")
     tab.asked.clear()
+    tab.find("sigma_db").setValue(-1)  # a number, but not one that is allowed
+    status = tab.click("virtual_scan")
+    assert status.startswith("error: Standard deviation") and status.endswith("(in the panel of the other tabs)")
     tab.find("k_factor").setText("x")
     status = tab.click("virtual_scan")
     assert status.startswith("error: ") and "panel of the other tabs" in status and not tab.asked
+
+
+def test_a_walk_without_errors_is_not_said_to_have_them(tab, recorded, tmp_path):
+    tab.up_to(recorded, "site", "map", "walk")
+    assert tab.status.endswith("The report has the errors.")
+    lines = open(recorded["walk.csv"], encoding="ascii").read().splitlines()
+    path = tmp_path / "walk.csv"
+    path.write_text("".join(line + "\n" for line in lines if ",point," not in line), encoding="ascii")
+    assert tab.click("walk_read", path).endswith("The report says why there is no error.")
+    assert "no error, because" in tab.find("site_report").toPlainText()
+
+
+def test_save_figures_in_the_menu_saves_the_pictures_of_the_tab_shown(tab, recorded, tmp_path):
+    action, tabs = tab.find("save_figures"), tab.window._tabs
+    assert not action.isEnabled()
+    tab.up_to(recorded, "site")
+    assert action.isEnabled()
+    tab.files = [str(tmp_path)]
+    action.trigger()
+    assert tab.wait().startswith("Saved site.png") and os.listdir(tmp_path) == ["site.png"]
+    tabs.setCurrentIndex(0)
+    assert not action.isEnabled()  # no result of the simulator yet
+    tabs.setCurrentIndex(6)
+    assert action.isEnabled()
 
 
 def waiting(monkeypatch, name, tab):
@@ -266,7 +297,7 @@ def test_cancel_ends_the_work_and_keeps_everything(tab, recorded, tmp_path, monk
     assert tab.enabled() == set() and not tab.find("run").isEnabled() and tab.find("cancel").isEnabled()
     assert "Wait until the running work has ended" in tab.find("site_open").toolTip()
     tab.wait(lambda: len(said) >= 2)
-    assert all(text.startswith("Making the map: part ") for text in said)
+    assert all(text.startswith("Part ") for text in said)
     assert seen["calls"] > 100 * len(said)  # shown from time to time, however often the step says it
     tab.find("cancel").click()
     assert "Cancelling" in tab.status
@@ -399,6 +430,10 @@ def test_the_dialog_of_a_new_site(tab, tmp_path):
         assert dialog.isVisible() and "ame" in part(dialog, "site_error").text()
         part(dialog, "site_name").setText("Yard")
         assert part(dialog, "site_error").text() == ""
+        part(dialog, "site_spacing_m").lineEdit().setText("1o")  # typed by mistake
+        assert "not known yet" in part(dialog, "site_summary").text()
+        part(dialog, "site_spacing_m").lineEdit().setText("10")
+        assert "66 nodes" in part(dialog, "site_summary").text()
         part(dialog, "site_stations").setText("1,1")
         dialog.findChild(QPushButton, "site_create").click()
         assert dialog.isVisible() and part(dialog, "site_error").text().startswith("Stations")

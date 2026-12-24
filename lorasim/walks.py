@@ -55,7 +55,7 @@ from lorasim.simulation import (
     _check_settings,
     _station_positions,
 )
-from lorasim.sweeps import check_stop, stop_point
+from lorasim.sweeps import check_stop, stop_point, stoppable
 
 UPDATE_S = 2.0  # frames are averaged over about this time when a station sends more often
 MAX_INTERVAL_S = 3600.0  # the longest walk; a longer update could not follow anybody
@@ -312,20 +312,21 @@ def _world(s, rng):
             fields(s.time_sigma_db, np.random.default_rng([int(s.seed), 5]))], drift
 
 
-def simulate_walks(settings, stop=None):
+def simulate_walks(settings, stop=None, progress=None):
     """Simulate the walks and the refresh walk of ``settings``; returns :class:`SimulatedWalks`.
 
     ``stop`` (optional) is called before every part of the work (at most about a second each); when it returns True,
-    :class:`~lorasim.sweeps.Cancelled` is raised. ValueError for settings :func:`check_walks` refuses.
+    :class:`~lorasim.sweeps.Cancelled` is raised. ``progress`` (optional) is called with the number of walks done.
+    ValueError for settings :func:`check_walks` refuses.
     """
     check_walks(settings)
     check_stop(stop)
     # Extreme but valid settings may overflow inside numpy; the RSSI is checked instead.
     with np.errstate(over="ignore", divide="ignore", invalid="ignore", under="ignore"):
-        return _simulate_walks(settings, stop)
+        return _simulate_walks(settings, stop, progress)
 
 
-def _simulate_walks(s, stop):
+def _simulate_walks(s, stop, progress):
     frame_s, n_frames = update_timing(s)
     interval_s = n_frames * frame_s
 
@@ -343,7 +344,7 @@ def _simulate_walks(s, stop):
     paths = [_walk_path(s, n * interval_s, rng) for _ in range(int(s.track_walks))]
     time_s, t = middles(n), frame_times(n)
     rssi = [receiver.updates(n_frames, *path.position(t), path.direction(t), path.stays(t), [*since_scan, drift])
-            for path in paths]
+            for path in stoppable(paths, stop, progress, every=1)]
     true_x, true_y = np.stack([path.position(time_s) for path in paths], axis=1)
 
     refresh_time_s, planned_x, planned_y, planned_facing = 0.0, np.empty(0), np.empty(0), np.empty(0)
