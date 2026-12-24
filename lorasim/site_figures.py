@@ -125,7 +125,9 @@ def figure_site(site, refresh_route=None, route=None, size_px=None):
     triangles, = ax.plot(*stations.T, linestyle="none", marker="^", markersize=11, color=STATION_COLOUR,
                          markeredgecolor="black", zorder=6, clip_on=False)
     halo = {"path_effects": [withStroke(linewidth=2.5, foreground="white")]}
-    names = [add_label(ax, f"s{i}", place, 11, fontweight="bold", **halo) for i, place in enumerate(stations, start=1)]
+    on_canvas = {} if size_px is None else {"among": stations, "needed": True}
+    names = [add_label(ax, f"s{i}", place, 11, fontweight="bold", **on_canvas, **halo)
+             for i, place in enumerate(stations, start=1)]
     routes = [("refresh", "refresh route", refresh_route), ("route", "route", route)]
     checkpoints = [given.points for *_, given in routes if given is not None]
     # Given to the numbers on a canvas only.
@@ -143,10 +145,9 @@ def figure_site(site, refresh_route=None, route=None, size_px=None):
         numbers.append(_checkpoint_labels(ax, enumerate(given.points.tolist(), start=1), 10, checkpoints,
                                           color=ROUTE_COLOURS[name], **halo))
     entries["stations"] = _handle(triangles)
-    ends = 0 if size_px is None else 2  # the first and the last number of both routes choose before all others
-    labels = [*(label for some in numbers for label in some[:ends]), *names,
-              *(label for some in numbers for label in some[ends:])]
-    labels += _node_labels(ax, site, checkpoints, color=NODE_ARROW_COLOUR, **halo)
+    first = 0 if size_px is None else 2  # on a canvas the ends of both routes choose before the other numbers
+    ends, rest = ([label for some in numbers for label in some[part]] for part in (slice(first), slice(first, None)))
+    rest += _node_labels(ax, site, checkpoints, color=NODE_ARROW_COLOUR, **halo)
     spacing_m = np.hypot(*(site.nodes[1] - site.nodes[0]))
     full_sizes = {line: (line.get_linewidth(), line.get_markersize(), line.get_markeredgewidth())
                   for line in lines.values()}
@@ -168,7 +169,10 @@ def figure_site(site, refresh_route=None, route=None, size_px=None):
                 arrow.arrow_patch.set_facecolor(NODE_ARROW_COLOUR)
             arrows_for = inch_m
         size_arrows(arrows, scale, False)
-        place_labels(ax, labels, [(x, y, 6 * scale) for x, y in stations])
+        marks = [(x, y, 6 * scale) for x, y in stations]
+        # On a canvas even before the names, but not at the cost of a name.
+        if size_px is None or not place_labels(ax, [*ends, *names, *rest], marks):
+            place_labels(ax, [*names, *ends, *rest], marks)
 
     title = Title(fig, site.name, f": {s.width_m:g} m x {s.height_m:g} m, {_nodes_count(len(site.nodes))}")
     legend = Legend(ax, entries, handlelength=2.0, handletextpad=0.5, columnspacing=0.9)

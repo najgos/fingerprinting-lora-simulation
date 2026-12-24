@@ -67,7 +67,7 @@ def test_layout_and_defaults(win):
     assert win.width() >= 1200 and win.height() >= 800
     tabs = find(win, "tabs", QTabWidget)
     assert [tabs.tabText(i) for i in range(tabs.count())] == ["Map", "RSSI / coverage", "Error", "Sweeps",
-                                                                     "Compare", "Tracking"]
+                                                                     "Compare", "Tracking", "Real site"]
     find(win, "status", QLabel)
     find(win, "run", QPushButton)
     assert win.settings() == Settings()

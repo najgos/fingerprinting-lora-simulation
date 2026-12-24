@@ -110,6 +110,27 @@ def test_a_long_step_can_be_followed_and_stopped_anywhere(name, folder):
         assert left == []
 
 
+@pytest.mark.parametrize("name, what", [("routes", "map check"), ("virtual walk with a map", None)])
+def test_a_stop_reaches_the_live_positions(name, what, folder, monkeypatch):
+    """They ask themselves; the steps around them would notice a stop only once all the positions are there."""
+    from lorasim import virtual_receiver
+    done, live = [], virtual_receiver.live_positions
+
+    def watched(device_map, rssi, rng, stop=None, progress=None):
+        def count(updates):
+            done.append(updates)
+            if progress is not None:
+                progress(updates)
+
+        return live(device_map, rssi, rng, stop and (lambda: len(done) >= 3 or stop()), count)
+
+    monkeypatch.setattr(virtual_receiver, "live_positions", watched)
+    monkeypatch.setattr(steps, "live_positions", watched)
+    with pytest.raises(Cancelled):
+        long_steps(folder)[name](stop=lambda: False)
+    assert len(done) == 3
+
+
 def test_what_the_progress_says(folder):
     said = []
     updates = long_steps(folder)["routes"](progress=said.append)["updates"]
@@ -176,3 +197,47 @@ def test_a_step_that_is_refused_or_stopped_writes_nothing(folder):
         with pytest.raises(Cancelled):
             step(stop=lambda: True)
     assert {name: (folder / name).read_bytes() for name in os.listdir(folder)} == before
+
+
+def test_the_pictures_are_written_only_when_all_are_drawn(folder, tmp_path):
+    scan = steps.open_scan(SITE, [str(folder / "scan.csv")])
+    groups = [(steps.SITE_FIGURES, (SITE,)), (steps.SCAN_FIGURES, (SITE, scan))]
+    target, said, asked = tmp_path / "pictures", [], []
+
+    def not_now():
+        raise Cancelled("not now")
+
+    for options in ({"stop": lambda: asked.append(1) or len(asked) == 3}, {"ready": not_now}):
+        with pytest.raises(Cancelled):
+            steps.save_figures(str(target), groups, **options)
+        assert not target.exists()
+    steps.save_figures(str(target), groups, progress=said.append)
+    assert said == [f"drawing the pictures: {n} of 3 done" for n in range(3)]
+    assert sorted(os.listdir(target)) == ["coverage.png", "rssi.png", "site.png"]
+
+
+def test_a_file_is_replaced_only_by_a_whole_one(tmp_path):
+    from lorasim.outputs import write_whole
+    path = tmp_path / "file.csv"
+
+    def write(new):
+        with open(new, "w") as fh:
+            fh.write("new")
+
+    def half(new):
+        write(new)
+        raise OSError("no space left")
+
+    def not_now():
+        raise Cancelled("not now")
+
+    for old in (None, "old"):
+        if old:
+            path.write_text(old)
+        for error, args in ((OSError, (half,)), (Cancelled, (write, not_now))):
+            with pytest.raises(error):
+                write_whole(path, *args)
+            assert os.listdir(tmp_path) == (["file.csv"] if old else [])
+    assert path.read_text() == "old"
+    write_whole(path, write)
+    assert path.read_text() == "new" and os.listdir(tmp_path) == ["file.csv"]

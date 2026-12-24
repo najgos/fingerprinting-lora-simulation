@@ -129,6 +129,17 @@ Measured in the 12 worlds of E2.K5, several random streams each; the existing tr
   than to any other (of both routes) and has a digit of space beside it; the first and the last choose first. The files keep all numbers.
 - More than 3000 updates are drawn in fewer shades, for speed.
 
+## The tab "Real site" (stage 4)
+- `lorasim/site_tab.py` (the tab), `site_dialog.py` (New site), `widgets.py` (inputs shared with the panel). The tab uses the worker, status line and
+  Cancel of the window; a timer in the main thread shows the progress.
+- Steps in the left column with the report below them, the picture on the right with "Show", "Highlight" (works for the two route pictures only)
+  and "Save pictures..." above it.
+- Files are written beside their place and moved in when whole (`outputs.write_whole`): a step is cancelled with nothing written, or finished.
+- Several scan files are read in the order of their names (scan-2 before scan-10).
+- Size of the pictures: the user first found "Site" and "Walk: routes" small (300 x 30 m in the smallest window), then decided to leave them as they are:
+  true proportions, no stretching, layout unchanged.
+- `figure_site`: station names choose their place first only if one would otherwise not be clear.
+
 ## Interface
 
 All commands: `python -m lorasim field COMMAND ...`; errors as everywhere in the program: `error: ...` on stderr, exit

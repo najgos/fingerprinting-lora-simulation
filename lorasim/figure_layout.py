@@ -354,14 +354,16 @@ class Label:
     minor: bool = False  # left out where there is no room close to the place
     among: np.ndarray | None = None  # (n, 2) places in m that the label must not be taken for the one of
     space: tuple = (0.0, 0.0)  # kept free to the labels beside it and to those above and below, in font sizes
+    needed: bool = False  # shown also where it can be taken for the label of another of the places ``among``
 
 
-def add_label(ax, text, place, size, away=(), minor=False, among=None, space=(0.0, 0.0), **look):
+def add_label(ax, text, place, size, away=(), minor=False, among=None, space=(0.0, 0.0), needed=False,
+              **look):
     """A :class:`Label` of ``text`` at the ``place`` (x, y) in m, on top of everything else on the map."""
     drawn = ax.annotate(text, place, xytext=(0, 0), textcoords="offset points", horizontalalignment="center",
                         verticalalignment="center", zorder=12, **look)
     drawn.set_in_layout(False)
-    return Label(drawn, size, tuple(away), minor, among, space)
+    return Label(drawn, size, tuple(away), minor, among, space, needed)
 
 
 def _belongs(centres, half, place, others):
@@ -378,7 +380,8 @@ def _belongs(centres, half, place, others):
 def place_labels(ax, labels, marks):
     """Move every label close to its place, where it covers no other one and, if possible, none of the ``marks``,
     ``(x, y in m, radius in points)``, and stays on the map. The first labels have the first choice; one without a free
-    place, or without one that shows what it belongs to, is not shown."""
+    place, or without one that shows what it belongs to, is not shown. Returns whether all that are ``needed`` have
+    one that shows it."""
     fig, scale = ax.figure, text_scale(ax.figure)
     renderer, point = fig._get_renderer(), fig.dpi / 72
     frame = ax.get_window_extent(renderer)
@@ -387,6 +390,7 @@ def place_labels(ax, labels, marks):
         marks = np.asarray(marks, dtype=float)
         centres, radii = ax.transData.transform(marks[:, :2]), marks[:, 2:] * point
         taken = np.hstack([centres - radii, centres + radii])
+    all_clear = True
     for label in labels:
         text = label.text
         text.set(fontsize=label.size * scale, visible=True)
@@ -402,21 +406,25 @@ def place_labels(ax, labels, marks):
         towards = np.max(units @ np.transpose(label.away), axis=1) if label.away else np.zeros(len(units))
         order = np.argsort(np.round(towards, 3), kind="stable")
         # Better on a mark, where there is no other room, than not shown.
-        tries = [(reach, 0) for reach in LABEL_REACHES_PT[:2 if label.minor else None]]
-        tries += [] if label.minor else [(reach, len(marks)) for reach in LABEL_REACHES_PT]
-        for reach, ignored in tries:
+        tries = [(reach, 0, True) for reach in LABEL_REACHES_PT[:2 if label.minor else None]]
+        tries += [] if label.minor else [(reach, len(marks), True) for reach in LABEL_REACHES_PT]
+        tries += [(reach, len(marks), False) for reach in LABEL_REACHES_PT] if label.needed else []
+        for reach, ignored, clear in tries:
             centres = place + units[order] * reach * scale * point + sides[order] * half
             low, high = centres - half, centres + half
             free = ((low >= (frame.x0, frame.y0)) & (high <= (frame.x1, frame.y1))).all(axis=1)
             for around, there in ((0, taken[ignored:len(marks)]), (space, taken[len(marks):])):
                 overlaps = (low[:, None] - around < there[None, :, 2:]) & (high[:, None] + around > there[None, :, :2])
                 free &= ~overlaps.all(axis=2).any(axis=1)
-            if len(others):
+            if clear and len(others):
                 free &= _belongs(centres, half - 1, place, others)
             if free.any():
                 i = int(np.argmax(free))
                 text.xyann = tuple((centres[i] - place) / point)
                 taken = np.vstack([taken, [*low[i], *high[i]]])
+                all_clear &= clear
                 break
         else:
             text.set_visible(False)
+            all_clear &= not label.needed
+    return all_clear

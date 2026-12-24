@@ -8,29 +8,30 @@ Run starts ``simulate`` in a worker thread (``QThread``), so the event loop keep
 thread builds the figures of the result and shows them in the tabs. Every error goes to the status line as one
 line starting with ``error:``; no method raises and no modal dialog opens. The Sweeps tab's Run sweep starts
 ``sweep``, the Compare tab's Run comparison ``compare`` and the Tracking tab's Run tracking ``track`` the same way;
-while any of them works, all four buttons are disabled. Cancel (in the status bar) stops a sweep or a comparison before
-its next simulation, discards the one running (also the last) and keeps the previous result; it stops the tracking
-within a few seconds. Closing the window does the same.
+while any of them works, all four buttons and those of the tab Real site are disabled. Cancel (in the status bar) stops
+a sweep or a comparison before its next simulation, discards the one running (also the last) and keeps the previous
+result; it stops the tracking within a few seconds. Closing the window does the same.
 
 The File menu saves the figures as PNG files and exports the map, sweep, comparison and tracking CSV files; its entries
 open a file dialog and then call ``save_figures`` / ``export_csv`` / ``export_sweep_csv`` / ``export_compare_csv`` /
 ``export_track_csv``, which never open one.
+
+The tab Real site is in ``lorasim.site_tab``. It starts its work through the window too, so that only one thing works at
+a time, and Cancel and the status line serve both. While it is shown the panel is hidden.
 """
+import dataclasses
 import math
 import os
 import re
 import sys
 import threading
 
-import numpy as np
-from matplotlib.backends.backend_qtagg import FigureCanvasQTAgg
-from PySide6.QtCore import QBuffer, QIODevice, QLocale, QSignalBlocker, Qt, QThread, QTimer
-from PySide6.QtGui import QAction, QFontDatabase, QFontInfo, QKeySequence, QValidator
+from PySide6.QtCore import QBuffer, QIODevice, QSignalBlocker, Qt, QThread, QTimer
+from PySide6.QtGui import QAction, QKeySequence
 from PySide6.QtWidgets import (
     QAbstractItemView,
     QApplication,
     QComboBox,
-    QDoubleSpinBox,
     QFileDialog,
     QFormLayout,
     QFrame,
@@ -80,12 +81,31 @@ from lorasim.options import (
 from lorasim.outputs import device_kind
 from lorasim.reports import MODEL_ERRORS, evaluate_report, format_evaluate, os_error_text, refresh_text
 from lorasim.simulation import DEFAULT_SOURCES, PRESETS, Settings, preset_settings, simulate
+from lorasim.site_tab import SiteTab
+from lorasim.sites import SITE_FIELDS
 from lorasim.sweeps import DEFAULT_REPEATS, SWEEP_PARAMETERS, Cancelled, sweep
 from lorasim.tracking import SKIPPED_S, track
+from lorasim.widgets import (
+    DESCRIPTIONS,
+    FLOAT_TEXT,
+    LABELS,
+    CountBox,
+    StatusLine,
+    choice_texts,
+    default_text,
+    figure_note,
+    fixed_font,
+    make_input,
+    panel_float,
+    panel_int,
+    read_input,
+    replace_canvas,
+    show_input,
+)
 
 TITLE = "LoRa RSSI fingerprinting simulator"
 DEFAULT_SIZE = (1360, 880)
-TAB_TEXTS = ("Map", "RSSI / coverage", "Error", "Sweeps", "Compare", "Tracking")
+TAB_TEXTS = ("Map", "RSSI / coverage", "Error", "Sweeps", "Compare", "Tracking", "Real site")
 RSSI_VIEWS = ("RSSI", "Coverage")
 NO_RESULT_TEXT = "No result yet: set the parameters and press Run."
 NO_SWEEP_TEXT = "No sweep yet: choose a parameter and its values, then press Run sweep."
@@ -130,160 +150,7 @@ NO_PRESET_TEXT = "None (own settings)"  # in the preset list for settings that a
 PANEL_GROUPS = tuple((title, tuple((row.field, row.label) for row in SETTING_OPTIONS if row.group == title))
                      for title in dict.fromkeys(row.group for row in SETTING_OPTIONS))
 
-FLOAT_RANGE = (-1e6, 1e6)
-FLOAT_DECIMALS = 6
-INT_RANGE = (0, 2**31 - 1)
-# Text a float input reads, as the terminal options do (an exponent is allowed), once ',' has become '.'.
-FLOAT_TEXT = re.compile(r"[+-]?(?:\d+\.?\d*|\.\d+)(?:[eE][+-]?\d+)?")
-INT_TEXT = re.compile(r"[+-]?\d+")
-
-LABELS = {row.field: row.label for row in SETTING_OPTIONS}
 OPTIONS = {row.field: row.option for row in SETTING_OPTIONS}
-
-# What each input means, for its tooltip: the help texts of the terminal options with the panel's notes.
-DESCRIPTIONS = {row.field: f"{row.help}{row.panel_note} ({row.option})" for row in SETTING_OPTIONS}
-
-
-def _default_text(name):
-    value = getattr(Settings(), name)
-    if value is None:
-        return OPTIONS_BY_FIELD[name].none_text
-    return number_text(value) if isinstance(value, float) else str(value)
-
-
-def _choice_texts(row):
-    """The item texts of a choice input: each value as text (``"7"`` for SF 7)."""
-    return tuple(str(value) for value in row.choices)
-
-
-def _panel_float(value):
-    """``value`` as a float when a float input holds it exactly, else ValueError (inputs never round or clamp)."""
-    if isinstance(value, bool) or not isinstance(value, (int, float, np.integer, np.floating)):
-        raise ValueError(f"must be a number, got {value!r}")
-    value = float(value)
-    low, high = FLOAT_RANGE
-    if not (low <= value <= high and float(f"{value:.{FLOAT_DECIMALS}f}") == value):
-        raise ValueError(f"the window takes numbers from {low:.0f} to {high:.0f} with at most {FLOAT_DECIMALS} "
-                         f"decimals, got {number_text(value)}")
-    return value
-
-
-def _panel_int(value):
-    """``value`` as an int when an int input holds it, else ValueError (inputs never clamp)."""
-    low, high = INT_RANGE
-    if isinstance(value, bool) or not isinstance(value, (int, np.integer)) or not low <= value <= high:
-        raise ValueError(f"the window takes whole numbers from {low} to {high}, got {value!r}")
-    return int(value)
-
-
-def _read_float(text):
-    """The number typed into a float input: '.' or ',' as the decimal point, an exponent allowed; else ValueError."""
-    text = text.strip().replace(",", ".")
-    if not FLOAT_TEXT.fullmatch(text):
-        raise ValueError(f"not a number: {text!r}")
-    return _panel_float(float(text))
-
-
-def _read_int(text):
-    """The whole number typed into an int input; else ValueError."""
-    text = text.strip()
-    if not INT_TEXT.fullmatch(text):
-        raise ValueError(f"not a whole number: {text!r}")
-    return _panel_int(int(text))
-
-
-class _TypedBox:
-    """Text handling shared by the spin boxes; ``_read(text)`` gives the value or raises ValueError.
-
-    Text that ``_read`` refuses is Intermediate, never Invalid, so no key is dropped (dropping the 'e' of '2e3'
-    would leave '23'). Such text also stays as typed when the focus leaves or Enter is pressed, where Qt would
-    put back the last value: ``settings()`` then refuses it, so the panel never works with a number it does not
-    show. The mouse wheel only acts when the box has the focus, so scrolling the panel changes nothing.
-    """
-
-    _read = None
-
-    def validate(self, text, pos):
-        try:
-            self._read(text)
-        except ValueError:
-            return QValidator.State.Intermediate, text, pos
-        return QValidator.State.Acceptable, text, pos
-
-    def valueFromText(self, text):
-        try:
-            return self._read(text)
-        except ValueError:
-            return self.value()
-
-    def fixup(self, text):
-        # Qt's fixup drops the group separator (',' in the C locale), which would turn '1,5' into 15.
-        return text
-
-    def shown_value(self):
-        """The value the box shows; ValueError for text that is not one."""
-        return self._read(self.text())
-
-    def _readable(self):
-        try:
-            self._read(self.text())
-        except ValueError:
-            return False
-        return True
-
-    def focusOutEvent(self, event):
-        if self._readable():
-            super().focusOutEvent(event)
-        else:
-            self.lineEdit().event(event)
-            QWidget.focusOutEvent(self, event)
-
-    def keyPressEvent(self, event):
-        if event.key() in (Qt.Key.Key_Return, Qt.Key.Key_Enter) and not self._readable():
-            event.ignore()
-        else:
-            super().keyPressEvent(event)
-
-    def wheelEvent(self, event):
-        if self.hasFocus():
-            super().wheelEvent(event)
-        else:
-            event.ignore()
-
-
-class _NumberBox(_TypedBox, QDoubleSpinBox):
-    """A spin box for a float: shows '.' as the decimal point and no trailing zeros; reads '.' or ',' as the
-    decimal point and an exponent, like the terminal options."""
-
-    _read = staticmethod(_read_float)
-
-    def __init__(self):
-        super().__init__()
-        self.setLocale(QLocale.c())
-        self.setDecimals(FLOAT_DECIMALS)
-        self.setRange(*FLOAT_RANGE)
-        self.setFocusPolicy(Qt.FocusPolicy.StrongFocus)
-
-    def textFromValue(self, value):
-        text = f"{value:.{self.decimals()}f}".rstrip("0").rstrip(".")
-        return "0" if text in ("", "-0") else text
-
-    def validate(self, text, pos):
-        # A typed ',' becomes '.' in the box at once, so the box shows the number it holds.
-        return super().validate(text.replace(",", "."), pos)
-
-
-class _CountBox(_TypedBox, QSpinBox):
-    """A spin box for a whole number."""
-
-    _read = staticmethod(_read_int)
-
-    def __init__(self):
-        super().__init__()
-        self.setLocale(QLocale.c())
-        self.setRange(*INT_RANGE)
-        self.setFocusPolicy(Qt.FocusPolicy.StrongFocus)
-
 
 def parse_sweep_values(text):
     """The values typed into ``sweep_values``: ``None`` when empty (the defaults), else a list of floats.
@@ -389,11 +256,11 @@ def _panel_values(settings, describe=LABELS.get):
         value = getattr(settings, name)
         try:
             if row.kind == FLOAT:
-                values[name] = _panel_float(value)
+                values[name] = panel_float(value)
             elif row.kind == INT:
-                values[name] = _panel_int(value)
+                values[name] = panel_int(value)
             elif row.kind == CHOICE:
-                texts = _choice_texts(row)
+                texts = choice_texts(row)
                 if str(value) not in texts:
                     raise ValueError(f"must be one of {', '.join(texts)}, got {value!r}")
                 values[name] = texts.index(str(value))
@@ -409,15 +276,6 @@ def _panel_values(settings, describe=LABELS.get):
     return values
 
 
-def _fixed_font():
-    """The system's fixed-pitch font; a known fixed-pitch family where the platform maps it to a proportional one
-    (the offscreen platform does)."""
-    font = QFontDatabase.systemFont(QFontDatabase.SystemFont.FixedFont)
-    if not QFontInfo(font).fixedPitch():
-        font.setFamilies(["Consolas", "Courier New", "DejaVu Sans Mono", "Liberation Mono", font.family()])
-    return font
-
-
 def _reason(exc):
     """``exc`` as one English line (OSError through ``os_error_text``)."""
     if isinstance(exc, OSError):
@@ -431,7 +289,10 @@ def _reason(exc):
 
 def _error_text(exc, names=LABELS):
     """The status line for ``exc``: one English line starting with 'error:' (OSError through ``os_error_text``), in
-    which a setting has the label it has in the panel, or its name in ``names``."""
+    which a setting has the label it has in the panel, or its name in ``names``. A refusal that names a file stays as
+    it is."""
+    if isinstance(exc, UsageError):
+        return "error: " + str(exc).replace("\n", " ")
     return "error: " + name_settings(_reason(exc), names)
 
 
@@ -535,22 +396,23 @@ class MainWindow(QMainWindow):
         self._save_folder = ""  # where the file dialogs open: the folder of the last save, at first Qt's choice
 
         splitter = QSplitter(Qt.Orientation.Horizontal)
-        splitter.addWidget(self._build_panel())
+        self._panel = self._build_panel()
+        splitter.addWidget(self._panel)
         splitter.addWidget(self._build_tabs())
         splitter.setStretchFactor(0, 0)
         splitter.setStretchFactor(1, 1)
         splitter.setSizes([430, DEFAULT_SIZE[0] - 430])
         self.setCentralWidget(splitter)
 
-        self._status = QLabel("Ready.")
+        self._status = StatusLine("Ready.")
         self._status.setObjectName("status")
         self._status.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
         self.statusBar().addWidget(self._status, 1)
         self._cancel_button = QPushButton("Cancel")
         self._cancel_button.setObjectName("cancel")
         self._cancel_button.setToolTip("Stops the running sweep or comparison before its next simulation (the one "
-                                       "running finishes and is discarded), or the running tracking within a few "
-                                       "seconds; the previous result stays.")
+                                       "running finishes and is discarded), or the running tracking or step of a "
+                                       "real site within a few seconds; the previous result stays.")
         self._cancel_button.setEnabled(False)
         self._cancel_button.clicked.connect(self.cancel)
         self.statusBar().addPermanentWidget(self._cancel_button)
@@ -558,7 +420,7 @@ class MainWindow(QMainWindow):
 
         self._inputs["model"].currentTextChanged.connect(self._update_model_inputs)
         self.set_settings(Settings() if settings is None else settings)
-        self._update_save_actions()
+        self._update_for_work()
 
     # --- layout -------------------------------------------------------------------------------------------
 
@@ -649,20 +511,9 @@ class MainWindow(QMainWindow):
         menu.setToolTipsVisible(True)
 
     def _make_input(self, name):
-        row = OPTIONS_BY_FIELD[name]
-        if row.kind == FLOAT:
-            field = _NumberBox()
-        elif row.kind == INT:
-            field = _CountBox()
-        elif row.kind == CHOICE:
-            field = QComboBox()
-            field.addItems(_choice_texts(row))
-        else:
-            field = QLineEdit()
-            if row.placeholder:
-                field.setPlaceholderText(row.placeholder)
+        field = make_input(OPTIONS_BY_FIELD[name])
         field.setObjectName(name)
-        field.setToolTip(f"{DESCRIPTIONS[name]}\nDefault: {_default_text(name)}\nSource: {DEFAULT_SOURCES[name]}")
+        field.setToolTip(f"{DESCRIPTIONS[name]}\nDefault: {default_text(name)}\nSource: {DEFAULT_SOURCES[name]}")
         self._inputs[name] = field
         return field
 
@@ -696,7 +547,7 @@ class MainWindow(QMainWindow):
         self._report = QPlainTextEdit()
         self._report.setObjectName("report")
         self._report.setReadOnly(True)
-        self._report.setFont(_fixed_font())  # the report lines up its values in columns
+        self._report.setFont(fixed_font())  # the report lines up its values in columns
         self._report.setPlaceholderText("The report of the last run appears here.")
         # Room for the whole report (11 lines and a warning or two) without scrolling.
         self._report.setMinimumHeight(self._report.fontMetrics().lineSpacing() * REPORT_LINES
@@ -711,9 +562,13 @@ class MainWindow(QMainWindow):
         pages["Compare"] = self._build_compare_page()
         pages["Tracking"] = self._build_track_page()
 
+        pages["Real site"] = self._site_tab = SiteTab(self)
+
         for text, page in pages.items():
             tabs.addTab(page, text)
-        # The buttons that start work in the background; all are disabled while work runs.
+        tabs.currentChanged.connect(self._tab_changed)
+        self._tabs = tabs
+        # The buttons of these tabs that start work in the background; all are disabled while work runs.
         self._work_buttons = (self._run_button, self._sweep_button, self._compare_button, self._track_button)
         return tabs
 
@@ -728,7 +583,7 @@ class MainWindow(QMainWindow):
         self._sweep_values = QLineEdit()
         self._sweep_values.setObjectName("sweep_values")
         self._sweep_values.setToolTip(SWEEP_VALUES_TIP)
-        self._sweep_repeats = _CountBox()
+        self._sweep_repeats = CountBox()
         self._sweep_repeats.setObjectName("sweep_repeats")
         self._sweep_repeats.setMinimum(1)
         self._sweep_repeats.setValue(DEFAULT_REPEATS)
@@ -760,7 +615,7 @@ class MainWindow(QMainWindow):
 
     def _build_compare_page(self):
         """Compare: repeats and Run comparison above; the table of the last comparison beside its figure."""
-        self._compare_repeats = _CountBox()
+        self._compare_repeats = CountBox()
         self._compare_repeats.setObjectName("compare_repeats")
         self._compare_repeats.setMinimum(1)
         self._compare_repeats.setValue(DEFAULT_REPEATS)
@@ -898,55 +753,49 @@ class MainWindow(QMainWindow):
 
     def _add_view(self, layout, name, text=NO_RESULT_TEXT):
         """Reserves the place in ``layout`` of the figure canvas ``name``; a note stands there until the first run."""
-        note = QLabel(text)
-        note.setAlignment(Qt.AlignmentFlag.AlignCenter)
-        note.setWordWrap(True)  # a long note must not make its side of a splitter wide and squeeze the table
+        note = figure_note(text)
         layout.addWidget(note, 1)
         self._views[name] = (layout, note)
 
     def _set_view(self, name, figure):
-        """Shows ``figure`` in a new canvas named ``name`` in place of the old one, which is removed and deleted, so
-        that ``findChild`` finds only the new canvas. The canvas draws with ``draw_idle`` (in the event loop)."""
+        """Shows ``figure`` in a new canvas named ``name`` in place of the old one."""
         layout, old = self._views[name]
-        canvas = FigureCanvasQTAgg(figure)
-        canvas.setObjectName(name)
-        layout.replaceWidget(old, canvas)
-        old.setParent(None)
-        old.deleteLater()
-        self._views[name] = (layout, canvas)
-        canvas.draw_idle()
+        self._views[name] = (layout, replace_canvas(layout, old, name, figure))
 
     # --- settings -----------------------------------------------------------------------------------------
 
     def settings(self):
         """The ``Settings`` the panel shows; ValueError for text an input cannot be read as."""
-        values = {}
-        for name, field in self._inputs.items():
-            row = OPTIONS_BY_FIELD[name]
-            if row.kind in (FLOAT, INT):
-                try:
-                    values[name] = field.shown_value()
-                except ValueError as exc:
-                    raise ValueError(f"{row.label}: {exc}") from None
-            elif row.kind == CHOICE:
-                values[name] = row.parse(field.currentText())
-            else:
-                values[name] = row.read(field.text())
-        return Settings(**values)
+        return Settings(**{name: read_input(OPTIONS_BY_FIELD[name], field) for name, field in self._inputs.items()})
+
+    def world_settings(self):
+        """The same without the area, the stations and the radio, which have their defaults: for the virtual receiver,
+        which takes those from the real site."""
+        return Settings(**{name: read_input(OPTIONS_BY_FIELD[name], field) for name, field in self._inputs.items()
+                           if name not in SITE_FIELDS})
+
+    def world_text(self):
+        """The preset and the seed of :meth:`world_settings` in words."""
+        try:
+            world = self.world_settings()
+        except ValueError:
+            return "settings that cannot be read"
+        def like(key):
+            """The preset with what does not belong to the world as it is now."""
+            return dataclasses.replace(preset_settings(key), seed=world.seed,
+                                       **{name: getattr(world, name) for name in SITE_FIELDS})
+
+        for key in PRESETS:
+            if world == like(key):
+                return f"preset {PRESET_NAMES.get(key, key)}, seed {world.seed}"
+        return f"own settings instead of a preset, seed {world.seed}"
 
     def set_settings(self, settings):
         """Shows ``settings`` in the panel, and in the preset list the preset with these values or none. ValueError,
         with the panel unchanged, for a value it cannot show exactly: a choice it does not offer, or a number outside
         its input's range or with more than 6 decimals."""
         for name, value in _panel_values(settings).items():
-            field = self._inputs[name]
-            kind = OPTIONS_BY_FIELD[name].kind
-            if kind in (FLOAT, INT):
-                field.setValue(value)
-            elif kind == CHOICE:
-                field.setCurrentIndex(value)
-            else:
-                field.setText(value)
+            show_input(self._inputs[name], value)
         self._update_model_inputs()
         shown = self.settings()
         index = next((i for i, key in enumerate(PRESETS) if shown == preset_settings(key)), -1)
@@ -1031,19 +880,24 @@ class MainWindow(QMainWindow):
 
     def cancel(self):
         """The same as clicking Cancel: the running sweep or comparison stops before its next simulation (the one
-        running finishes and is discarded, also the last one), the running tracking within a few seconds; the previous
-        result, its table and its figure stay. Does nothing while nothing or a single run works."""
+        running finishes and is discarded, also the last one), the running tracking or step of a real site within a few
+        seconds; the previous result, its table and its figure stay. Does nothing while nothing or a single run
+        works."""
         if not self._busy or self._stop is None or self._stop.is_set():
             return
         self._stop.set()
+        if not self._stop.is_set():
+            return  # a step of a real site that writes its file already
         self._cancel_button.setEnabled(False)
-        self._status.setText("Cancelling: stopping the tracking, which takes a few seconds ..."
-                             if self._cancelled == "tracking" else
-                             "Cancelling: stopping after the current simulation ...")
+        self._status.setText({
+            "tracking": "Cancelling: stopping the tracking, which takes a few seconds ...",
+            "sweep": "Cancelling: stopping after the current simulation ...",
+            "comparison": "Cancelling: stopping after the current simulation ...",
+        }.get(self._cancelled, "Cancelling: this takes a few seconds ..."))
 
     def is_busy(self):
-        """``True`` while a run, a sweep, a comparison or a tracking works; ``False`` again only once the tabs hold
-        its figures (or the status line its error)."""
+        """``True`` while a run, a sweep, a comparison, a tracking or a step of a real site works; ``False`` again only
+        once the tabs hold its figures (or the status line its error)."""
         return self._busy
 
     def result(self):
@@ -1062,17 +916,28 @@ class MainWindow(QMainWindow):
         """The last ``TrackResult``, or ``None`` before the first successful tracking."""
         return self._track_result
 
+    def say(self, text):
+        """Shows ``text`` in the status line."""
+        self._status.setText(text)
+
+    def say_error(self, exc):
+        """Shows the exception ``exc`` in the status line, as ``error:``."""
+        self._status.setText(_error_text(exc, self._names))
+
+    def start_work(self, job, show, message, stop=None, cancelled=None):
+        """:meth:`_start` for the tab Real site, unless work runs already."""
+        if not self._busy:
+            self._start(job, show, message, stop, cancelled)
+
     def _start(self, job, show, message, stop=None, cancelled=None):
         """Runs ``job()`` in a worker thread; in the main thread afterwards ``show(value)`` gets what it returned.
 
         ``stop`` is the ``threading.Event`` that ``job`` checks before every simulation (a sweep or a comparison) or
         every few seconds (a tracking): Cancel sets it, and ``cancelled`` names the work (``"sweep"``) for the status
-        line after it stopped.
+        line after it stopped. For a step of a real site it is a ``lorasim.site_tab.Stop``.
         """
         self._busy = True
-        for button in self._work_buttons:
-            button.setEnabled(False)
-        self._update_save_actions()
+        self._update_for_work()
         self._status.setText(message)
         self._show_work = show
         self._stop = stop
@@ -1103,13 +968,27 @@ class MainWindow(QMainWindow):
             self._busy = self._closing = False
             self._stop = None
             self._cancel_button.setEnabled(False)
-            for button in self._work_buttons:
-                button.setEnabled(True)
-            self._update_save_actions()
+            self._update_for_work()
+
+    def _update_for_work(self):
+        """What starts work or saves its results is enabled only while no work runs."""
+        for button in self._work_buttons:
+            button.setEnabled(not self._busy)
+        self._update_save_actions()
+        self._site_tab.update_buttons()
+
+    def _tab_changed(self, index):
+        """The panel belongs to the simulator; the tab Real site has its room for the picture."""
+        in_site_tab = self._tabs.widget(index) is self._site_tab
+        self._panel.setVisible(not in_site_tab)
+        if in_site_tab:
+            self._site_tab.update_world()
 
     def _cancelled_status(self):
-        """The status line after Cancel stopped the running sweep, comparison or tracking."""
+        """The status line after Cancel stopped the running work."""
         what = self._cancelled
+        if what not in ("sweep", "comparison", "tracking"):  # a step of a real site
+            return f"{what} cancelled; nothing has changed."
         kept = {"sweep": self._sweep_result, "comparison": self._compare_result, "tracking": self._track_result}[what]
         discarded = "" if what == "tracking" else " and the simulation that was running discarded"
         return (f"{what.capitalize()} cancelled{discarded}; "
@@ -1377,7 +1256,7 @@ class MainWindow(QMainWindow):
     def closeEvent(self, event):
         """Closing while work runs hides the window and waits for the work to end, so the thread is never
         destroyed while running and the program exits normally; a sweep, a comparison or a tracking is cancelled
-        first, so the wait lasts at most the current simulation or a few seconds."""
+        first, and so is a step of a real site, so the wait lasts at most the current simulation or a few seconds."""
         if self._worker is not None and self._worker.isRunning():
             self._closing = True
             if self._stop is not None:

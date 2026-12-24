@@ -593,6 +593,31 @@ def test_checkpoint_numbers_on_a_canvas_belong_to_their_checkpoint(width, height
 
 
 @pytest.mark.parametrize("size_px", [USUAL, SMALLEST])
+@pytest.mark.parametrize("width, height, spacing, points", [
+    (50.0, 80.0, 10.0, [(5, 5), (45, 5), (45, 75), (5, 75), (5, 5)]),
+    (30.0, 300.0, 10.0, [(15, 0), (15, 300)]),
+    (60.0, 40.0, 10.0, [(0, 0), (60, 0), (60, 40), (0, 40), (0, 0)]),
+    (300.0, 30.0, 10.0, [(1, 1), (299, 1), (299, 29), (1, 29)]),
+    (100.0, 100.0, 5.0, [(2, 0), (98, 0), (98, 100), (2, 100)]),
+])
+def test_every_station_has_its_name_on_a_canvas_whatever_the_routes(width, height, spacing, points, size_px):
+    site = Site("Garden", Settings(width_m=width, height_m=height, spacing_m=spacing), 2)
+    lines, loop = make_lines(site, 10.0), make_route(site, points)
+    for routes in ((lines, loop), (loop, lines), (None, loop), (None, None)):
+        fig = figure_site(site, *routes, size_px=size_px)
+        drawn(fig)
+        ax = fig.axes[0]
+        boxes = {text.get_text(): text.get_window_extent() for text in ax.texts if text.get_visible()}
+        pixels = ax.transData.transform(site.stations)
+        for i in range(4):
+            box = boxes[f"s{i + 1}"]
+            middle = np.array([box.x0 + box.x1, box.y0 + box.y1]) / 2
+            beyond = np.maximum(np.abs(pixels - middle) - (box.width / 2, box.height / 2), 0)
+            for distances in (np.hypot(*beyond.T), np.hypot(*(pixels - middle).T)):
+                assert distances[i] < np.delete(distances, i).min(), (routes, i + 1)
+
+
+@pytest.mark.parametrize("size_px", [USUAL, SMALLEST])
 def test_the_number_of_a_node_does_not_stand_beside_that_of_a_checkpoint(size_px):
     site = Site("Garden", Settings(width_m=300.0, height_m=30.0, spacing_m=30.0), 2)
     route = make_route(site, [(0, 0), (300, 0), (300, 30), (0, 30)])

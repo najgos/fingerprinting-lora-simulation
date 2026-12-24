@@ -281,11 +281,12 @@ def _run_scan(args):
     inputs = [args.site, *args.scans]
     _check_results(args, steps.SCAN_FIGURES, inputs)
     site = steps.open_site(args.site)
-    scan = steps.open_scan(site, args.scans, progress=_progress())
+    progress = _progress()
+    scan = steps.open_scan(site, args.scans, progress=progress)
     if args.csv is not None:
         write_output(args.csv, "CSV file", lambda: save_map_csv(scan, args.csv))
     if args.figures is not None:
-        steps.save_figures(args.figures, steps.SCAN_FIGURES, site, scan)
+        steps.save_figures(args.figures, [(steps.SCAN_FIGURES, (site, scan))], progress=progress)
     return _output(args, scan_report(site, scan), format_scan, site)
 
 
@@ -303,19 +304,19 @@ def _run_map(args):
     made = steps.make_map(site, scan, walk, progress=progress)
     steps.save_map(made, args.out)
     if args.figures is not None:
-        steps.save_figures(args.figures, steps.MAP_FIGURES, site, scan, made.device_map)
+        steps.save_figures(args.figures, [(steps.MAP_FIGURES, (site, scan, made.device_map))], progress=progress)
     return _output(args, made.report, format_device_map, site)
 
 
 def _run_walk(args):
     _check_results(args, steps.WALK_FIGURES, [args.site, args.map, args.walk])
     site = steps.open_site(args.site)
-    device_map = steps.open_map(site, args.map)
-    result, report = steps.work_out_routes(site, device_map, args.map, args.walk, progress=_progress())
+    device_map, progress = steps.open_map(site, args.map), _progress()
+    result, report = steps.work_out_routes(site, device_map, args.map, args.walk, progress=progress)
     if args.csv is not None:
         write_output(args.csv, "CSV file", lambda: save_walk_csv(result, args.csv))
     if args.figures is not None:
-        steps.save_figures(args.figures, steps.WALK_FIGURES, site, device_map, result)
+        steps.save_figures(args.figures, [(steps.WALK_FIGURES, (site, device_map, result))], progress=progress)
     return _output(args, report, lambda site, report: format_walk(site, report, result), site)
 
 

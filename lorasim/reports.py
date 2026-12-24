@@ -398,3 +398,28 @@ def format_scan(site, report):
                      f"loss {loss:.1f} %")
     lines += [f"warning: {text}" for text in report["warnings"]]
     return "\n".join(lines)
+
+
+def format_refresh_walk(site, name, walk, updates, warnings):
+    """Readable text about the recording ``name`` of a refresh ``walk`` (:class:`~lorasim.walk_recordings.Walk`), of
+    which so many ``updates`` can correct the map; ``warnings`` on 'warning:' lines."""
+    return "\n".join([
+        f"Site:            {site.name} (id {site.id})",
+        f"Refresh walk:    {name}, {duration_text(walk.duration_s)}",
+        f"Usable:          {updates} of {updates_text(len(walk.rssi))} can correct the map: those on the way between "
+        "two checkpoints with a station of the map heard",
+        *(f"warning: {text}" for text in warnings),
+    ])
+
+
+def format_opened_map(site, name, device_map, warnings):
+    """Readable text about the map file ``name`` with this :class:`~lorasim.device_map.DeviceMap`; ``warnings`` on
+    'warning:' lines."""
+    stations = ", ".join(str(i) for i, usable in enumerate(device_map.usable, start=1) if usable)
+    return "\n".join([
+        f"Site:            {site.name} (id {site.id})",
+        f"Map:             id {device_map.id}, {name}",
+        f"Stations:        {stations}",
+        f"Refresh walk:    {'corrected by one' if device_map.refreshed else 'none, not corrected'}",
+        *(f"warning: {text}" for text in warnings),
+    ])

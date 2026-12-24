@@ -5,6 +5,7 @@ no command and no export of the window replaces one: :func:`device_kind` recogni
 """
 import codecs
 import contextlib
+import itertools
 import os
 import re
 import shutil
@@ -103,18 +104,29 @@ def write_output(path, what, write):
 
 
 def replace_file(path, content):
-    """Write the bytes ``content`` to a new file beside ``path``, which takes its place only when it is complete: a full
-    disk or a power cut leaves the old file whole. OSError as from ``open``."""
-    path = os.path.realpath(path)  # a link keeps pointing to the file
-    new = os.path.join(os.path.dirname(path), f"lorasim-{os.getpid()}.tmp")
-    fh = open(new, "xb")  # never a file that exists already
-    try:
-        with fh:
+    """:func:`write_whole` of the bytes ``content``."""
+    def write(new):
+        with open(new, "wb") as fh:
             fh.write(content)
-            fh.flush()
+
+    write_whole(path, write)
+
+
+def write_whole(path, write, ready=None):
+    """Call ``write(new)`` with the path of a new file beside ``path``, which takes its place only when it is complete:
+    a full disk, a power cut or an error leaves the old file whole, or none where there was none. ``ready()`` (optional)
+    is called just before that; what it raises keeps the old file too. OSError as from ``open``."""
+    path = os.path.realpath(path)  # a link keeps pointing to the file
+    names = (os.path.join(os.path.dirname(path), f"lorasim-{os.getpid()}-{i}.tmp") for i in itertools.count())
+    new = next(name for name in names if not os.path.lexists(name))
+    try:
+        write(new)
+        with open(new, "rb+") as fh:
             os.fsync(fh.fileno())
         if os.path.exists(path):
             shutil.copymode(path, new)
+        if ready is not None:
+            ready()
         os.replace(new, path)
     except BaseException:
         with contextlib.suppress(OSError):

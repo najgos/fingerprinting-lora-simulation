@@ -13,6 +13,7 @@ how far the step is; whoever gets it chooses how often to show one.
 No step writes but those called ``save_...``, so after a refusal or a stop nothing has changed. What they write is
 checked before the work by the ``check_...`` of the same file.
 """
+import io
 import os
 from typing import NamedTuple
 
@@ -33,10 +34,12 @@ from lorasim.outputs import check_output, check_output_folder, device_kind, repl
 from lorasim.recordings import read_scan
 from lorasim.reports import MODEL_ERRORS, device_map_report, virtual_walk_report, walk_report
 from lorasim.sites import read_site
+from lorasim.sweeps import stop_point
 from lorasim.virtual_receiver import RecordedWalk, live_positions, simulate_walk
 from lorasim.walk_recordings import read_walk
 
-# The pictures of a scan, a map and a walk: name of the file -> name of the function in lorasim.site_figures.
+# The pictures of a site, a scan, a map and a walk: name of the file -> name of the function in lorasim.site_figures.
+SITE_FIGURES = (("site.png", "figure_site"),)
 SCAN_FIGURES = (("rssi.png", "figure_scan_rssi"), ("coverage.png", "figure_scan_coverage"))
 MAP_FIGURES = (("map_rssi.png", "figure_device_map_rssi"), ("map_uncertainty.png", "figure_device_map_uncertainty"))
 WALK_FIGURES = (("walk.png", "figure_walk"), ("walk_time.png", "figure_walk_time"),
@@ -215,14 +218,27 @@ def check_figures(folder, files, inputs):
             check_output(os.path.join(folder, name), "figure", inputs)
 
 
-def save_figures(folder, files, *shown):
-    """Draw the figures ``files``, one of the lists above, of what is ``shown`` and write them into the ``folder``."""
+def save_figures(folder, groups, stop=None, progress=None, ready=None):
+    """Draw the figures of the ``groups``, pairs of one of the lists above and what its functions show, and write them
+    into the ``folder``. Nothing is written before all are drawn. ``ready()`` (optional) is called just before the first
+    file; :class:`~lorasim.sweeps.Cancelled` raised there still leaves everything as it was."""
     # Imported here so that the commands without figures do not load matplotlib.
     from lorasim import site_figures
     from lorasim.figures import save_figure
 
-    made = {name: getattr(site_figures, function)(*shown) for name, function in files}
+    wanted = [(name, function, shown) for files, shown in groups for name, function in files]
+    drawn = {}
+    for name, function, shown in wanted:
+        stop_point(stop)
+        if progress is not None:
+            progress(f"drawing the pictures: {len(drawn)} of {len(wanted)} done")
+        content = io.BytesIO()
+        save_figure(getattr(site_figures, function)(*shown), content)
+        drawn[name] = content.getvalue()
+    stop_point(stop)
+    if ready is not None:
+        ready()
     write_output(folder, "figures folder", lambda: os.makedirs(folder, exist_ok=True))
-    for name, figure in made.items():
+    for name, content in drawn.items():
         path = os.path.join(folder, name)
-        write_output(path, "figure", lambda figure=figure, path=path: save_figure(figure, path))
+        write_output(path, "figure", lambda path=path, content=content: replace_file(path, content))
