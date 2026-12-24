@@ -142,6 +142,7 @@ Measured in the 12 worlds of E2.K5, several random streams each; the existing tr
 - On a canvas the first and last checkpoint share one label ("1, 4") when they are closer than 3 pt (`SAME_PLACE_PT`).
 - A refusal in the status line ends with its reason: long texts are cut in the middle.
 - The New site dialog says "Area width/height"; the simulator panel keeps "Width (m)", "Height (m)".
+- `figure_layout.Label.instead`: a shorter label shown when the first finds no place.
 - `figure_site`: station names choose their place first only if one would otherwise not be clear.
 
 ## Interface

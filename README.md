@@ -4,7 +4,7 @@
 
 A simulator of RSSI fingerprinting localization with LoRa at 868 MHz: four fixed base stations and one hand-held receiver. For a given site, radio configuration and grid it estimates the localization error and the time the field work takes. It can also add real-world effects that the ideal model leaves out and show how much each of them worsens the result. And it can follow a simulated walking person, which gives a much smaller error than single measurements.
 
-It can also work with a real site: it writes the plan for scanning it, reads the scan its receiver recorded and computes from it the map with which the receiver shows its position. After a walk it reads the recording and shows the route, see [Real measurements](#real-measurements). The firmware of the radio boards does not exist yet.
+It can also work with a real site: it writes the plan for measuring it, reads what the receiver recorded and computes from it the map with which the receiver shows its position. After a walk it reads the recording and shows the route. The firmware of the radio boards does not exist yet; a virtual receiver takes its place for practice. See [Real measurements](#real-measurements).
 
 It has a desktop window and terminal commands.
 
@@ -169,99 +169,253 @@ These are averages. After 40 s, 2 of the 20 terrains in the first row are above 
 
 ## Real measurements
 
-The commands `python -m lorasim field ...` take a real site from its description to the map file for the receiver, and read the walks recorded with it. With the map the receiver works out by itself where it is during a walk and shows the position. The commands work in the terminal only, not yet in the window.
+The simulator above works without any devices. This part is for a real site: you own four transmitters and one receiver, and you want the receiver to show where you are. The program does this in four steps:
 
-**The firmware does not exist yet**, so for now only a [practice run](#a-practice-run-without-hardware) is possible. The files between the program and the receiver are described in [docs/device-files.md](docs/device-files.md), exactly enough to write the firmware from it.
+1. It writes a plan of the points to measure. You walk to them with the receiver, which records the signal: the **scan**.
+2. It turns the scan into a **map** for the receiver.
+3. Optional: a **refresh walk** shows what has changed since the scan, and the program corrects the map.
+4. You take a **walk**. The receiver shows your position and records everything. Afterwards the program shows your route and how far the positions were off.
 
-### From the site to the map
+**The firmware does not exist yet.** Firmware is the program that runs on the transmitters and on the receiver. Without it they cannot measure anything, so for now only the practice with a simulated receiver is possible. [docs/device-files.md](docs/device-files.md) is the instruction for writing the firmware. This text describes the devices as they will behave when they follow it.
 
-1. Describe the site once. Every site needs a name of its own:
+The words used here:
 
-   ```
-   python -m lorasim field new garden.json --name garden --width 60 --height 40 --spacing 10
-   ```
+- **Station:** one of the four transmitters, numbered 1 to 4. In the pictures they are called s1 to s4.
+- **Frame:** one short radio message of a station. The **RSSI** is how strongly the receiver heard it, in dBm. The numbers are negative: -60 is strong, -110 is weak.
+- **Node:** a point where you stand and measure during the scan. The nodes form a grid over the area.
+- **Checkpoint:** a point on the way of a walk that you know exactly and where you press a button.
+- **Update:** one new position. With the default settings there is one about every 4 seconds.
+- **Site id** and **map id:** 8 characters such as `69e58e85` that tell sites and maps apart. The program refuses files of another site.
 
-   Give the positions of the stations with `--stations` if they do not stand in the corners; `field new --help` lists all options. By default the grid has a node every 10 m and the receiver takes 5 frames from every station in each of 4 body directions.
+You can work [in the window](#in-the-window) or [in the terminal](#in-the-terminal). Both do the same and write the same files.
 
-2. Write the plan and copy it to the receiver:
+### In the window
 
-   ```
-   python -m lorasim field plan garden.json --out plan.csv
-   ```
+Start the program as described under [Running](#running) and open the last tab, **Real site**. The steps stand on the left, from top to bottom. Below them is the report of the last step, on the right is the picture. A grey button cannot be used yet: hold the mouse over it to read what is missing. The line at the bottom of the window says what was done and what comes next. **Cancel** beside it stops a long calculation.
 
-   The command prints the number of nodes and the measuring time: 35 nodes and 48 minutes here, without walking and turning. It warns when the Tx power is above the legal limit.
+Every button that needs a file asks for its name and folder. The program keeps nothing by itself: what you want to use again is in these files.
 
-3. Walk through the nodes in the order of the plan. At every node the receiver measures while you face +x, +y, -x and -y in turn, because your body weakens the signal of the stations behind you.
+#### Practice first
 
-4. Copy the recordings to the computer and read them, all files of the site in the order they were made. Leave them on the receiver too until the scan is finished: it finds in them what is still to be measured.
+Here a virtual receiver takes the place of the real one. It "measures" in a simulated world and writes the same kind of files. Make a new, empty folder for them. Choose it the first time you are asked for a file, and keep the names the program suggests.
 
-   ```
-   python -m lorasim field scan garden.json scan-001.csv scan-002.csv --csv map.csv --figures figures
-   ```
+Before you start, choose the preset **Realistic** at the top of the panel on the left, which belongs to the other tabs. The virtual receiver uses it. Then open the tab Real site and go through the steps:
 
-   The report names the nodes that are missing or not measured in all directions, the frame loss of every station, and every line that was left out and why, e.g. after a power cut. `--csv` writes the RSSI map, `--figures` the pictures `rssi.png` and `coverage.png`. Measure what is missing and read all files again: a later measurement of a node and direction replaces the earlier one.
+**1. Site**
 
-   If the program refuses a recording because it is empty or because its first or second line is cut, a power cut hit the receiver just as it began that file. It holds no measurement: leave it out and run the command again with the other files.
+1. Press **New site...** Type the name `practice`, the area width 60 and the area height 40, and leave the rest. Press **Create** and save the file. The picture shows the four stations in the corners and the 35 nodes in the order in which you would walk to them.
+2. Press **Save plan for the receiver...** A real receiver needs this file.
 
-5. Make the map for the receiver, from all recordings of the site again, and copy it to the receiver:
+**2. Scan**
 
-   ```
-   python -m lorasim field map garden.json scan-001.csv scan-002.csv --out map.bin --figures figures
-   ```
+3. Press **Record virtual scan...** (further down, under "Practice without hardware"). The virtual receiver measures all nodes.
+4. Press **Read scan...** and choose the file `virtual-scan.csv`. The report must say `35 of 35 measured`.
+5. If you like, press **Save RSSI map as CSV...** It writes the measured values for a spreadsheet. Nothing else needs this file.
 
-   The map says how strongly every station should be received anywhere in the area, also between the nodes, and how sure that is. Two pictures show it: `map_rssi.png` the expected RSSI, `map_uncertainty.png` how many dB it may be off. The uncertainty is always a little higher between the nodes. A large area that stands out from the rest means that nodes are missing there or were not measured in all directions; measure them and make the map again.
+**3. Map**
 
-   The command repeats the warnings about the scan. It also warns when the map cannot use a station, because no frame of it was received, or when so few nodes received it that the uncertainty is only assumed.
+6. Press **Make map for the receiver...** A real receiver needs this file to show the position.
 
-   It prints the id of the map, 8 characters such as `69e58e85`. Every changed map has another id, so you can check that the receiver has the latest one. `map.bin` is not a text file: opening and saving it in an editor damages it, and the receiver then refuses it. An older map may be overwritten; if `--out` names an existing file that is not a map, the program refuses.
+**4. Refresh walk (optional)**
 
-A scan and a map belong to their site: the program refuses those of another one. If a station moves, scan again under a new site name.
+7. Leave "Lines at most" at 10 and press **Save refresh route...** The picture shows the lines to walk along.
+8. Press **Record virtual refresh walk...**, then **Read refresh walk...** and choose the file `virtual-refresh-walk.csv`.
+9. Press **Make map for the receiver...** again and replace the old file. The report now names the refresh walk, and the map has another id.
 
-### Walks
+**5. Walk**
 
-A walk follows a route of numbered checkpoints. You go straight and at an even pace from one to the next and press a button at each, so the program knows where you really were. If you stop at a checkpoint, press again when you walk on.
+10. Type these checkpoints: `5,5 55,5 55,20 5,20 5,35 55,35 5,5`. Each is x,y in metres, with spaces between them. Then press **Save route...**
 
-The first three steps are the **refresh walk**. It is optional, but it makes the position clearly more accurate: the program learns from it how your receiver and your body change the signal and what has changed at the site since the scan. Do it shortly before the actual walk.
+    ![The tab Real site with the site, the refresh route and the route](docs/screenshots/stage-4/tab-site.png)
 
-1. Write a route of parallel lines over the area, here at most 10 m apart, and copy it to the receiver:
+11. Press **Record virtual walk...**, then **Read walk...** and choose the file `virtual-walk.csv`. The report gives a mean error of 4.9 m for the live route and 4.1 m for the corrected one. On another computer the last digits may differ.
+12. Look at the pictures: the list **Show** above the picture has all of them. **Save pictures...** writes them all into a folder. **Save routes as CSV...** writes the positions for a spreadsheet.
 
-   ```
-   python -m lorasim field route garden.json --lines 10 --out refresh-route.csv
-   ```
+To see what a damaged recording looks like, open `virtual-scan.csv` in a text editor, delete the last hundred lines, save it under another name, and read that file with **Read scan...**
 
-2. Walk along the lines, looking where you go, and copy the recording to the computer.
+#### With the real receiver
 
-3. Make the map again, this time with the refresh walk, and copy it to the receiver:
+The steps are the same, only the three buttons under "Practice without hardware" are not needed. The receiver shows up on the computer as a disk, like a USB stick, and you copy the files:
 
-   ```
-   python -m lorasim field map garden.json scan-001.csv scan-002.csv --refresh walk-001.csv --out map.bin
-   ```
+| You make on the computer | with the button | The receiver brings back | Read it with |
+|---|---|---|---|
+| `plan.csv` | **Save plan for the receiver...** | the scan: `scan-001.csv`, `scan-002.csv`, ... | **Read scan...**, all files at once |
+| `refresh-route.csv` | **Save refresh route...** | the refresh walk, e.g. `walk-001.csv` | **Read refresh walk...** |
+| `map.bin` | **Make map for the receiver...** | | |
+| `route.csv` | **Save route...** | the walk, e.g. `walk-002.csv` | **Read walk...** |
 
-   The report gives the receiver offset and the body loss that were found. The corrected map has a new id.
+- The site file, `site.json`, stays on the computer. Keep it: every later step needs it.
+- `map.bin` is not a text file. Do not open and save it in an editor, or the receiver refuses it.
+- The program never replaces a recording or a site file.
 
-4. Write the route of the actual walk with its checkpoints, x and y in metres, and copy it to the receiver:
+**Coming back later.** Press **Open site...** and choose the site file. To read another walk, press **Open map...**, choose the map the receiver used, and then press **Read walk...** To make a new map, read the scan again.
 
-   ```
-   python -m lorasim field route garden.json --points 5,5 55,5 55,20 5,20 5,35 55,35 5,5 --out route.csv
-   ```
+A refresh walk that you have read corrects every map you make after it. **Forget refresh walk** ends that: the next map comes from the scan alone.
 
-5. Walk. The receiver shows your position and records everything.
+#### The pictures
 
-6. Copy the recording to the computer and read it, with the map the receiver used:
+| Show | What you see | What to look for |
+|---|---|---|
+| Site | the area, the stations, the nodes in walking order, and the routes you saved | Are the stations where you will put them? |
+| Scan: RSSI | how strongly each station was heard at every node | It should be strongest near the station. |
+| Scan: coverage | how many of the frames arrived | Hatched: not measured. Grey: measured, but the station was not heard. Black dot: not measured in all four directions. |
+| Map: RSSI | what the receiver expects, also between the nodes | |
+| Map: uncertainty | how far off this may be, in dB | A little more between the nodes is normal. A large area that stands out needs more measuring. |
+| Walk: routes | grey the known route, blue the live one, orange the corrected one, each from light to dark as time passes | Ring: start. Square: stop. **Highlight** makes one route stand out. |
+| Walk: over time | the same as x and y over time | Easier to read for a long walk. |
+| Walk: errors | how far off the live and the corrected position were at every moment | Where did it go wrong? The numbers at the top are the checkpoints. |
 
-   ```
-   python -m lorasim field walk garden.json map.bin walk-002.csv --csv routes.csv --figures figures
-   ```
+This is a scan whose last hundred lines are missing. The report names the nodes to measure again:
 
-   The command compares two routes with the known one from your button presses: the **live** route, which the receiver showed, and the **corrected** route, which the program works out afterwards from the frames of the whole walk. It reports the mean error of both and the error that 9 of 10 positions stay below, without the first minute. `walk.png` shows the routes on the map in shades that darken with time, `walk_time.png` the positions over time, `errors.png` the errors over time, and `--csv` writes all positions.
+![The tab Real site with a scan that is not complete](docs/screenshots/stage-4/tab-scan.png)
 
-Where a checkpoint was not pressed, the true position is unknown, and nothing is compared there. A power cut ends a walk: what was recorded until then can be read, and the receiver begins a new recording. Everything left out of a recording is reported with its line and the reason. No command writes over a recording.
+#### The report, and how to read the error
 
-### A practice run without hardware
+A line that begins with `warning:` says what is missing or was left out, with the file, the line and the reason. The rest was used. If a file cannot be used at all, the line at the bottom says `error:` and why, and everything stays as it was.
 
-Three commands take the place of the receiver. `field simulate-scan` follows the plan in a simulated world and writes the recording a real receiver would write. `field simulate-live` tries out the map: simulated people walk over the site, and a virtual receiver that knows nothing but the map file and the RSSI follows them. `field simulate-walk` writes the recording of a walk along a route.
+After a walk the report compares three routes:
 
-The scan and the map:
+- **Known route:** where you really were. It comes from your button presses: the program assumes that you went straight and at an even pace from one checkpoint to the next.
+- **Live route:** what the receiver showed during the walk.
+- **Corrected route:** worked out afterwards on the computer, from the whole walk and without your presses.
+
+The **error** is the distance to the known route at the same moment. The **mean error** is the average. The **90th percentile** is the bound that 9 of 10 positions stay below. The first minute does not count, because the receiver is still finding you. Where the known route is missing, nothing is compared. A late or forgotten press makes the known route wrong, and the error looks larger than it is.
+
+![The tab Real site with a walk that was read](docs/screenshots/stage-4/tab-walk.png)
+
+What to expect: in 12 simulated sites of 100 m x 100 m with a node every 10 m, the live position was off by about 10 m on average without a refresh walk and by about 8 m with one. The corrected route was off by about 7 m and 5 m. This is a simulation; a real site will probably give larger errors. On large sites (300 m x 300 m and more) the corrected route can be worse than the live one.
+
+### In the field
+
+Which file goes where stands in the [table above](#with-the-real-receiver). Here is what you do outside. One trip can hold everything, in this order: put up the stations, scan, refresh walk, make the map, walk. **Take a laptop along**, because the map is made between the refresh walk and the walk.
+
+#### At home
+
+1. Measure or look up the size of the area. It is a rectangle. One corner is the point (0, 0); x runs along the width, and y along the height, a quarter turn to the left of x.
+2. Decide where the stations stand. The corners are the default: station 1 at (0, 0), station 2 at the far end of the width, station 3 at the far end of the height, station 4 opposite station 1. For other places fill in "Stations s1-s4" under **New site...**, e.g. `2,0 58,0 2,40 58,40`. They may also stand outside the area.
+3. Give every site its own name. Two sites with the same name, size, radio settings and grid cannot be told apart.
+4. Choose the grid, see below. When name, size, grid and radio settings are final, save the plan, the refresh route and the route, and copy them to the receiver. The stations need the site id and the radio settings too; how they get them is up to the firmware. If the report warns about the Tx power, it is above the legal limit: make it smaller first.
+5. Compare: the receiver shows the number of nodes and the number of checkpoints. They must be the ones in the report.
+6. Press **Save pictures...** and take `site.png` along, on paper or on the phone. It shows the nodes, the checkpoints and the stations.
+7. Charge all five devices.
+
+Take along: the five devices, something to put the stations up on, a long tape measure, something to mark the nodes and checkpoints, the laptop and the USB cable.
+
+**Choosing the grid.** **New site...** shows the number of nodes and the measuring time while you type. With the default radio settings and 5 frames per direction, one node takes 82 seconds:
+
+| Area | Node every 5 m | Node every 10 m | Node every 20 m |
+|---|---|---|---|
+| 60 m x 40 m | 117 nodes, 2.7 h | 35 nodes, 48.1 min | 12 nodes, 16.5 min |
+| 100 m x 100 m | 441 nodes, 10.1 h | 121 nodes, 2.8 h | 36 nodes, 49.5 min |
+| 200 m x 200 m | 1681 nodes, 38.5 h | 441 nodes, 10.1 h | 121 nodes, 2.8 h |
+
+This is the measuring alone. At every direction the receiver also waits up to 4 seconds before it starts, and you have to walk and turn. For the 35 nodes that is up to 10 minutes of waiting, and about 12 minutes of walking and setting up if you walk 1 m/s and need 10 seconds at every node. So plan 70 minutes instead of 48.
+
+If the time is too short:
+
+- Make the grid coarser. The map then knows less about the places between the nodes. Stay at 10 nodes or more: with fewer, the program can only assume how uncertain the map is.
+- Take fewer frames per direction. With 3 instead of 5 the 35 nodes take 28.9 minutes. The values are then less exact.
+- Choose the sub-band 869.4-869.65. The stations may send ten times as often there, and the 35 nodes take 4.8 minutes.
+
+You can try any choice with the virtual receiver before you go. Decide before the scan: another grid or sub-band makes a new site id, and an older scan no longer fits.
+
+#### Putting up the stations
+
+- Measure the places with the tape. The program calculates with them, so a wrong one makes the positions worse. In a rectangle both diagonals are equally long; that is a quick check of the corners.
+- Put all four at the same height; the program suggests 2 m. The heights typed under **New site...** only matter for the virtual receiver, so what counts is that the real height does not change between the scan and the last walk.
+- Station 1 must stand at the place of station 1, and so on.
+- Switch on all four and leave them on. Do not move, lower or turn them until the last walk is done. Mark their places if you come back another day.
+- **A station that has moved needs a new scan, under a new site name.** The program cannot notice this by itself. If a station stands where it always stood and only its numbers were typed wrongly, describe the site again with the same name, the same settings and the right numbers: the scan stays usable.
+
+#### The scan
+
+1. Hold the receiver in front of your body, always at the same height, about 1.2 m. Keep this height on the walks too.
+2. Go to the node the receiver shows. The nodes follow each other line by line, every other line backwards.
+3. Measure four times, a quarter turn to the left apart. Your body weakens the signal of the stations behind you, and the four directions balance this out. With the stations in the corners:
+
+   | Direction | Face towards |
+   |---|---|
+   | 1 | the side with stations 2 and 4 |
+   | 2 | the side with stations 3 and 4 |
+   | 3 | the side with stations 1 and 3 |
+   | 4 | the side with stations 1 and 2 |
+
+   The receiver has no compass. It shows which way to face, and you have to turn that way.
+4. Press the button and stand still until the measurement is over.
+5. If a node cannot be reached, e.g. because a tree stands there, skip it. The report will call it missing, and the map works without it. You can measure a skipped node later, and repeat any measurement. The latest complete one counts.
+6. You may take a break or go on another day: the receiver goes on with what is missing. The stations must then stand in the same places.
+
+After the first node, copy the scan to the laptop and press **Read scan...** once. The report says for every station how many frames arrived. So you find a station that does not work before you have spent an hour.
+
+Before you put the stations away, read the whole scan. Measure what the report calls missing, and read all files again.
+
+#### The refresh walk
+
+The signal changes with time, and the program does not know your receiver and your body. The refresh walk shows both. You can leave it out, but with it the positions are clearly better in the simulation.
+
+- **When:** shortly before the walk. If you walk again another day, do a new refresh walk first. The scan stays.
+- **How:** walk along the lines of the refresh route once and press the button at every checkpoint, that is at both ends of every line. The rules are those of the walk below. Look where you walk.
+- **Who:** the same person with the same receiver as on the walk.
+- **How long:** with lines 10 m apart it takes 5 minutes on 60 m x 40 m, 18 minutes on 100 m x 100 m and 70 minutes on 200 m x 200 m. It must have at least 20 updates between checkpoints, that is about 82 seconds of walking. The program warns you when it saves a route that is too short; then put the lines closer together.
+
+It needs no map on the receiver. Afterwards read the scan and the refresh walk on the laptop, make the map and copy it to the receiver. **Compare the map id** on the receiver with the one in the report: only this tells you that the receiver has the latest map.
+
+#### The walk
+
+Choose checkpoints that you can find again exactly and between which you can walk straight: at least 1 m apart and inside the area. You may come to the same place twice. Plan a few minutes, because the first one does not count.
+
+1. Start the walk on the receiver and stand at checkpoint 1. The receiver first waits for the stations and then shows that the walk has begun. It takes no press before that.
+2. Press **next checkpoint** and walk on at once.
+3. Walk straight and at an even pace. Do not stop between two checkpoints. Press **next checkpoint** the moment you reach one.
+4. For a pause, stop at a checkpoint. When you walk on, press **same checkpoint, I walk on**.
+5. At the last checkpoint press **next checkpoint** and end the walk. Wait until the receiver says that it is saved.
+
+Which button of the receiver has which of these commands is up to the firmware. The receiver shows what every press did and which checkpoint comes next.
+
+#### When something goes wrong
+
+| What happened | What to do |
+|---|---|
+| You pressed too early or by mistake | Press **undo**. It takes back the latest press. Press again at the right place. |
+| You passed a checkpoint without pressing | Do not press late. Press **skip the next checkpoint** and go on to the one after it. The way between its two neighbours is then not compared; the rest is. |
+| You used undo after skipping | Checkpoints skipped after the last press that still counts must be skipped again. |
+| Power cut of the receiver during the scan | Switch it on again. It repeats the interrupted measurement and goes on. Go to the node it shows. |
+| Power cut of the receiver during a walk | That walk is over. What was recorded until then can be read. Start a new walk and skip the checkpoints that are behind you, or go back to checkpoint 1. |
+| Power cut during the refresh walk | The part until then can be used if it has 20 updates; **Read refresh walk...** tells you. It corrects the map less well than a whole one, so better walk again. The program uses one recording of a refresh walk, not two parts. |
+| The stations were off and are on again | A running measurement starts again by itself, and a walk goes on. |
+| A station is not heard | Check its switch and its battery. A station missing in the whole scan cannot be used by the map. |
+| The program refuses a recording that is empty or whose first lines are cut | The power went off just as the file began. It holds nothing: leave it out and read the others. |
+| The receiver says that the map is damaged | Copy `map.bin` again. |
+
+#### Copying the files
+
+- Connect the receiver with the USB cable. Do not measure while it is connected, and remove the disk safely before you unplug it: if the receiver and the computer write at the same time, files can be damaged.
+- **Leave the scan files on the receiver until the scan is finished.** It finds in them what is still to be measured. Only when you want to scan the whole site anew, move all of them away.
+- Copy recordings, do not edit them. Keep the originals.
+
+### In the terminal
+
+These commands do what the buttons of the tab do. With `garden` as the example, a site of 60 m x 40 m:
+
+```
+python -m lorasim field new garden.json --name garden --width 60 --height 40 --spacing 10
+python -m lorasim field plan garden.json --out plan.csv
+python -m lorasim field scan garden.json scan-001.csv scan-002.csv --csv map.csv --figures figures
+python -m lorasim field route garden.json --lines 10 --out refresh-route.csv
+python -m lorasim field map garden.json scan-001.csv scan-002.csv --refresh walk-001.csv --out map.bin --figures figures
+python -m lorasim field route garden.json --points 5,5 55,5 55,20 5,20 5,35 55,35 5,5 --out route.csv
+python -m lorasim field walk garden.json map.bin walk-002.csv --csv routes.csv --figures figures
+```
+
+- `field new --help` lists all options of a site, e.g. `--stations` for stations that do not stand in the corners.
+- `field scan` and `field map` need all files of the scan, in the order they were made. The window sorts them by name.
+- `--refresh` may be left out: the map is then made from the scan alone.
+- `--figures` writes the pictures into a folder: `rssi.png` and `coverage.png` of the scan, `map_rssi.png` and `map_uncertainty.png` of the map, `walk.png`, `walk_time.png` and `errors.png` of the walk.
+- No command replaces a recording or a site file. A plan, a route or a map is only replaced by a new one of its kind. Other CSV files and pictures are replaced without a question.
+
+#### Practice in the terminal
+
+The practice from above. First the scan and the map:
 
 ```
 python -m lorasim field new practice.json --name practice --width 60 --height 40
@@ -272,9 +426,9 @@ python -m lorasim field map practice.json practice-scan.csv --out practice.bin -
 python -m lorasim field simulate-live practice.json practice.bin --preset realistic --csv practice-walks.csv
 ```
 
-The last command reports how far the shown position was from the true one: here 6.3 m on average over 8 walks of 10 minutes. In 9 of 10 cases it was less than 11.5 m. The first minute of every walk does not count, because the receiver is still finding the person. `--csv` writes the true and the shown position of every moment. These are results of a simulation; a real site will probably give larger errors.
+The last command has no button in the window. It tries out the map with 8 simulated walks of 10 minutes and reports how far the shown position was from the true one: here 6.3 m on average, and less than 11.5 m in 9 of 10 cases. `--csv` writes the true and the shown position of every moment.
 
-The refresh walk, the corrected map, and a walk with it:
+Then the refresh walk, the corrected map, and a walk with it:
 
 ```
 python -m lorasim field route practice.json --lines 10 --out practice-lines.csv
@@ -285,11 +439,9 @@ python -m lorasim field simulate-walk practice.json practice-route.csv --map pra
 python -m lorasim field walk practice.json practice.bin practice-walk.csv --csv practice-routes.csv --figures practice-figures
 ```
 
-The last command reports a mean error of 4.9 m for the live route and 4.1 m for the corrected one. One walk of 6 minutes says little; another number after `--walk` gives another walk. `--drift-sigma 0` belongs to the refresh walk only: nothing has changed since it yet.
+The errors are those of the window: 4.9 m live and 4.1 m corrected. One walk of 6 minutes says little; another number after `--walk` gives another walk. `--drift-sigma 0` belongs to the refresh walk only: nothing has changed since it yet.
 
-Give `simulate-live` and `simulate-walk` the same `--preset`, `--seed` and other options as `simulate-scan`. Only then do the walks take place in the world that was scanned; in another world the map is wrong and the errors grow.
-
-To see how damage is reported, cut a line of `practice-scan.csv` in the middle or delete its last hundred lines in a text editor, and run `field scan` again. `simulate-scan` and `simulate-walk` never replace an existing file, because it could be a real recording.
+Give `simulate-live` and `simulate-walk` the same `--preset`, `--seed` and other options as `simulate-scan`. Only then do the walks take place in the world that was scanned; in another world the map is wrong and the errors grow. In the window the settings of the panel do this, so do not change them during a practice.
 
 ## Application
 
@@ -301,8 +453,9 @@ To see how damage is reported, cut a line of `practice-scan.csv` in the middle o
 | **Sweeps** | mean and 90th-percentile error versus grid spacing, zone size, scan frames, localization frames, scan positions, station correlation, station height or k |
 | **Compare** | ideal and realistic results side by side |
 | **Tracking** | simulated walks with the true path and the positions found: errors, map and position over time |
+| **Real site** | the way from the description of a real site to the routes of a recorded walk, see [In the window](#in-the-window). The panel on the left is hidden here, because it belongs to the simulator |
 
-The File menu saves the figures as PNG and exports the fingerprint map (`x_m, y_m, rssi_s1..s4, frames_s1..s4`), the sweep, the comparison and the positions of the walks as CSV.
+**Save figures...** (Ctrl+S) in the File menu saves the figures as PNG; on the tab Real site it does the same as its button **Save pictures...** The other entries export the fingerprint map (`x_m, y_m, rssi_s1..s4, frames_s1..s4`), the sweep, the comparison and the positions of the walks as CSV.
 
 | | |
 |---|---|
@@ -356,7 +509,7 @@ The simulator is a simplified model, even with the realistic preset.
   - The person faces roughly the way they walk. A body turned further away makes the error larger.
   - The refresh walk helps less, the more the site changes after it.
   - A missing frame is not read as a weak signal, so positions at the edge of reception are not accurate.
-  - `track` and the Tracking tab work on simulated walks only. Recorded walks of a real site are read by `field walk`. The program does not run on the radio boards.
+  - `track` and the Tracking tab work on simulated walks only. Recorded walks of a real site are read in the tab Real site or with `field walk`. The program does not run on the radio boards.
 
 In real terrain, especially in built-up areas or indoors, the errors will likely be larger than simulated. The simulator is best for comparing settings with each other (grid spacing, number of frames, station height, ...), not for predicting the absolute error at a real site.
 
@@ -376,7 +529,7 @@ Its random numbers differ, so results are close to version 1, not identical: wit
 
 Version 1 stays in the repository's history.
 
-Added after version 2: tracking a walking person (Tracking tab, `track`); the plan, the scan, the receiver map and the walks of a real site (`field`).
+Added after version 2: tracking a walking person (Tracking tab, `track`); the plan, the scan, the receiver map and the walks of a real site (Real site tab, `field`).
 
 ## Tests
 
@@ -393,7 +546,9 @@ python -m pytest -q
 ```
 run.bat                    sets up the environment on the first start and opens the window (Windows)
 lorasim/__main__.py        terminal commands (python -m lorasim)
-lorasim/window.py          desktop window (PySide6 + matplotlib)
+lorasim/window.py          desktop window (PySide6 + matplotlib): the panel and the tabs of the simulator
+lorasim/site_tab.py        the tab Real site; site_dialog.py its dialog "New site"
+lorasim/widgets.py         number inputs and other parts that the window and the tab Real site share
 lorasim/simulation.py      settings, presets, scan, localization, timing
 lorasim/radio.py           time on air, noise floor, sensitivity, reported RSSI, EU868 sub-bands
 lorasim/propagation.py     path loss: free space, log-distance, two-ray
@@ -411,10 +566,12 @@ lorasim/walk_recordings.py  reads the recording of a walk at a real site
 lorasim/corrected_route.py  the route of a recorded walk, corrected afterwards
 lorasim/live_position.py   the position as the receiver computes it, the model for the firmware
 lorasim/virtual_receiver.py  simulated scans and walks of a real site, for practice
+lorasim/field_steps.py     the steps of a real site one by one, for the window and the terminal
 lorasim/field_commands.py  the terminal commands "field ..."; outputs.py checks of the files to write
 lorasim/sweeps.py          error versus one parameter
 lorasim/comparison.py      ideal versus realistic results
-lorasim/figures.py         figures of the simulator; site_figures.py of a real site, figure_layout.py their layout
+lorasim/figures.py         figures of the simulator
+lorasim/site_figures.py    figures of a real site; figure_layout.py fits them to the window
 lorasim/export.py          CSV files; reports.py report texts
 lorasim/options.py         the settings table; arguments.py command-line options; _checks.py input checks
 tests/                     tests (pytest)

@@ -355,6 +355,7 @@ class Label:
     among: np.ndarray | None = None  # (n, 2) places in m that the label must not be taken for the one of
     space: tuple = (0.0, 0.0)  # kept free to the labels beside it and to those above and below, in font sizes
     needed: bool = False  # shown also where it can be taken for the label of another of the places ``among``
+    instead: "Label | None" = None  # a shorter one, shown where this one has no free place
 
 
 def add_label(ax, text, place, size, away=(), minor=False, among=None, space=(0.0, 0.0), needed=False,
@@ -380,8 +381,8 @@ def _belongs(centres, half, place, others):
 def place_labels(ax, labels, marks):
     """Move every label close to its place, where it covers no other one and, if possible, none of the ``marks``,
     ``(x, y in m, radius in points)``, and stays on the map. The first labels have the first choice; one without a free
-    place, or without one that shows what it belongs to, is not shown. Returns whether all that are ``needed`` have
-    one that shows it."""
+    place, or without one that shows what it belongs to, is not shown, but the one to show ``instead`` if it has one.
+    Returns whether all that are ``needed`` have one that shows it."""
     fig, scale = ax.figure, text_scale(ax.figure)
     renderer, point = fig._get_renderer(), fig.dpi / 72
     frame = ax.get_window_extent(renderer)
@@ -391,8 +392,12 @@ def place_labels(ax, labels, marks):
         centres, radii = ax.transData.transform(marks[:, :2]), marks[:, 2:] * point
         taken = np.hstack([centres - radii, centres + radii])
     all_clear = True
-    for label in labels:
+    waiting = list(reversed(labels))
+    while waiting:
+        label = waiting.pop()
         text = label.text
+        if label.instead is not None:
+            label.instead.text.set_visible(False)
         text.set(fontsize=label.size * scale, visible=True)
         box = text.get_window_extent(renderer)
         half = np.array([box.width, box.height]) / 2 + 1
@@ -427,4 +432,6 @@ def place_labels(ax, labels, marks):
         else:
             text.set_visible(False)
             all_clear &= not label.needed
+            if label.instead is not None:
+                waiting.append(label.instead)
     return all_clear

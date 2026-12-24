@@ -27,16 +27,13 @@
 - Stage 3: the virtual receiver writes an SNR of 31.75 dB near a station (explained in the document); real values have to show. Final report.
 - Stage 3: a 24 h recording took 418 s and 0.69 GB in `field walk` (300 x 300 m, 870,000 rows); reading now needs 0.49 GB, the time is as before.
 - Stage 3: `simulate-walk` for hours on fast radio settings still takes noticeable time without a progress message (3.3 h: 36 s).
-- Stage 3, stage review: on areas of 300 x 300 m and more the corrected route can be worse than the live one (as with the existing tracking):
-  one sentence in the README.
 - Stage 4, for the reviews: E4.K5 does not measure the look of the files of `field walk --figures`, the size of the map without its legend,
   text over text, other site shapes, or `site_highlight` on "Walk: over time": project tests and screenshots have to.
 - Stage 4: small white notches at right-angled corners of the known route, as in Tracking. Cosmetic.
 - Stage 4: where both routes lie close (300 x 300 m, lines 10 m apart) even the first and last checkpoint numbers are missing in the window.
-- Stage 4: the module list in the README lacks field_steps, site_figures, figure_layout, site_tab, site_dialog, widgets (task 4).
 - Stage 4: one station name of 413 random sites still wrong (two stations 5 m apart on a 300 m site, 400 x 300 pixels).
 - Stage 4, tab review: on 1000 x 4 m the y labels of the four maps lie over each other. Extreme.
 - Stage 4, for the final report: the window was never started on Windows; a walk of 22.8 h takes about 100 s to read.
-- Stage 4: options.py:281: the rule that skips the user's own text knows single quotes only: `field new b.json --name "it's tx_dbm "`. Accept "[^"]*" too.
-- Stage 4: site_figures.py:262: the shared label of the first and last checkpoint is unsorted; use sorted(). Contrived.
-- Stage 4: a shared label without room hides both numbers, where Base showed "1" (1 of about 480 random pictures).
+- Stage 4: README tips that come from common sense, not from the document or the program: equal diagonals, reading the scan once after the first node,
+  the packing list, removing the disk safely.
+- Stage 4: docs/device-files.md names only the terminal commands, not the buttons of the tab.

@@ -12,7 +12,7 @@ from matplotlib.collections import LineCollection
 from matplotlib.colors import to_rgb
 from matplotlib.text import Text
 
-from lorasim import Settings
+from lorasim import Settings, figure_layout
 from lorasim.corrected_route import WalkResult
 from lorasim.device_map import make_device_map, parse_device_map
 from lorasim.figures import save_figure
@@ -604,6 +604,28 @@ def test_ends_that_look_like_one_place_share_their_numbers(draw):
         shown = {text.get_text() for text in fig.axes[0].texts if text.get_visible() and text.get_text()[:1].isdigit()
                  and text.get_color() != NODE_ARROW_COLOUR}
         assert shown == {"2", "3", *expected}, gap_m
+
+
+def test_the_shared_number_is_sorted_and_the_first_number_alone_where_it_has_no_room(monkeypatch):
+    site = Site("Garden", Settings(width_m=300.0, height_m=300.0, spacing_m=30.0), 2)
+    # The places of checkpoint 1 and 3 and of checkpoint 2 and 5 are 1 m apart: one place on this canvas.
+    route = make_route(site, [(100, 100), (100, 101), (100, 100), (200, 200), (100, 101)])
+    fig = figure_site(site, None, route, size_px=SMALLEST)
+    drawn(fig)
+
+    def shown():
+        return {text.get_text() for text in fig.axes[0].texts if text.get_visible() and text.get_text()[:1].isdigit()
+                and text.get_color() != NODE_ARROW_COLOUR}
+
+    assert shown() == {"1, 2, 3, ...", "4"}
+    find = figure_layout._belongs
+    monkeypatch.setattr(figure_layout, "_belongs", lambda centres, half, *places: find(centres, half, *places)
+                        & (half[0] < 20))  # no place for a wide text
+    drawn(fig)
+    assert shown() == {"1", "4"}
+    monkeypatch.undo()
+    drawn(fig)
+    assert shown() == {"1, 2, 3, ...", "4"}
 
 
 @pytest.mark.parametrize("size_px", [USUAL, SMALLEST])

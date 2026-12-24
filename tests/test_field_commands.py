@@ -725,7 +725,10 @@ def test_long_durations_are_given_in_hours(tmp_path, capsys):
 def test_a_setting_name_in_the_name_of_a_site_stays(tmp_path, capsys):
     site, message = tmp_path / "site.json", "got 'tx_dbm '"
     assert message in refused(capsys, "new", site, "--name", "tx_dbm ")
-    assert "--tx-dbm" in refused(capsys, "new", site, "--name", "tx_dbm", "--tx-dbm", "1000")
+    # Python writes a text with an apostrophe in double quotes, one with both in single quotes and a backslash.
+    assert """got "it's tx_dbm \"""" in refused(capsys, "new", site, "--name", "it's tx_dbm ")
+    assert "tx_dbm \"x\"'" in refused(capsys, "new", site, "--name", "it's tx_dbm \"x\"")
+    assert "|--tx| + " in refused(capsys, "new", site, "--name", "tx_dbm", "--tx", "1000")
     good(capsys, "new", site, "--name", "tx_dbm", "--spacing", "1", "--frames-per-direction", "1000")
     assert "of the site 'tx_dbm' would" in refused(capsys, "simulate-scan", site, "--out", tmp_path / "scan.csv")
 

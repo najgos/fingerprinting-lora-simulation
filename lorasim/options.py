@@ -277,8 +277,10 @@ SETTING_OPTIONS = _groups(
 OPTIONS_BY_FIELD = {row.field: row for row in SETTING_OPTIONS}
 
 # A setting named in a message of the model. Names that are also English words ("seed", "model", "n") count only where
-# a refusal starts with them, and none counts in a text of the user, which is found first to skip it.
-_NAMED_SETTING = re.compile("|".join((r"\b(?:got|site) '[^']*'", *(
+# a refusal starts with them, and none counts in a text of the user, which is found first to skip it:
+# in the quotes that repr() gives it.
+_USER_TEXT = r"""\b(?:got|site) (?:'(?:[^'\\]|\\.)*'|"(?:[^"\\]|\\.)*")"""
+_NAMED_SETTING = re.compile("|".join((_USER_TEXT, *(
     rf"\b{row.field}\b" if "_" in row.field else rf"^{row.field}(?= must )" for row in SETTING_OPTIONS))))
 
 

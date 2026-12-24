@@ -237,7 +237,7 @@ class _Numbers(NamedTuple):
             return self.ends
         first, last = (label.text for label in self.ends)
         joined = math.dist(first.xy, last.xy) / inch_m * 72 < SAME_PLACE_PT
-        for text in (first, last) if joined else (self.together.text,):
+        for text in (first, last) if joined else (self.together.text, self.together.instead.text):
             text.set_visible(False)
         return [self.together] if joined else self.ends
 
@@ -259,7 +259,10 @@ def _checkpoint_labels(ax, numbered, size, among=None, **look):
 
     def label(among, place, *more):
         """One at the ``place`` for the checkpoints there and at the ``more`` places."""
-        there = [number for one in (place, *more) for number in numbers[one]]
+        there = sorted(number for one in (place, *more) for number in numbers[one])
+        return write(among, there, place, *more)
+
+    def write(among, there, place, *more):
         text = ", ".join(map(str, there[:3])) + (", ..." if len(there) > 3 else "")
         return add_label(ax, text, place, size, [leg for one in (place, *more) for leg in legs[one]], among=among,
                          **({} if among is None else {"space": NUMBER_SPACE}), **look)
@@ -268,7 +271,11 @@ def _checkpoint_labels(ax, numbered, size, among=None, **look):
         return _Numbers([], None, [label(None, place) for place in chosen])
     first, last = chosen[0], tuple(numbered[-1][1])
     labels = [label(among, place) for place in dict.fromkeys([first, last, *chosen])]
-    together = label(among[(among != last).any(axis=1)], first, last) if first != last else None
+    together = None
+    if first != last:
+        others = among[(among != last).any(axis=1)]
+        together = label(others, first, last)
+        together.instead = write(others, [numbered[0][0]], first, last)
     return _Numbers(labels[:2], together, labels[2:])
 
 
