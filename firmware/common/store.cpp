@@ -78,13 +78,13 @@ Writer::Writer(Store& store, std::unique_ptr<OpenFile> file, std::string replace
 
 Writer::~Writer() {
     drop();
-    if (store_.replacing_ == this) store_.replacing_ = nullptr;
 }
 
 void Writer::drop() {
     if (replaces_.empty() || !file_) return;
     file_.reset();
     store_.files_.remove(TEMPORARY);
+    store_.replacing_ = nullptr;
     status_ = Status::failed;
 }
 
@@ -97,6 +97,7 @@ Status Writer::commit() {
     if (status_ == Status::ok) status_ = file_ ? file_->sync() : Status::failed;
     if (status_ == Status::ok && !replaces_.empty()) {
         file_.reset();
+        store_.replacing_ = nullptr;
         status_ = store_.move(TEMPORARY, replaces_);
         if (status_ != Status::ok) store_.files_.remove(TEMPORARY);
     }
@@ -143,15 +144,32 @@ Status Store::append(const std::string& name, std::unique_ptr<Writer>& writer) {
 
 Status Store::replace(const std::string& name, std::unique_ptr<Writer>& writer) {
     std::string stored;
+    const Status status = find_or_new(name, stored);
+    return status == Status::ok ? start_replacement(stored, writer) : status;
+}
+
+Status Store::start_replacement(const std::string& stored, std::unique_ptr<Writer>& writer) {
+    if (replacing_ != nullptr) return Status::failed;
     std::unique_ptr<OpenFile> file;
-    Status status = find_or_new(name, stored);
-    if (status == Status::ok) status = check_reserve();
+    Status status = check_reserve();
     if (status == Status::ok) status = files_.open(TEMPORARY, OpenMode::create, file);
     if (status == Status::ok) {
         writer.reset(new Writer(*this, std::move(file), stored));
         replacing_ = writer.get();
     }
     return status;
+}
+
+Status Store::open_internal(const std::string& name, std::unique_ptr<OpenFile>& file) {
+    return is_internal(name) ? files_.open(name, OpenMode::read, file) : Status::bad_name;
+}
+
+Status Store::replace_internal(const std::string& name, std::unique_ptr<Writer>& writer) {
+    return is_internal(name) && name != TEMPORARY ? start_replacement(name, writer) : Status::bad_name;
+}
+
+Status Store::remove_internal(const std::string& name) {
+    return is_internal(name) ? files_.remove(name) : Status::bad_name;
 }
 
 void Store::drop_replacement() {
@@ -244,7 +262,7 @@ bool Store::has_name(const std::string& name) const {
 }
 
 void Store::add_name(const std::string& name) {
-    if (!has_name(name)) names_.push_back(name);
+    if (!is_internal(name) && !has_name(name)) names_.push_back(name);
 }
 
 void Store::remove_name(const std::string& name) {

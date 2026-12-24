@@ -5,6 +5,7 @@
 #include <cstdlib>
 #include <cstring>
 #include <fstream>
+#include <iostream>
 #include <iterator>
 #include <random>
 
@@ -28,9 +29,14 @@ void SimulatedFlash::read(uint32_t address, void* data, uint32_t size) const {
     std::memcpy(data, &bytes_[address], size);
 }
 
+bool SimulatedFlash::begin(FlashOperation operation) {
+    if (timer_ != nullptr) timer_->before(operation);
+    return ++operations_ == cut_at_;
+}
+
 void SimulatedFlash::program(uint32_t address, const void* data, uint32_t size) {
     check(address, size);
-    const bool cut = ++operations_ == cut_at_;
+    const bool cut = begin(FlashOperation::program);
     const auto* from = static_cast<const uint8_t*>(data);
     for (uint32_t i = 0; i < size; i++) {
         if ((from[i] & ~bytes_[address + i]) != 0) {
@@ -44,7 +50,7 @@ void SimulatedFlash::program(uint32_t address, const void* data, uint32_t size) 
 
 void SimulatedFlash::erase(uint32_t address) {
     check(address, BLOCK_BYTES);
-    const bool cut = ++operations_ == cut_at_;
+    const bool cut = begin(FlashOperation::erase);
     const auto block = bytes_.begin() + address;
     std::fill_n(block, cut ? BLOCK_BYTES / 2 : BLOCK_BYTES, 0xFF);
     if (cut) {
@@ -63,6 +69,6 @@ void SimulatedFlash::check(uint32_t address, uint32_t size) const {
 
 void SimulatedFlash::power_off() const {
     if (!save()) std::abort();
-    std::fflush(stdout);
+    std::cout.flush();
     std::_Exit(3);
 }

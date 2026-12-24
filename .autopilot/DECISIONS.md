@@ -63,6 +63,17 @@ Commands (Linux; run in the repository root):
 - `LineReader` and `split` in `text.h` are for recordings and skip marks too: they give the start of every line and whether it has its line end. A line above 400 characters is shortened and counts as not whole.
 - `fwhost radio FLASH` answers questions about frames, time on air and turns, for the tests.
 
+## Scan (`firmware/common/`: `scan`, `scan_files`, `measurements`, `cycle_clock`)
+- `CycleClock` numbers the cycles by itself without gaps, also over a jump of the counter, by the document's rules for walks. It lives outside `Scan`, so the time of the cycles survives between activities. For stage 2: cycle 0 is `next(now)` once `has_heard()` is true.
+- `Scan`: the caller first passes on everything that has happened, then calls `run(now)` when `wake_at()` has come. Flash work happens inside these calls, so it belongs in the storage task with the queue of frames.
+- `Store`: `open_internal`, `replace_internal`, `remove_internal` for names with a dot; a second replacement beside a running one returns `failed`.
+- Skip marks: one internal file per site, `.skipped-SITEID`, one bit per node and direction (at most 20 kB), always replaced whole; removed before a new recording is created.
+- A new recording appears only with its whole head (temporary file, then rename). The line end after a power-up is written with the first start, so a power-up without a measurement changes no recording.
+- Rows: 10 bytes per cycle in memory, written every 64 rows right after a frame, the rest with the row of the end. A measurement broken off still gets its rows.
+- Room is calculated from the block layout of littlefs, on top of the reserve of 4 blocks; walks need the same.
+- `fwhost scan` also prints `failed` when the flash cannot be read or written. `fwhost radio` also answers `clock`, `heard` and `cycle`, for tests.
+- On the ESP32 `int32_t` is `long`: write `std::max<int32_t>(x, 0)`, or it compiles only on the computer.
+
 ## Old data
 `firmware/tests/old-data/stage-N/` holds a flash of each stage, made at its end with `.venv/bin/python firmware/tests/make_old_data.py stage-N`; `test_old_data.py` opens every set with the present program. Offset and size of the partition `files` must never change, or the user's files are lost (the test sees only the size). The contents of stage-0 are made up: no valid map or plan.
 

@@ -13,6 +13,9 @@ bool read_number(std::string_view text, uint32_t& number, int base = 10);
 
 std::string hex(uint32_t number);  // 8 lowercase digits
 
+// A number of quarters with the decimals it needs, at least one: -246 is `-61.5`.
+std::string quarters(int32_t number);
+
 // Fills `parts` with what stands between the commas. False when their number is another one.
 template <size_t COUNT>
 bool split(std::string_view line, std::string_view (&parts)[COUNT]) {

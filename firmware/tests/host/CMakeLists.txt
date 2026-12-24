@@ -25,16 +25,21 @@ target_include_directories(fatfs SYSTEM PUBLIC ${FATFS}/src ${FATFS}/diskio esp-
 add_executable(fwhost
     main.cpp
     littlefs_files.cpp
+    scan_player.cpp
     session_player.cpp
     simulated_flash.cpp
     site_commands.cpp
     station_player.cpp
     ${FIRMWARE}/common/crc32.cpp
+    ${FIRMWARE}/common/cycle_clock.cpp
     ${FIRMWARE}/common/disk_session.cpp
     ${FIRMWARE}/common/fat_volume.cpp
     ${FIRMWARE}/common/frame.cpp
+    ${FIRMWARE}/common/measurements.cpp
     ${FIRMWARE}/common/plan.cpp
     ${FIRMWARE}/common/radio_settings.cpp
+    ${FIRMWARE}/common/scan.cpp
+    ${FIRMWARE}/common/scan_files.cpp
     ${FIRMWARE}/common/serial_files.cpp
     ${FIRMWARE}/common/station.cpp
     ${FIRMWARE}/common/station_files.cpp

@@ -1,7 +1,6 @@
 #include "station_player.h"
 
 #include <algorithm>
-#include <cmath>
 #include <cstdio>
 #include <deque>
 #include <fstream>
@@ -10,6 +9,7 @@
 #include <random>
 #include <sstream>
 
+#include "device_clock.h"
 #include "site_commands.h"
 #include "station.h"
 #include "text.h"
@@ -51,10 +51,7 @@ bool read_options(const std::vector<std::string>& texts, Options& options) {
             std::string_view parts[STATIONS];
             if (!split(value, parts)) return false;
             for (int s = 0; s < STATIONS; s++) {
-                const std::string part(parts[s]);
-                char* end;
-                options.ppm[s] = std::strtod(part.c_str(), &end);
-                if (part.empty() || *end != 0 || !(std::abs(options.ppm[s]) <= 1000)) return false;
+                if (!read_ppm(std::string(parts[s]), options.ppm[s])) return false;
             }
         } else {
             return false;
@@ -82,13 +79,7 @@ bool read_event(const std::string& line, Event& event) {
         }
         return true;
     }
-    if ((event.word != "foreign" && event.word != "damaged") || value.size() % 2 != 0) return false;
-    for (size_t i = 0; i < value.size(); i += 2) {
-        uint32_t byte;
-        if (!read_number(value.substr(i, 2), byte, 16)) return false;
-        event.bytes.push_back(byte);
-    }
-    return true;
+    return (event.word == "foreign" || event.word == "damaged") && read_bytes(value, event.bytes);
 }
 
 // A file on the computer.
@@ -111,20 +102,6 @@ private:
     std::ifstream file_;
 };
 
-// The clock of a station: it begins at 0 when the station is switched on.
-struct Clock {
-    int64_t switched_on;
-    double speed;
-
-    int64_t shown_at(int64_t time) const { return std::floor((time - switched_on) * speed); }
-    int64_t time_of(int64_t shown) const {  // the first moment at which it shows this
-        int64_t time = switched_on + static_cast<int64_t>(shown / speed);
-        while (shown_at(time) >= shown) time--;
-        while (shown_at(time) < shown) time++;
-        return time;
-    }
-};
-
 struct OnAir {
     int station;  // from 0
     int64_t start, end;
@@ -133,7 +110,7 @@ struct OnAir {
 };
 
 struct Device {
-    Clock clock;
+    DeviceClock clock;  // begins when the station is switched on
     std::optional<Station> station;  // none while it is switched off
     int64_t listens_since = 0;
     bool sends = false;  // from the moment it stops listening

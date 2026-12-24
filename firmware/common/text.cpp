@@ -15,6 +15,12 @@ std::string hex(uint32_t number) {
     return text;
 }
 
+std::string quarters(int32_t number) {
+    static const char* const FRACTIONS[] = {".0", ".25", ".5", ".75"};
+    const uint32_t size = number < 0 ? -number : number;
+    return (number < 0 ? "-" : "") + std::to_string(size / 4) + FRACTIONS[size % 4];
+}
+
 bool LineReader::next() {
     line_.clear();
     start_ = end_;

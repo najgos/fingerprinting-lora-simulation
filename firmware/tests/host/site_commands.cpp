@@ -3,7 +3,9 @@
 #include <cstdio>
 #include <cstdlib>
 #include <iostream>
+#include <optional>
 
+#include "cycle_clock.h"
 #include "station_files.h"
 #include "text.h"
 
@@ -31,6 +33,15 @@ void print(const Plan& plan) {
 }
 
 }  // namespace
+
+bool read_bytes(const std::string& text, std::vector<uint8_t>& bytes) {
+    for (size_t i = 0; i < text.size(); i += 2) {
+        uint32_t byte;
+        if (text.size() % 2 != 0 || !read_number(text.substr(i, 2), byte, 16)) return false;
+        bytes.push_back(byte);
+    }
+    return true;
+}
 
 int show_plan(OpenFile& file, const std::vector<std::string>& nodes) {
     Plan plan;
@@ -60,6 +71,7 @@ int show_station(Store& store) {
 }
 
 int radio() {
+    std::optional<CycleClock> clock;
     std::string word;
     while (std::cin >> word) {
         if (word == "make") {
@@ -75,13 +87,10 @@ int radio() {
         } else if (word == "read") {
             std::string site, text;
             std::cin >> site >> text;
-            uint32_t number = 0, byte = 0;
+            uint32_t number = 0;
             read_number(site, number, 16);
             std::vector<uint8_t> bytes;
-            for (size_t i = 0; i < text.size(); i += 2) {
-                read_number(text.substr(i, 2), byte, 16);
-                bytes.push_back(byte);
-            }
+            read_bytes(text, bytes);
             Frame frame;
             if (read_frame(bytes.data(), bytes.size(), number, frame)) {
                 std::cout << +frame.station << " " << frame.counter << " " << frame.battery << "\n";
@@ -98,6 +107,23 @@ int radio() {
             uint32_t station, period;
             std::cin >> station >> period;
             std::cout << frame_end_us(station, period) << "\n";
+        } else if (word == "clock") {
+            uint32_t period;
+            int64_t now;
+            std::cin >> period >> now;
+            clock.emplace(period, now);
+        } else if (word == "heard" && clock) {
+            int64_t end;
+            uint32_t station, counter;
+            std::cin >> end >> station >> counter;
+            const CycleClock::Heard heard = clock->received(end, {0, static_cast<uint8_t>(station), counter, 0});
+            std::cout << clock->cycle() << " " << clock->begin_of(clock->cycle()) << " " << heard.cycle
+                      << (heard.jumped ? " jumped\n" : " follows\n");
+        } else if (word == "cycle" && clock) {
+            int64_t now;
+            std::cin >> now;
+            clock->go_on_to(now);
+            std::cout << clock->cycle() << " " << clock->begin_of(clock->cycle()) << " " << clock->next(now) << "\n";
         } else {
             return refuse("wrong question " + word);
         }

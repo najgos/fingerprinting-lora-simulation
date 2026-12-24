@@ -1,6 +1,7 @@
 // The files of a device: recordings, plan, routes and map. Names are compared without regard to case, with the table of
 // FatFs, so that two files never have the same name on the USB disk. Names that begin with a dot are internal: they are
-// never shown and cannot be used from outside.
+// never shown and are refused, so nothing from outside reaches those files. The firmware uses the calls for internal
+// files.
 #pragma once
 
 #include "file_system.h"
@@ -45,9 +46,15 @@ public:
     Status list(std::vector<FileInfo>& found);
     Status open(const std::string& name, std::unique_ptr<OpenFile>& file);
 
-    // Only one writer at a time.
+    // At any time there may be one writer that appends, beside it one that replaces another file. A second replacement
+    // fails.
     Status append(const std::string& name, std::unique_ptr<Writer>& writer);
     Status replace(const std::string& name, std::unique_ptr<Writer>& writer);
+
+    // Files of the firmware itself, e.g. the marks of skipped measurements. The name begins with a dot.
+    Status open_internal(const std::string& name, std::unique_ptr<OpenFile>& file);
+    Status replace_internal(const std::string& name, std::unique_ptr<Writer>& writer);
+    Status remove_internal(const std::string& name);
 
     // Gives up a replacement that is under way, for one who needs the place of the writer: what it has written is gone,
     // the old file stays, and its writer returns Status::failed from now on.
@@ -70,6 +77,7 @@ private:
     friend class Writer;
     Status find(const std::string& name, std::string& stored);
     Status find_or_new(const std::string& name, std::string& stored);
+    Status start_replacement(const std::string& stored, std::unique_ptr<Writer>& writer);
     Status check_reserve();
     Status move(const std::string& from, const std::string& to);
     bool has_name(const std::string& name) const;
@@ -80,6 +88,6 @@ private:
     // The names in the flash without the internal ones: listing the folder for every file would be slow.
     std::vector<std::string> names_;
     bool names_known_ = false;
-    Writer* replacing_ = nullptr;
+    Writer* replacing_ = nullptr;  // the one that has the temporary file
     uint32_t changes_ = 0;
 };

@@ -13,6 +13,7 @@
 #include <vector>
 
 #include "littlefs_files.h"
+#include "scan_player.h"
 #include "serial_files.h"
 #include "session_player.h"
 #include "site_commands.h"
@@ -167,6 +168,12 @@ int format(SimulatedFlash& flash, const std::string& size_text) {
 
 int run_on_files(SimulatedFlash& flash, const std::vector<std::string>& args) {
     if (!flash.load()) return refuse("the file of the flash cannot be read");
+    ScanPlayer scan(flash);
+    if (args[0] == "scan") {
+        const std::string problem = scan.read({args.begin() + 3, args.end()}, std::cin);
+        if (!problem.empty()) return refuse(problem);
+        flash.set_timer(&scan);
+    }
     LittlefsFiles files(flash);
     if (flash.size() % BLOCK_BYTES != 0 || files.mount() != Status::ok) return refuse("this flash is not formatted");
     Store store(files);
@@ -178,6 +185,7 @@ int run_on_files(SimulatedFlash& flash, const std::vector<std::string>& args) {
     if (command == "station") return show_station(store);
     if (command == "radio") return radio();
     const std::string& name = args[2];
+    if (command == "scan") return scan.play(store, name);
     if (command == "plan") {
         std::unique_ptr<OpenFile> file;
         const Status status = store.open(name, file);
@@ -196,7 +204,7 @@ bool is_complete(const std::vector<std::string>& args) {
     for (const char* command : {"list", "disk-session", "serial", "usb-events", "station", "radio"}) {
         if (args[0] == command) return args.size() == 2;
     }
-    if (args[0] == "plan") return args.size() >= 3;
+    if (args[0] == "plan" || args[0] == "scan") return args.size() >= 3;
     if (args[0] == "disk-import") return args.size() == 4 && (args[3] == "--eject" || args[3] == "--unplug");
     for (const char* command : {"format", "put", "get", "append", "disk-export"}) {
         if (args[0] == command) return args.size() == 3;
@@ -231,6 +239,7 @@ int main(int count, char** values) {
         return refuse("usage: fwhost [--cut N] [--count] format FLASH SIZE | list FLASH | (put|get|append) FLASH NAME"
                       " | disk-export FLASH IMAGE | disk-import FLASH IMAGE (--eject|--unplug)"
                       " | (disk-session|serial|station) FLASH | plan FLASH NAME [NODE...]"
+                      " | scan FLASH NAME [--ppm P] [--erase MS] [--program MS]"
                       " | stations PLAN [--seed N] [--ppm A,B,C,D] [--battery MV]");
     }
 

@@ -7,7 +7,6 @@
 - plan | only real devices can show: does Windows accept the disk, does pulling the cable and sleeping of the computer work as decided, the time of one live update on the chip, the radio range. For the user to check.
 - plan | the artifacts of GitHub Actions can be downloaded only when signed in to GitHub, and expire after 90 days at most
 - stage 0, review 1 | "about 6 operations per row" is not exact on the board: esp_littlefs also stores a modification time with each sync
-- stage 0, iteration 2 | `append` checks the reserve of 4 blocks only for a new file, not for each row: stage 1 must stop a recording before the reserve is used up
 - stage 0, iteration 3 | on an almost full flash a second import of the same image after a power cut can be refused with "not enough space" (12 of 5956 random cuts), no recording lost; on the board the disk is made anew after a power cut
 - stage 0, iteration 3 | a new name of at most 13 characters with a broken surrogate pair would arrive under its short name (from reading, not tried)
 - stage 0, iteration 4 | a large take-over holds back the computer's writes; how long the computer waits before it resets the device must be measured on the board (trial program, for the user to check)
@@ -32,3 +31,10 @@
 - stage 1, iteration 2 | two stations with the same number are not noticed: for the instructions of stage 5 (the LED blinks the number)
 - stage 1, review 2 | for stage 4: at 207 ms a station pulled forward by more than 186 us skips its turn: noise of +-50 us in the measured times costs 0.25 % of the turns, +-100 us 4.8 %, +-200 us 15 % (412 ms: 0, 0.24, 4.8 %; 4122 ms: none). The time of a frame must be good to about 50 us, or the station smooths what it follows
 - stage 1, review 2 | test_stations.py does not notice a broken duty cycle limit (EARLIER_PER_MILLION = 1100 passes): add a test that pulls a station forward by 0.5 to 2 thousandths of the period with `foreign` frames
+- stage 1, iteration 3 | only on the board: how long reading 6 MB of recordings at power-up takes; it is done in pieces, so progress can be shown (stages 3 and 4)
+- stage 1, iteration 2 | run Firmware of 269d09929 failed only in download-artifact, 0.3 s after the upload ("Artifact not found for name: firmware-images"); tests and build were fine and the next run passed: a hiccup of GitHub. If it comes back, run the failed job again; a pause between the two steps would need a change of E0.K7
+- stage 1, review 3 | scan.cpp `skip`, `start`, `skip_node`: pressed while the end row is being stored (50 to 110 ms) they hit the next measurement, although the old one is still on the screen; stage 3: the command carries the measurement the person saw
+- stage 1, review 3 | scan_files.cpp `next_name`: with a file scan-999999999.csv every new recording gets the same name, and the scan of a third site overwrites that of the second: refuse an existing name
+- stage 1, review 3 | `fits` does not count the room for skip marks (40,000 nodes: 10330 became 10295 after the first skip)
+- stage 1, review 3 | marks of sites no longer used stay in the flash, up to 20 kB each, invisible to the user
+- stage 1, review 3 | scan.cpp `write`: after a failed commit `size_` counts the lost bytes, so `check_room` can be one block off
