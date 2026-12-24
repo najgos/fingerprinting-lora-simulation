@@ -2,7 +2,16 @@
 
 ## Stage 0: safety net and the USB disk
 The existing program is protected. The riskiest part comes first: the storage that survives power cuts, the USB disk made from it and the serial fallback work on a simulated flash, also when the cable is pulled, the computer sleeps or the flash is full, and a trial image for the real board compiles in GitHub Actions and can be downloaded.
-(criteria: stage contract)
+
+- **E0.K1** No file of the desktop program, its tests, documents and workflow has changed.
+- **E0.K2** All tests of the desktop program pass. (both guard what exists, so they pass from the start; with `--stage` the result comes from GitHub Actions, without it they also run here, 3 minutes)
+- **E0.K3** Files in the flash survive a power cut at any flash operation: every synchronized row is there, other files are untouched, a replaced file is the old or the new one, and writing goes on afterwards.
+- **E0.K4** The USB disk shows exactly the files of the flash, with 512-byte sectors and without file system errors. New, replaced and deleted files come back, also after a power cut in the middle. An existing recording is never replaced. A damaged or too full disk changes nothing.
+- **E0.K5** The disk appears, saves and goes at the right time: 5 s after copying, after an eject, after a pulled cable, not during a measurement; no measurement starts while it is visible.
+- **E0.K6** The serial fallback lists, copies both ways and deletes. A transfer damaged on the way is never taken over.
+- **E0.K7** GitHub Actions, with reading rights only, runs the tests of the firmware, compiles the USB disk trial with pinned versions and at least 6 MB for files, and leaves an image to flash.
+
+For the user to check, once a board is there: flash `usb-disk.bin` as described in `firmware/README.md` and follow its short list (disk visible in Windows, copy a file, eject, pull the cable, let the computer sleep, serial fallback).
 
 ## Stage 1: messages, stations, plan and scan
 The radio frame, four simulated stations that find one common cycle: all switched on at once, two groups that meet, one station off and on, two that send at the same moment; reading and refusing plans, and the whole scan on the computer with the fake radio: order of the measurements, skip and repeat, free space, power cuts at any moment, a full flash, reception while the flash is being erased. The program reads the resulting `scan.csv`.

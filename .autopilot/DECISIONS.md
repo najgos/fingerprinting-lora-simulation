@@ -36,4 +36,26 @@ Commands (Linux; run in the repository root):
 - Each station's turn lies at a fixed place in the cycle, in `common`, used by stations and receiver alike.
 
 ## Interface
-(stage by stage, see the stage contract)
+Host tools, used from the repository root on Linux with the Python of `.venv`.
+
+**`firmware/tests/build_host.py --out DIR`** builds the host program from the same sources as the firmware (within 5 minutes, sources of libraries from `firmware/.deps/`) and prints its path as the last line. Several builds may run at once in different folders.
+
+**`fwhost [--cut N] [--count] COMMAND ...`** Exit code 0: done; 1: refused, with one line `error: ...` first on stdout; 3: power cut. FLASH is a file with the raw bytes of the files partition (4096-byte blocks); every command mounts it, works and writes it back, also after a cut. `--cut N`: the power fails during the N-th flash operation (program or erase, counted from 1); that operation is done only in part, no later one happens. `--count`: at the end prints `operations N` on stderr, the program and erase operations of this command (0 when only reading).
+
+| Command | Does |
+|---|---|
+| `format FLASH SIZE` | creates an empty flash of SIZE bytes |
+| `list FLASH` | one line `SIZE NAME` per file, without internal files |
+| `put FLASH NAME` | writes the bytes of stdin as the file, replacing an older one at once or not at all |
+| `get FLASH NAME` | the bytes of the file on stdout |
+| `append FLASH NAME` | appends every line of stdin and synchronizes after each; prints `synced K` after the K-th |
+| `disk-export FLASH IMAGE` | writes the disk a computer would see: a FAT12 or FAT16 volume without a partition table, not larger than FLASH, with long names |
+| `disk-import FLASH IMAGE --eject` or `--unplug` | takes a disk over as after an eject, or without deletions as after a pulled cable. `kept NAME` for every recording changed on the disk; last line `Saved` |
+| `disk-session FLASH` | plays the events of stdin, below |
+| `serial FLASH` | speaks the protocol of the serial fallback on stdin and stdout until stdin ends |
+
+`disk-session` reads lines `MS EVENT`, MS in rising order, and lets the timers in between run out first. Events: `connect` (the computer has set the device up), `write IMAGE` (the disk now holds these bytes), `eject`, `suspend` and `resume` (the USB bus), `measure` and `finish` (a scan or walk begins, ends), `end` (the power goes off). It prints `MS WORD` for what the device does: `disk-on`, `disk-off`, `saved`, `failed` (could not be taken over), `leave-bus`, `join-bus`, `refused` (measuring while the disk is visible). After an eject and after 3 s of sleep the disk is taken over once more in any case; at one moment the order is `leave-bus`, `disk-off`, `saved` or `failed`, `join-bus`. A bus that sleeps while no disk is visible needs nothing.
+
+**`firmware/bringup/serial_files.py (--port COM5 | --command "PROGRAM ARGS") [--timeout S] list | get NAME... --to DIR | put FILE... | delete NAME...`** `--command` talks to a program through its stdin and stdout instead of a port; only `--port` needs pyserial. `list` prints like `fwhost list`. S (default 3) is the longest wait for an answer; at most 3 tries per file, so a command never hangs. Exit code 0 only when everything arrived whole; a file that did not is not left behind. An existing recording is not replaced by `put`.
+
+**GitHub Actions:** `.github/workflows/firmware.yml` runs on every push: `firmware/tests`, then the images. `firmware/platformio.ini` pins the platform by its release address; every line of `lib_deps` ends with `#` and a commit (40 digits) or a version tag. `firmware/partitions.csv` has one app partition and the data partition `files`. The artifact `firmware-images` holds one merged image per environment, to be flashed at address 0, here `usb-disk.bin`.
