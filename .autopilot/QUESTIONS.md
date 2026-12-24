@@ -8,5 +8,5 @@ Do zatwierdzenia: umowa 6, czyli "Stage 1" w `.autopilot/contract/PLAN.md` i dop
 - **Nie teraz**: wszystko zostaje zapisane, etap 1 nie rusza.
 
 Ważne ustalenia w tym etapie:
-- Nadajnik nadaje dalej, gdy podłączony jest kabel (powerbank albo komputer).
+- Nadajnik nadaje dalej, gdy podłączony jest kabel (kopiowanie plików, ładowanie LiPo). W terenie działa na swoim ogniwie LiPo 1S, bez kabla.
 - Dopóki brakuje któregoś nadajnika, pozostałe czasem opuszczają swoją kolej, żeby go usłyszeć (około 3 % ramek). Dokument mówi o jednej ramce w każdym cyklu, więc to małe odstępstwo.

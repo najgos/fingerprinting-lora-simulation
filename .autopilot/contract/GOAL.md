@@ -14,13 +14,13 @@ Finished when: the recordings written by this code on a computer with a fake rad
 - Wio board: green LED on GPIO48, lit when high; button K1 on GPIO21 to ground with a 10k pull-up. The LED of the XIAO is on GPIO21 too, so GPIO21 is never an output.
 - Receiver: buttons D1/GPIO2 up, D2/GPIO3 middle, D3/GPIO4 down, each to ground through 220 ohm: internal pull-ups needed.
 - Receiver screen ST7789 without CS: SCL D7/GPIO44, SDA D6/GPIO43, RES D5/GPIO6, DC D4/GPIO5, SPI mode 3, on another SPI bus than the radio. 240x240 is assumed; the size is one setting. The backlight is always on.
-- Battery on D0/GPIO1 through a divider 1:2 (all five devices). LED1 on 3V3 is always lit and not controllable. The battery charges only with the switch on.
+- All five devices run on one LiPo cell each (1S, 3.7 V nominal, 4.2 V full), as in the user's drawings; confirmed by the user on 2026-12-24. Its voltage is on D0/GPIO1 through a divider 1:2. LED1 on 3V3 is always lit and not controllable. The battery charges only with the switch on.
 - No SD card, GPS or compass.
 
 ## Stations
 - A station shows up as a USB disk too. The user copies the same `plan.csv` as on the receiver and `station.txt` with the number 1 to 4. A new site needs only a new `plan.csv`, no new code.
 - `station.txt` holds only the number; spaces and line ends around it do not matter.
-- A station goes on sending while a cable is connected and while files are saved: it may hang on a power bank or a computer for charging. When `plan.csv` or `station.txt` has changed, it starts anew with them.
+- A station goes on sending while a cable is connected and while files are saved: the cable is there for copying and for charging the LiPo cell. When `plan.csv` or `station.txt` has changed, it starts anew with them.
 - After power-up the green LED blinks as many times as the station's number; with missing or wrong files it blinks fast.
 
 ## Buttons of the receiver (D1 up, D2 middle, D3 down)
