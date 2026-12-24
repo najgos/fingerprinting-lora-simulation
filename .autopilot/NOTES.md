@@ -21,3 +21,13 @@
 - stage 0, contract | technical repair of E0.K7: the image is judged from the log of the run, because the storage of the artifacts cannot be reached here. Three check reviews; the repair of the last finding (the describing step is compared word for word) was accepted by the user without a fourth. Report at the end of the stage.
 - stage 0, closing | test_old_data.py compares the size of the partition `files`, not its offset; moving it would lose the user's files too
 - stage 0, closing | the user has no devices yet (said on 2026-12-24): no stage may wait for a trial on a board. Everything "for the user to check" is collected and stays untried until the devices are there: the trial list of firmware/README.md first (USB disk with Windows), before anything is built further on the disk that would be hard to change. Say in every report what is untried on real hardware. Goes into GOAL.md with the contract of stage 1.
+- stage 0, stage review | for contract 6: `Store` needs an internal way to write hidden files (skip marks); names from outside must stay refused
+- stage 0, stage review | for contract 6: reword "one writer at a time" to "one replacement at a time, beside one appended file", with a test
+- stage 0, stage review | for contract 6: `Writer::write` reaches the flash too (up to 10 operations in one call, a commit up to 3): collect rows in RAM, write and commit at the chosen moment after a station's turn
+- stage 0, stage review | for contract 6: the simulated flash needs a time or a callback, erase and program apart, so that the fake radio can model the stall of 45 ms
+- stage 0, stage review | for contract 6: does a station go on sending while its disk is visible or being saved? take_over is one blocking call
+- stage 0, stage review | for contract 6: hardest decision: one storage task owns all flash work (Store, DiskSession, serial have no locks); the radio has its own task with an interrupt in internal memory and a queue of frames
+- stage 0, stage review | for stage 2: the disk image keeps 7.27 of 8.39 MB of PSRAM; largest map with particles 820 kB and a screen buffer of 115 kB leave about 0.15 MB; the image is unused during a walk
+- stage 0, stage review | firmware/README.md: an example for serial `delete` and which file to `put`; what to do when neither disk nor port appears; keep usb-disk.bin or expect to need a new image
+- stage 0, stage review | verify.py: E0.K4 (29 s) and E0.K6 (15 s) are not marked slow
+- stage 0, stage review | test_old_data.py: one assertion on the offset 0x150000 of `files`
