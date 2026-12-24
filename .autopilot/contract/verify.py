@@ -4,6 +4,7 @@ verify.py [--stage N | --only E0.K1]   exit code 0: everything that ran has pass
 """
 import argparse
 import concurrent.futures
+import io
 import json
 import os
 import pathlib
@@ -14,7 +15,9 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import time
 import traceback
+import zipfile
 
 ROOT = pathlib.Path(__file__).resolve().parents[2]
 START = "03816565e0b8faed8e9f0ce00e90d37f0e21b456"  # main when this work began
@@ -46,7 +49,10 @@ def run(*args, data=None, timeout=60, cwd=ROOT, env=None):
 
 
 def git(*args):
-    return run("git", *args).stdout.decode().strip()
+    r = run("git", *args)
+    need(r.returncode == 0, f"git {args[0]} failed, is the whole history here (git fetch --unshallow)? "
+                            f"{r.stderr.decode()[-200:]}")
+    return r.stdout.decode().strip()
 
 
 # --- the host program ------------------------------------------------------------------------------------------------
@@ -131,8 +137,14 @@ def unchanged():
 
 @criterion("E0.K2", "all tests of the desktop program pass: in GitHub Actions, and without --stage here too")
 def program_tests():
-    if STAGE is not None:
+    pending = None
+    try:
         finished_run("tests.yml", ".", ":(exclude).autopilot")
+    except Skip as e:
+        pending = e
+    if STAGE is not None:
+        if pending:
+            raise pending
         return
 
     def one(path):
@@ -146,6 +158,8 @@ def program_tests():
     need(len(paths) >= 25, "test files are missing")
     bad = [f"{name}: {text}" for name, code, text in parallel(one, paths) if code != 0]
     need(not bad, "\n".join(bad))
+    if pending:
+        raise Skip(f"passed here; GitHub Actions: {pending}")
 
 
 @criterion("E0.K3", "files in the flash survive a power cut at any flash operation")
@@ -163,6 +177,7 @@ def power_cuts():
             mine.write_bytes(start)
             r = fw("--cut", n, "append", mine, "scan-002.csv", data=b"".join(x + b"\n" for x in rows), ok=False)
             need(r.returncode == 3, f"--cut {n} during append: exit {r.returncode} instead of 3")
+            need(n > 1 or mine.read_bytes() != start, "a cut operation leaves no trace: it must be done in part")
             synced = len(re.findall(rb"^synced \d+$", r.stdout, re.M))
             now = files(mine)
             got = now.pop("scan-002.csv", b"")
@@ -222,6 +237,38 @@ def imported(flash, image, how, ok=True, before=()):
     return r
 
 
+def small_change(folder, image):
+    """A flash with a few small files and a disk with one replaced, one new and one deleted: (old, new, flash)."""
+    old = {"map.bin": b"old" * 700, "plan.csv": b"plan" * 300, "scan-001.csv": SCAN, "scan-002.csv": SCAN * 2}
+    flash = new_flash(folder, 256 * 1024, old)
+    fw("disk-export", flash, image)
+    copy_to_disk(folder, image, "map.bin", b"new" * 900)
+    copy_to_disk(folder, image, "a.bin", b"a" * 3000)
+    need(run("mdel", "-i", image, "::/scan-002.csv").returncode == 0, "mdel failed")
+    new = {**old, "map.bin": b"new" * 900, "a.bin": b"a" * 3000}
+    del new["scan-002.csv"]
+    return old, new, flash.read_bytes()
+
+
+def break_chain(image, name):
+    """Mark the first cluster of a file as free, so that its size and its clusters no longer agree."""
+    raw = bytearray(image.read_bytes())
+    first = int(re.search(rb"<(\d+)", run("mshowfat", "-i", image, f"::/{name}").stdout)[1])
+    word = lambda at: int.from_bytes(raw[at:at + 2], "little")  # noqa: E731
+    reserved, tables, root, length = word(14), raw[16], word(17), word(22)
+    sectors = word(19) or int.from_bytes(raw[32:36], "little")
+    clusters = (sectors - reserved - tables * length - (root * 32 + 511) // 512) // raw[13]
+    for i in range(tables):
+        table = (reserved + i * length) * 512
+        if clusters >= 4085:
+            raw[table + 2 * first:table + 2 * first + 2] = b"\0\0"
+        else:
+            at = table + first + first // 2
+            raw[at:at + 2] = (word(at) & (0x000F if first % 2 else 0xF000)).to_bytes(2, "little")
+    image.write_bytes(raw)
+    need(run("fsck.fat", "-n", image).returncode != 0, "the check could not damage the disk")
+
+
 @criterion("E0.K4", "the USB disk shows the files of the flash, and changes made on it come back safely")
 def usb_disk():
     for tool in ("mcopy", "fsck.fat"):
@@ -237,7 +284,7 @@ def usb_disk():
         fw("disk-export", flash, image)
         raw = image.read_bytes()
         need(int.from_bytes(raw[11:13], "little") == 512, "the sectors of the disk do not have 512 bytes")
-        need(len(raw) <= size, "the disk is larger than the flash")
+        need(len(raw) <= size + 256 * 1024, "the disk is larger than the flash and 256 kB")
         check = run("fsck.fat", "-n", image)
         need(check.returncode == 0, f"fsck.fat: {check.stdout.decode()[-300:]}")
         need(on_disk(image) == content, "the disk does not show the files of the flash")
@@ -280,8 +327,20 @@ def usb_disk():
             need(files(mine) == ejected, f"cut {n}: a second import does not finish the first")
             mine.unlink()
         parallel(cut, cuts(total, 24))
+        content, ejected, before = small_change(folder, image)
+        flash.write_bytes(before)
+        parallel(cut, cuts(operations("disk-import", flash, image, "--eject"), 400))
 
-        # A damaged disk changes nothing.
+        # One damaged file among good changes: nothing is taken over.
+        copy_to_disk(folder, image, "z.bin", rng.randbytes(9000))
+        break_chain(image, "z.bin")
+        for how in ("--eject", "--unplug"):
+            flash.write_bytes(before)
+            r = imported(flash, image, how, ok=False)
+            need(r.returncode == 1 and r.stdout.startswith(b"error: "), f"a disk with a damaged file: no error ({how})")
+            need(files(flash) == content, f"a disk with one damaged file was taken over in part ({how})")
+
+        # A disk damaged as a whole changes nothing.
         reserved, sectors = int.from_bytes(raw[14:16], "little"), int.from_bytes(raw[22:24], "little")
         need(sectors > 0, "the disk is neither FAT12 nor FAT16")
         edited = image.read_bytes()
@@ -295,6 +354,20 @@ def usb_disk():
                 r = imported(pulled, image, how, ok=False)
                 need(r.returncode == 1 and r.stdout.startswith(b"error: "), f"a disk {what} was not refused ({how})")
                 need(files(pulled) == changed, f"a disk {what} changed the flash ({how})")
+
+        # A flash filled to the last block can still be copied from.
+        content = {f"walk-{i:03}.csv": rng.randbytes(1_100_000) for i in range(1, 6)}
+        flash = new_flash(folder, size, content)
+        for step in (100_000, 4000):
+            for i in range(200):
+                data = rng.randbytes(step)
+                if fw("put", flash, f"walk-{step + i}.csv", data=data, ok=False).returncode:
+                    break
+                content[f"walk-{step + i}.csv"] = data
+        need(files(flash) == content, "a file that did not fit damaged the others")
+        fw("disk-export", flash, image)
+        need(run("fsck.fat", "-n", image).returncode == 0, "the disk of a full flash has errors")
+        need(on_disk(image) == content, "the disk of a full flash does not show all files")
 
         # More on the disk than fits into the flash: all or nothing.
         content = {"scan-001.csv": SCAN * 6000}
@@ -350,6 +423,10 @@ def disk_session():
                 [on, (2000, "disk-off"), (2000, "saved"), (5000, "disk-on")], ejected)
         session("pulled cable", ["0 connect", write, "2000 suspend", "6000 measure", "7000 end"],
                 [on, (5000, "leave-bus"), (5000, "disk-off"), (5000, "saved"), (5000, "join-bus")], added)
+        session("plugged in again", ["0 connect", write, "2000 suspend", "8000 connect", f"9000 write {image}",
+                                     "10000 eject", "11000 suspend", "15000 connect", "16000 end"],
+                [on, (5000, "leave-bus"), (5000, "disk-off"), (5000, "saved"), (5000, "join-bus"), (8000, "disk-on"),
+                 (10000, "disk-off"), (10000, "saved"), (15000, "disk-on")], ejected)
         session("short sleep", ["0 connect", "2000 suspend", "4900 resume", "9000 end"], [on], content)
         session("sleep while the disk is away", ["0 connect", "1000 eject", "2000 suspend", "9000 connect", "9500 end"],
                 [on, (1000, "disk-off"), (1000, "saved"), (9000, "disk-on")], content)
@@ -365,27 +442,37 @@ DAMAGE = """
 import subprocess, sys, threading
 at, way, command = int(sys.argv[1]), sys.argv[2], sys.argv[3:]
 p = subprocess.Popen(command, stdin=subprocess.PIPE, stdout=subprocess.PIPE, bufsize=0)
-def pump(source, sink, damage):
+broken = threading.Event()
+def close_in():
+    try:
+        p.stdin.close()
+    except OSError:
+        pass
+def pump(source, sink, mine):
     n = 0
     while True:
         b = source.read(1)
         if not b:
             break
-        if damage and n == at:
+        if n == at and way == mine:
             b = bytes([b[0] ^ 0x15])
+        if n == at and way == "cut-" + mine:
+            broken.set()
+            close_in()
         n += 1
+        if broken.is_set():
+            if mine == "in":
+                return
+            continue
         try:
             sink.write(b)
             sink.flush()
-        except OSError:
+        except (OSError, ValueError):
             break
-    try:
-        sink.close()
-    except OSError:
-        pass
-t = threading.Thread(target=pump, args=(sys.stdin.buffer.raw, p.stdin, way == "in"), daemon=True)
-t.start()
-pump(p.stdout, sys.stdout.buffer.raw, way == "out")
+    if mine == "in":
+        close_in()
+threading.Thread(target=pump, args=(sys.stdin.buffer.raw, p.stdin, "in"), daemon=True).start()
+pump(p.stdout, sys.stdout.buffer.raw, "out")
 p.wait()
 """
 
@@ -452,7 +539,13 @@ def serial_fallback():
             got = {p.name: p.read_bytes() for p in target.iterdir()}
             need(got in ({}, {"map.bin": content["map.bin"]}), f"damage {case}: get left a damaged file")
             need(r.returncode != 0 or got, f"damage {case}: get says it worked, but it did not")
-        parallel(damaged, enumerate([(w, a) for w in ("in", "out") for a in (0, 3, 9, 25, 700, 6000)]))
+        parallel(damaged, enumerate([(w, a) for w in ("in", "out", "cut-in", "cut-out")
+                                   for a in (0, 3, 9, 25, 700, 6000, 15_000)]))
+
+        begun = time.monotonic()
+        silent = [sys.executable, "-c", "import sys; sys.stdin.read()"]
+        need(serial(silent, "put", new).returncode != 0, "put works without an answer")
+        need(time.monotonic() - begun < 20, "the tool waits too long for a device that never answers")
 
 
 def finished_run(workflow, *paths):
@@ -465,6 +558,8 @@ def finished_run(workflow, *paths):
     running = None
     for one in json.loads(r.stdout)["workflow_runs"]:
         if run("git", "diff", "--quiet", one["head_sha"], "HEAD", "--", *paths).returncode == 0:
+            if one["conclusion"] == "cancelled":
+                continue
             if one["status"] != "completed":
                 running = one["id"]
                 continue
@@ -480,25 +575,45 @@ def actions():
     text = path.read_text()
     need(re.search(r"^permissions:\n  contents: read\n(?! )", text, re.M), "permissions are not 'contents: read' alone")
     need(len(re.findall(r"permissions:", text)) == 1 and "secrets." not in text, "other permissions or secrets")
+    steps = re.split(r"\n\s*- ", text)
+    need(any(re.search(r"run:[^#]*pytest[^#\n]*firmware/tests", s) for s in steps), "no step runs firmware/tests")
+    need("continue-on-error" not in text and "|| true" not in text, "a failure in the workflow may be hidden")
     ini = (ROOT / "firmware/platformio.ini").read_text()
-    need("firmware/tests" in text, "the workflow does not run firmware/tests")
-    need("https://github.com/pioarduino/platform-espressif32/releases/download/55.03.313/" in ini,
-         "the platform is not pinned to pioarduino 55.03.313")
+    platforms = re.findall(r"^platform\s*=\s*(\S*)", ini, re.M)
+    need(platforms and all(p.startswith("https://github.com/pioarduino/platform-espressif32/releases/download/55.03.313/")
+                           for p in platforms), f"the platform is not pinned to pioarduino 55.03.313: {platforms}")
     for block in re.findall(r"^lib_deps\s*=((?:.*\n(?:[ \t]+.*\n|\s*\n)*))", ini + "\n", re.M):
         for line in block.splitlines():
             line = line.split(";")[0].strip()
             need(not line or line.startswith("${") or re.search(r"#([0-9a-f]{40}|v?\d+\.\d+\.\d+)$", line),
                  f"library without an exact version: {line}")
-    rows = [[c.strip() for c in line.split(",")] for line in (ROOT / "firmware/partitions.csv").read_text().splitlines()
-            if line.strip() and not line.startswith("#")]
-    size = {r[0]: int(r[4], 0) if r[4][-1] not in "KM" else int(r[4][:-1]) * (1024 if r[4][-1] == "K" else 1024 ** 2)
-            for r in rows}
-    need(size.get("files", 0) >= 6 * 1024 * 1024, f"the partition 'files' has {size.get('files', 0)} bytes, not 6 MB")
-    need(sum(r[1] == "app" for r in rows) == 1, "there is not exactly one app partition")
     number = finished_run("firmware.yml", "firmware", ".github/workflows/firmware.yml")
     listed = json.loads(run("gh", "api", f"repos/{REPOSITORY}/actions/runs/{number}/artifacts").stdout)["artifacts"]
     images = [a for a in listed if a["name"] == "firmware-images"]
-    need(images and images[0]["size_in_bytes"] > 100_000, f"no artifact firmware-images with an image in run {number}")
+    need(images, f"no artifact firmware-images in run {number}")
+    r = run("gh", "api", f"repos/{REPOSITORY}/actions/artifacts/{images[0]['id']}/zip", timeout=120)
+    need(r.returncode == 0, f"the artifact cannot be downloaded: {r.stderr.decode()[-300:]}")
+    check_image(zipfile.ZipFile(io.BytesIO(r.stdout)), "usb-disk.bin")
+
+
+def check_image(artifact, name):
+    """A merged image for address 0: boot loader, partition table, app; it ends before the files."""
+    need(name in artifact.namelist(), f"{name} is not in the artifact: {artifact.namelist()}")
+    image = artifact.read(name)
+    need(image[:1] == b"\xe9", f"{name} has no boot loader at address 0")
+    parts = []
+    for at in range(0x8000, 0x8C00, 32):
+        if image[at:at + 2] != b"\xaa\x50":
+            break
+        parts.append((image[at + 2], image[at + 12:at + 28].rstrip(b"\0").decode(),
+                      int.from_bytes(image[at + 4:at + 8], "little"), int.from_bytes(image[at + 8:at + 12], "little")))
+    apps = [p for p in parts if p[0] == 0]
+    stores = [p for p in parts if p[1] == "files"]
+    need(len(apps) == 1 and len(stores) == 1, f"partitions of {name}: {parts}")
+    need(image[apps[0][2]] == 0xE9, f"{name} has no app in its partition")
+    need(stores[0][3] >= 6 * 1024 * 1024, f"the partition 'files' has {stores[0][3]} bytes, not 6 MB")
+    need(stores[0][2] + stores[0][3] <= 8 * 1024 * 1024, "the partitions do not fit the flash of 8 MB")
+    need(len(image) <= stores[0][2], f"{name} reaches into the files: flashing would destroy them")
 
 
 # --- running ---------------------------------------------------------------------------------------------------------
