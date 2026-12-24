@@ -6,7 +6,7 @@ Push: yes
 Conversation language: Polish
 Phase: closing
 Stage: 4 / 4 (the last), contract 4 approved
-Iteration: 7 / 8
+Iteration: 8 / 8
 No progress: 0 / 2
 Passing: all of E0 to E4
 Running: none
@@ -28,6 +28,8 @@ Closing the stage: slow criteria E0.K1, E2.K5, E3.K5 passed at iteration 7; next
 - [x] 5. README: "In the window", "In the field", screenshots, module list, the sentence on large sites (E4.K7)
 - [x] 6. README corrections from review 6: grey/dark violet in "Scan: coverage"; which Python and folder for the commands; refresh lines 10 m or 20 m
       behind the accuracy; period and station number for the stations; refresh walk when coming back later; tab-site.png as at step 10
+- [x] BLOCKING (FIXED in iteration 8): with the usual font (DejaVu Sans) test_pictures_fill_a_canvas...[100-100] and [20-60] fail: "Walk: over time" is not the same after
+      resizing and back. GitHub Actions shows it on Linux and Windows since e1440b51c (iteration 2); this machine draws with Inter
 
 ## What failed
 

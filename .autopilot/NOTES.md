@@ -39,3 +39,6 @@
 - Stage 4: docs/device-files.md names only the terminal commands, not the buttons of the tab.
 - Stage 4, measured for the README (12 worlds, 2 walks each): refresh lines 10 m apart 6.19 m live, 3.59 m corrected; 20 m 7.65 / 4.82; none 10.06 / 7.31.
 - Stage 4, for the final report: the Windows commands of the README (activating the environment) follow run.bat and were not tried on Windows.
+- Stage 4: the saved `walk_time.png` differs from earlier versions by at most 2 of 255 levels in some pixels; not visible.
+- Stage 4: site_figures.py:538 cuts the short title out of the sentence of `why_no_error` at ":" or ";".
+- Stage 4: at 400 to 500 pixels one rare title of "Walk: errors" is still cut at the end; the report has the whole text.

@@ -8,6 +8,7 @@ window: a title of one line, and plots as large as they can be, also after the w
 """
 import functools
 import math
+import re
 from types import SimpleNamespace
 from typing import NamedTuple
 
@@ -350,7 +351,7 @@ def figure_device_map_uncertainty(site, scan, device_map, size_px=None):
     """The standard deviation of the expected RSSI in the map file, as :func:`figure_device_map_rssi`."""
     return _figure_device_map(site, scan, device_map, np.sqrt(device_map.variance),
                               "Uncertainty: standard deviation of the expected RSSI",
-                              "uncertainty (standard deviation) of the expected RSSI", "std. dev. (dB)", size_px)
+                              "uncertainty of the expected RSSI", "std. dev. (dB)", size_px)
 
 
 def _figure_device_map(site, scan, device_map, values, title, short, label, size_px):
@@ -530,10 +531,11 @@ def _mean_errors(result):
 
 
 def _short_walk_title(result):
-    """What follows the name of the site in the title of one line; the report has the details."""
+    """What follows the name of the site in the title of one line; the report has the details, also why there is no
+    error."""
     errors = {name: mean for name, mean in _mean_errors(result).items() if mean is not None}
     text = "mean error: " + ", ".join(f"{name} {mean:.1f} m" for name, mean in errors.items()) if errors else (
-        f"no error: {why_no_error(result, 'corrected')}")
+        f"no error: {re.split('[:;]', why_no_error(result, 'corrected'))[0]}")
     return f", {duration_text(result.walk.duration_s)}, {text}"
 
 
@@ -606,15 +608,12 @@ def figure_walk_errors(site, device_map, result, size_px=None):
 
     title = Title(fig, site.name, _short_walk_title(result))
     legend = Legend(ax, {handle.get_label(): handle for handle in handles})
+    digits = len(str(max(walk.points_pressed, default=1)))
 
-    def arrange(fig):
-        arrange_plots(fig, [ax], title, legend)
-        # The numbers on the narrower axis need more of it.
-        digits = len(str(max(walk.points_pressed, default=1)))
-        width_in = ax.get_position().width * fig.get_figwidth()
+    def on_width(width_in):  # the numbers on a narrower axis need more of it
         number_checkpoints(total_min * max(1 / CHECKPOINT_TICKS, (digits + 1) * 0.095 * text_scale(fig) / width_in))
 
-    fig.set_layout_engine(CanvasLayout(arrange))
+    fig.set_layout_engine(CanvasLayout(lambda fig: arrange_plots(fig, [ax], title, legend, on_width)))
     return fig
 
 

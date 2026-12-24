@@ -145,6 +145,15 @@ Measured in the 12 worlds of E2.K5, several random streams each; the existing tr
 - `figure_layout.Label.instead`: a shorter label shown when the first finds no place.
 - `figure_site`: station names choose their place first only if one would otherwise not be clear.
 
+## Font of this machine
+- /etc/matplotlib/matplotlibrc of the cloud machine sets the font Inter; users and GitHub Actions have DejaVu Sans. Tests and pictures count with
+  the usual font: `export MATPLOTLIBRC=$(.venv/bin/python -c "import matplotlib; print(matplotlib.get_data_path())")/matplotlibrc`. With it the old
+  test of the track map (E0.K1) passes here too; test_save_figures_checks_every_target... fails only because the machine runs as root.
+- `tests/conftest.py` applies matplotlib's defaults to the tests and the programs they start; verify.py, window_driver.py and screenshots still need
+  MATPLOTLIBRC. Buttons and report in the screenshots keep the window font of the machine.
+- `CanvasLayout` puts the axes back to their first position before each arrangement, so a picture does not depend on the size it had before.
+- After every push look at the result of GitHub Actions (Linux and Windows, Python 3.11 and 3.13).
+
 ## Interface
 
 All commands: `python -m lorasim field COMMAND ...`; errors as everywhere in the program: `error: ...` on stderr, exit

@@ -26,6 +26,10 @@ COLOUR_BAR_IN = 0.18
 PANEL_GAP_IN = 0.25  # between maps side by side: half a tick label of both
 PANEL_ROW_GAP_IN = 0.06
 
+# The labels of the axes depend on their size, so they are measured again on axes nearly in their place. The first
+# rounds choose the arrangement; the others keep it, as the labels in another one may again speak for the former.
+ROUNDS, CHOOSING_ROUNDS = 4, 2
+
 LABEL_REACHES_PT = (4.0, 9.0, 15.0, 22.0)  # tried distances of a label from its place
 CLEARLY_NEARER = 1.25  # a number is farther from every other place than from its own by at least this factor
 _SIDES = np.array([(1, -1), (1, 1), (-1, -1), (-1, 1), (0, -1), (0, 1), (1, 0), (-1, 0)], dtype=float)
@@ -35,7 +39,8 @@ _MORE_SIDES = np.vstack([_SIDES, [(x, y) for x, y in itertools.product((-1, -0.5
 
 
 class CanvasLayout(LayoutEngine):
-    """Calls ``arrange(fig)`` before every drawing."""
+    """Calls ``arrange(fig)`` before every drawing, always with the axes where they were before the first one: the
+    picture depends on the size of the figure, not on the size it had before."""
 
     _adjust_compatible = False
     _colorbar_gridspec = False
@@ -43,8 +48,13 @@ class CanvasLayout(LayoutEngine):
     def __init__(self, arrange):
         super().__init__()
         self._arrange = arrange
+        self._start = None
 
     def execute(self, fig):
+        if self._start is None:
+            self._start = [(ax, ax.get_position(original=True)) for ax in fig.axes]
+        for ax, place in self._start:
+            ax.set_position(place)
         self._arrange(fig)
 
 
@@ -228,12 +238,12 @@ def arrange_map(fig, ax, title, legend, bars, on_map):
     aspect = (x[1] - x[0]) / (y[1] - y[0])
     gap = GAP_IN * scale
     columns = legend.widest(room_width, scale)
-    # The labels depend a little on the size of the axes, so they are measured again on axes nearly in their place.
-    for _ in range(3):
+    sides = [(True, True), (False, False), *([(True, False)] if bars else [])]
+    for step in range(ROUNDS):
         bar = _Bars(bars, scale)
         labels_left, labels_right, labels_below, _ = _labels_in(ax)
         plans = []
-        for legend_beside, bars_beside in ((True, True), (False, False), *([(True, False)] if bars else [])):
+        for legend_beside, bars_beside in sides:
             legend_size = legend.size(1 if legend_beside else columns, scale)
             left, right, below, column = labels_left, labels_right, labels_below, 0.0
             column_height = 0.0
@@ -250,9 +260,11 @@ def arrange_map(fig, ax, title, legend, bars, on_map):
             if column:
                 right += gap
             width = min(room_width - left - right - column, aspect * (room_height - below))
-            if column_height <= room_height:
+            if column_height <= room_height or len(sides) == 1:
                 plans.append((width, legend_beside, bars_beside, left, right, below, column, column_height))
         width, legend_beside, bars_beside, left, right, below, column, column_height = max(plans)
+        if step == CHOOSING_ROUNDS - 1:
+            sides = [(legend_beside, bars_beside)]
         height = width / aspect
         # All of it stands in the middle of its room.
         start = EDGE_IN + (room_width - left - width - right - column) / 2 + left
@@ -272,8 +284,9 @@ def arrange_map(fig, ax, title, legend, bars, on_map):
     on_map((x[1] - x[0]) / width)
 
 
-def arrange_plots(fig, axes, title, legend):
-    """The ``axes``, plots on top of each other of the same height and width, with the ``legend`` below them."""
+def arrange_plots(fig, axes, title, legend, on_width=None):
+    """The ``axes``, plots on top of each other of the same height and width, with the ``legend`` below them.
+    ``on_width(inches)`` is called with their width before their labels are measured, to fit the ticks to it."""
     scale = text_scale(fig)
     room_top = title.arrange(fig, scale)
     _size_texts(axes, scale)
@@ -282,7 +295,9 @@ def arrange_plots(fig, axes, title, legend):
     row_width, row_height = legend.size(columns, scale)
     legend.put(columns, scale, (fig.get_figwidth() - row_width) / 2, EDGE_IN + row_height)
     lowest = EDGE_IN + row_height + gap
-    for _ in range(3):
+    for _ in range(ROUNDS):
+        if on_width is not None:
+            on_width(axes[0].get_position().width * fig.get_figwidth())
         labels = np.array([_labels_in(ax) for ax in axes])
         left, right = labels[:, :2].max(axis=0)
         height = (room_top - lowest - labels[:, 2:].sum() - gap * (len(axes) - 1)) / len(axes)
@@ -310,17 +325,20 @@ def arrange_panels(fig, panels, colour_bar, title, legend, on_panel):
     lowest = EDGE_IN + row_height + (gap if row_height else 0.0)
     heading = PANEL_TITLE_PT * scale / 72 * 1.3 + 0.03  # room for the title of a panel
     across, down = PANEL_GAP_IN * scale, PANEL_ROW_GAP_IN * scale + heading
-    for _ in range(2):
+    shapes = [(2, 2), (4, 1), (1, 4)]  # rows, columns
+    for step in range(ROUNDS):
         left, _, bottom, _ = _labels_in(axes[-1])  # the last one always has its labels below it
         left = _labels_in(axes[0])[0]  # and the first one those beside it
         bar_width = COLOUR_BAR_IN * scale
         bar_room = gap + bar_width + _labels_in(colour_bar)[1]
         sizes = {}
-        for rows, cols in ((2, 2), (4, 1), (1, 4)):
+        for rows, cols in shapes:
             width = (room_width - left - bar_room - (cols - 1) * across) / cols
             height = (room_top - lowest - bottom - rows * down) / rows
             sizes[rows, cols] = min(width, aspect * height)
         rows, cols = max(sizes, key=sizes.get)
+        if step == CHOOSING_ROUNDS - 1:
+            shapes = [(rows, cols)]
         width, height = sizes[rows, cols], sizes[rows, cols] / aspect
         all_width = cols * width + (cols - 1) * across
         all_height = rows * height + (rows - 1) * down

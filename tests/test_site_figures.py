@@ -496,6 +496,20 @@ def test_pictures_fill_a_canvas_and_nothing_is_cut_off_or_overlaps(width, height
         assert np.abs(pixels.astype(int) - first).max() <= 3, name  # the same but for rounding
 
 
+def test_the_layout_does_not_depend_on_the_size_a_picture_had_before(tmp_path):
+    def places(fig, size_px):
+        fig.set_size_inches(size_px[0] / 100, size_px[1] / 100)
+        fig.get_layout_engine().execute(fig)
+        return [ax.get_position().bounds for ax in (*fig.axes, *fig.axes[0].child_axes)], [
+            label.get_text() for ax in (*fig.axes, *fig.axes[0].child_axes) for label in ax.get_xticklabels()]
+
+    for name, (make, *_) in canvas_pictures(60.0, 40.0, tmp_path).items():
+        resized = make(size_px=USUAL)
+        places(resized, USUAL)
+        for size_px in (SMALLEST, (1500, 900), (1000, 300), (1000, 430), USUAL):
+            assert places(resized, size_px) == places(make(size_px=size_px), size_px), (name, size_px)
+
+
 @pytest.mark.parametrize("width, height", SHAPES)
 def test_a_map_on_the_smallest_canvas_is_large_enough_to_see(width, height, tmp_path):
     pictures = canvas_pictures(width, height, tmp_path)
@@ -515,6 +529,13 @@ def test_the_title_on_a_canvas_is_cut_to_one_line():
     assert title.startswith("WWWWWWWW") and title.endswith("W..., 4.0 min, mean error: live 3.0 m, corrected 1.0 m")
     drawn(fig, (1400, 700))
     assert fig.get_suptitle() == "W" * 40 + ", 4.0 min, mean error: live 3.0 m, corrected 1.0 m"
+
+
+def test_only_the_name_is_cut_in_the_titles_on_the_smallest_canvas(tmp_path):
+    for name, (make, *_) in canvas_pictures(100.0, 100.0, tmp_path).items():
+        fig = make(size_px=SMALLEST)
+        fig.get_layout_engine().execute(fig)
+        assert not fig.get_suptitle().endswith("..."), name
 
 
 def test_checkpoint_numbers_cover_no_station_and_no_mark():
