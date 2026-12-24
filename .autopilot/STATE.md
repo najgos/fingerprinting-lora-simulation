@@ -10,7 +10,7 @@ Iteration: 0 / 8
 No progress: 0 / 2
 Passing: none
 Running: none
-Lock: none
+Lock: cse_01YBX8EeGLkXehdB18gRbnXh, since 2026-12-24 14:47
 Waiting for: interview round 1, eight questions
 
 ## Now
