@@ -502,8 +502,8 @@ def serial_fallback():
         damage = folder / "damage.py"
         damage.write_text(DAMAGE)
 
-        def serial(command, *args, timeout=60):
-            return run(sys.executable, tool, "--command", shlex.join(map(str, command)), "--timeout", "0.5", *args,
+        def serial(command, *args, timeout=60, wait=0.5):
+            return run(sys.executable, tool, "--command", shlex.join(map(str, command)), "--timeout", wait, *args,
                        timeout=timeout)
 
         direct = [host(), "serial", flash]
@@ -540,7 +540,8 @@ def serial_fallback():
             mine.write_bytes(start)
             target.mkdir()
             command = [sys.executable, "-u", damage, at, way, host(), "serial", mine]
-            r = serial(command, "put", new, timeout=90)
+            wait = 5 if at == NEVER else 0.5
+            r = serial(command, "put", new, timeout=90, wait=wait)
             now = files(mine)
             got = now.pop("map.bin", None)
             if at == NEVER:
@@ -549,7 +550,7 @@ def serial_fallback():
             need(got in (content["map.bin"], new.read_bytes()), f"damage {case}: a damaged file was taken over")
             need(r.returncode != 0 or got == new.read_bytes(), f"damage {case}: put says it worked, but it did not")
             mine.write_bytes(start)
-            r = serial(command, "get", "map.bin", "--to", target, timeout=90)
+            r = serial(command, "get", "map.bin", "--to", target, timeout=90, wait=wait)
             got = {p.name: p.read_bytes() for p in target.iterdir()}
             if at == NEVER:
                 need(r.returncode == 0 and got, "get fails through the wrapper of the check")
@@ -584,6 +585,16 @@ def finished_run(workflow, *paths):
     raise Skip(f"run {running} is not finished" if running else "not pushed yet, or no run on this version")
 
 
+def judge_logs(texts):
+    """What is wrong with the logs of a run of firmware.yml, one text per job or step, or None."""
+    if any(re.search(r"\b\d+ (failed|errors?)\b.* in [\d.]+s", text) for text in texts):
+        return "tests failed"
+    # The command of a step stands in the log before its output.
+    if not any(re.search(r"pytest[^\n]*firmware/tests.*?\b[1-9]\d* passed\b[^\n]* in ", text, re.S) for text in texts):
+        return "no test of firmware/tests has run"
+    return None
+
+
 @criterion("E0.K7", "GitHub Actions compiles the USB disk trial with pinned versions and leaves an image to flash")
 def actions():
     path = ROOT / ".github/workflows/firmware.yml"
@@ -604,9 +615,9 @@ def actions():
     r = run("gh", "api", f"repos/{REPOSITORY}/actions/runs/{number}/logs", timeout=120)
     need(r.returncode == 0, f"the log of run {number} cannot be read: {r.stderr.decode()[-200:]}")
     logs = zipfile.ZipFile(io.BytesIO(r.stdout))
-    log = "\n".join(logs.read(n).decode(errors="replace") for n in logs.namelist())
-    need(re.search(r"\b[1-9]\d* passed\b.* in ", log), f"no test of firmware/tests has run in run {number}")
-    need(not re.search(r"\b\d+ (failed|errors?)\b.* in [\d.]+s", log), f"tests failed in run {number}")
+    texts = [re.sub(r"\x1b\[[0-9;]*m", "", logs.read(n).decode(errors="replace")) for n in logs.namelist()]
+    fault = judge_logs(texts)
+    need(not fault, f"run {number}: {fault}")
     listed = json.loads(run("gh", "api", f"repos/{REPOSITORY}/actions/runs/{number}/artifacts").stdout)["artifacts"]
     images = [a for a in listed if a["name"] == "firmware-images"]
     need(images, f"no artifact firmware-images in run {number}")
