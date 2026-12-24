@@ -2,7 +2,9 @@
 # firmware/README.md tells how to flash them.
 name: Firmware
 
-on: push
+on:
+  push:
+  workflow_dispatch:  # the button "Run workflow", offered once this file is on the default branch
 
 permissions:
   contents: read
@@ -36,6 +38,19 @@ jobs:
           mkdir images
           for folder in firmware/.pio/build/*/; do
             cp "$folder/firmware.factory.bin" "images/$(basename "$folder").bin"
+          done
+      - name: Describe the images
+        run: |
+          # size, boot loader, partition table and start of the app: so the log alone shows what is uploaded
+          set -o pipefail
+          for image in images/*; do
+            name=$(basename "$image")
+            size=$(stat -c %s "$image")
+            echo "image $name $size"
+            for part in 0:16 32768:3072 65536:16; do
+              hex=$(od -An -v -tx1 -j "${part%:*}" -N "${part#*:}" "$image" | tr -d ' \n')
+              echo "bytes $name ${part%:*} $hex"
+            done
           done
       - uses: actions/upload-artifact@v7
         with:

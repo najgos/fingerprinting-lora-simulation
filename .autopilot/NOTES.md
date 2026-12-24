@@ -18,7 +18,5 @@
 - stage 0, iteration 4 | accepted: a recording moved into a folder, edited, renamed and with a changed first line is not recognised, so the original goes
 - stage 0, iteration 6 | for stage 3: the boot ROM and the error log of the core write to UART0, whose default TX pin is GPIO43, the SDA of the screen
 - stage 0, iteration 6 | in the emulator a save of 1 MB in 20 files took 24 s; the real time, and whether Windows waits that long, comes from the user's trial (points 3 and 9 in firmware/README.md)
-- stage 0, review 6 | README "Flash it", step 4: `Hash of data verified.` is not the last line of esptool ("near the end it must say")
-- stage 0, review 6 | README: `python -m ...` may not work for someone who only uses run.bat; point to "In the terminal" (activate.bat) of the root README, or mention `py`
-- stage 0, review 6 | usb_disk_trial.cpp: `DISK VISIBLE, made in N ms` counts the rest of a measurement when the disk appears at its end
-- stage 0, review 6 | README, trial points 4 to 6: without a battery the log is lost at unplugging, and `SAVED` may not be readable after Eject; say so
+- stage 0, review 7 | README:63 with a battery only the last 100 lines of the log are kept; README:23 say whom to ask for a new push; README:79 wait 10 seconds "or until the green light is no longer on all the time"
+- stage 0, review 7 | after the merge: try the button "Run workflow" once

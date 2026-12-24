@@ -6,15 +6,15 @@ Push: yes
 Conversation language: Polish
 Phase: loop
 Stage: 0 / 5, contract 5 approved (1 to 4 belong to the earlier project)
-Iteration: 7 / 12
+Iteration: 8 / 12
 No progress: 0 / 2
 Passing: E0.K1, E0.K2, E0.K3, E0.K4, E0.K5, E0.K6
-Running: builder, iteration 7, BLOCKING and minor findings of review 6
+Running: builder, iteration 8, BLOCKING of review 7 and the workflow part of the task CONTRACT
 Lock: cse_01YBX8EeGLkXehdB18gRbnXh, since 2026-12-24 15:58
 Waiting for: none
 
 ## Now
-Iteration 7: BLOCKING and minor findings of review 6. The first run of firmware.yml (51656535442) succeeded, but the artifact cannot be downloaded here: its storage host (productionresultssaN.blob.core.windows.net) is not allowed, and the network stays as it is. Planned technical repair of E0.K7 (wording unchanged): the workflow prints size, first bytes, partition table and start of the app of each image (`image NAME SIZE`, `bytes NAME OFFSET HEX`), verify.py judges these from the log. After the builder: change verify.py and "Interface", check review, contract --number 5.
+Iteration 7 done (BLOCKING of review 6 fixed). Iteration 8: BLOCKING of review 7, and the technical repair of E0.K7 (wording unchanged, network unchanged): the workflow describes the downloaded artifact, verify.py judges it from the log. A draft of verify.py is in the scratchpad, facts/verify.py; its rules are in the task CONTRACT below. After the builder: verify.py and Interface, check review 2 and iteration review, contract --number 5.
 - No branch but this one may be pushed. Agents are agreed to by the user. Slow commands: run independent ones at the same time.
 
 ## Tasks
@@ -27,7 +27,9 @@ Iteration 7: BLOCKING and minor findings of review 6. The first run of firmware.
 - [x] serial fallback: protocol, fwhost serial, serial_files.py (E0.K6)
 - [x] BLOCKING (review 5): on Windows `serial_files.py get --to` a folder without write permission hangs practically for ever: tempfile.mkstemp retries on PermissionError up to TMP_MAX times (Python 3.11 to 3.14.3). Expected: at once `error: ... cannot be written: ...`, exit code 1. Possible fix: an own temporary name opened with mode "xb". Test that does not depend on the Python version (os.name "nt", opening raises PermissionError, large TMP_MAX). (serial_files.py, save(); script rev5/w/access.py)
 - [ ] trial image usb-disk for the board: platformio.ini, partitions.csv, firmware.yml, short firmware/README.md with flashing and trial steps, licences (E0.K7); also compile here
-- [ ] BLOCKING (review 6): firmware/README.md "Download" step 3 tells the user to choose "Re-run all jobs" when the artifact is gone after 90 days, but GitHub allows a re-run only for 30 days, so there is no way to an image. Expected: a way that works after 90 days: `workflow_dispatch` in firmware.yml and a "Run workflow" step (the button exists only when the file is on the default branch), and the advice to keep usb-disk.bin.
+- [x] BLOCKING (review 6): firmware/README.md "Download" step 3 tells the user to choose "Re-run all jobs" when the artifact is gone after 90 days, but GitHub allows a re-run only for 30 days, so there is no way to an image. Expected: a way that works after 90 days: `workflow_dispatch` in firmware.yml and a "Run workflow" step (the button exists only when the file is on the default branch), and the advice to keep usb-disk.bin.
+- [ ] BLOCKING (review 7): firmware/README.md, trial point 17 and the serial tool: nothing says where to get serial_files.py; `main` has no firmware/ folder, so the README's command ends with "No such file". Expected: open the linked file on GitHub, "Download raw file", save it in C:\lora and use that path; works before and after the merge.
+- [ ] CONTRACT (check review 1 of the repair of E0.K7): the log must describe what was uploaded, not what lay in images/. After the upload the workflow downloads the artifact with actions/download-artifact into a fresh folder `uploaded` and describes the files there; verify.py requires that order and folder, refuses an expired artifact, and wants the partition table whole (3072 bytes). Builder changes the workflow after the reviewer of iteration 7 is done, the manager verify.py and "Interface"; then check review 2.
 - [ ] cleanup
 
 ## What failed

@@ -96,6 +96,7 @@ bool DiskSession::is_copying(uint32_t now) const {
 void DiskSession::show_if_possible() {
     if (visible_ || !wanted_ || asleep_ || measuring_) return;
     store_.drop_replacement();
+    driver_.making_disk();
     const Status status = make_disk(store_, image_, size_);
     if (status == Status::ok) {
         visible_ = true;

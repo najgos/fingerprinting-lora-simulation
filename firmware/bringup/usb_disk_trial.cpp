@@ -67,6 +67,7 @@ class TrialUsb : public UsbDriver {
 public:
     bool has_failed() const { return has_failed_; }
 
+    void making_disk() override { busy_since_ = millis(); }
     void show_disk() override {
         has_failed_ = false;
         say("DISK VISIBLE, made in " + number(millis() - busy_since_) + " ms");
@@ -109,7 +110,6 @@ protected:
             case UsbEvent::ejected: say("Computer: has ejected the disk"); break;
             case UsbEvent::written: break;
         }
-        if (event.kind == UsbEvent::connected || event.kind == UsbEvent::resumed) busy_since_ = millis();
     }
 
 private:

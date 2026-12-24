@@ -14,8 +14,13 @@ Programs for the real devices: a Seeed Studio XIAO ESP32S3 with a Wio-SX1262 rad
 
 1. Sign in to GitHub. Without that, the download is not offered.
 2. On the page of this project open **Actions**, on the left **Firmware**, and then the newest run with a green tick.
-3. At the bottom, under **Artifacts**, click **firmware-images**. If it is no longer there (GitHub deletes it after 90 days at the latest), choose **Re-run all jobs** at the top right and wait a few minutes.
-4. Unpack the ZIP file, for example into `C:\lora`. It contains `usb-disk.bin`.
+3. At the bottom, under **Artifacts**, click **firmware-images**. GitHub deletes it after 90 days at the latest.
+4. Unpack the ZIP file, for example into `C:\lora`. It contains `usb-disk.bin`. **Keep this file**: with it you can flash the board again at any time.
+
+If the image is no longer there, a new one has to be made. That takes a few minutes; then begin again with step 2.
+
+- Once `firmware/` is on the branch `main`: open **Actions**, **Firmware**, click **Run workflow** above the list of runs, leave the branch `main` and click the green **Run workflow**.
+- Before that, GitHub does not show this button. A new image is then made only when a change of the project is pushed to GitHub. Each push makes one, on every branch.
 
 ## Flash it on Windows
 
@@ -30,7 +35,7 @@ You need `esptool`, a program by the maker of the chip. It does not have to be i
    esptool.exe --chip esp32s3 --port COM5 write-flash 0x0 usb-disk.bin
    ```
 
-   It must end with `Hash of data verified.`
+   Near the end it must say `Hash of data verified.`
 5. Unplug the board and plug it in again, this time without holding a button.
 
 To flash a newer image, do the same again; the files on the board stay. If `esptool` cannot connect, repeat step 2: the board has to be started with the button held each time.
@@ -39,7 +44,7 @@ The first start prepares the part of the flash that is for files. **If another p
 
 ## See what it does
 
-**Text.** The running program has a serial port too, often with **another COM number** than for flashing: look it up again in the Device Manager. Any terminal program will do. With Python, which the program in the main folder needs anyway:
+**Text.** The running program has a serial port too, often with **another COM number** than for flashing: look it up again in the Device Manager. Any terminal program will do. With the Python of the main program: open a terminal and prepare it with steps 1 and 2 of [In the terminal](../README.md#in-the-terminal), then type, with your number:
 
 ```
 python -m pip install pyserial==3.5
@@ -55,7 +60,7 @@ It first shows what has happened since the start. Every line begins with the sec
 | `log` | the last 100 lines again |
 | `format` | deletes all files; works only when they cannot be read |
 
-When the cable is pulled, the terminal loses the port and must be started again.
+When the cable is pulled, the terminal loses the port and must be started again. With a battery you can then still read everything. **Without a battery the board forgets its text when you unplug it.**
 
 **The green light** of the radio board, if it is there:
 
@@ -70,6 +75,8 @@ When the cable is pulled, the terminal loses the port and must be started again.
 ## What to try
 
 Please write down for each point whether it was as described. If not, copy the text of the terminal, and note the version of Windows. Use copies of files, nothing that exists only once.
+
+Points 4 to 7: the terminal may lose the port as soon as you eject, so that you cannot read `SAVED`. Wait 10 seconds before you unplug. With a battery the lines are there after plugging in again; without one they are lost, and only the files on the disk show whether it was saved.
 
 | | Do this | This should happen | Write down |
 |---|---|---|---|
@@ -92,7 +99,7 @@ Please write down for each point whether it was as described. If not, copy the t
 | 17 | Close the terminal. Use the serial tool below ten times in a row, `list`, `get` and `put` mixed | It works each time, and the board does not restart | any error message |
 | 18 | Finally type `state` | | the line `Memory` |
 
-The serial tool copies files when the USB disk does not work. Its description is at the top of [`bringup/serial_files.py`](bringup/serial_files.py). In the main folder of the project:
+The serial tool copies files when the USB disk does not work. Its description is at the top of [`bringup/serial_files.py`](bringup/serial_files.py). In a terminal prepared as above:
 
 ```
 python firmware/bringup/serial_files.py --port COM6 list

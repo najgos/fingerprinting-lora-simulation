@@ -19,6 +19,7 @@
 class DiskDriver {
 public:
     virtual ~DiskDriver() = default;
+    virtual void making_disk() {}  // the image is about to be made, which takes a while: for a log
     virtual void show_disk() = 0;  // from now on the computer reads and writes the image
     virtual void hide_disk() = 0;  // when it returns, the computer no longer does
     // While held, the writes of the computer wait. When hold_writes(true) returns, none is under way.
