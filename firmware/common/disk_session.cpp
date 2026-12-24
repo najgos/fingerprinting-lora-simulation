@@ -6,6 +6,7 @@ namespace {
 
 constexpr uint32_t SAVE_AFTER_MS = 5000;   // without writing
 constexpr uint32_t LEAVE_AFTER_MS = 3000;  // of sleep
+constexpr uint32_t COPYING_MS = 500;       // so soon after a write the computer is still copying
 
 bool is_due(uint32_t time, uint32_t now) {
     return static_cast<int32_t>(now - time) >= 0;
@@ -20,9 +21,10 @@ void DiskSession::run(uint32_t now) {
         hide();
         save(false);
         driver_.join_bus();
-    } else if (save_waits_ && is_due(save_at_, now)) {
+    } else if (save_waits_ && is_due(last_write_ + SAVE_AFTER_MS, now)) {
         driver_.hold_writes(true);
-        save(false);
+        // Otherwise the computer has just begun to copy again: `written` comes next and starts the 5 s anew.
+        if (!driver_.has_new_writes()) save(false);
         driver_.hold_writes(false);
     }
 }
@@ -35,11 +37,11 @@ void DiskSession::connected(uint32_t now) {
 }
 
 void DiskSession::written(uint32_t now) {
-    run(now);
-    if (!visible_) return;
-    asleep_ = false;
+    if (!visible_) return;  // no `run` before: a save that is due would take over the first piece of a new copy
     save_waits_ = true;
-    save_at_ = now + SAVE_AFTER_MS;
+    last_write_ = now;
+    interrupted_ = asleep_;
+    if (asleep_) leave_at_ = now + LEAVE_AFTER_MS;
 }
 
 void DiskSession::ejected(uint32_t now) {
@@ -52,8 +54,11 @@ void DiskSession::ejected(uint32_t now) {
 
 void DiskSession::suspended(uint32_t now) {
     run(now);
-    if (!asleep_) leave_at_ = now + LEAVE_AFTER_MS;
+    if (asleep_) return;
     asleep_ = true;
+    leave_at_ = now + LEAVE_AFTER_MS;
+    if (is_copying(now)) interrupted_ = true;
+    store_.drop_replacement();  // of the serial fallback, whose computer sleeps or has gone
 }
 
 void DiskSession::resumed(uint32_t now) {
@@ -64,8 +69,10 @@ void DiskSession::resumed(uint32_t now) {
 
 bool DiskSession::start_measurement(uint32_t now) {
     run(now);
-    if (!visible_) measuring_ = true;
-    return !visible_;
+    if (visible_) return false;
+    measuring_ = true;
+    store_.drop_replacement();
+    return true;
 }
 
 void DiskSession::finish_measurement(uint32_t now) {
@@ -74,12 +81,26 @@ void DiskSession::finish_measurement(uint32_t now) {
     show_if_possible();
 }
 
+Status DiskSession::hide_for_serial(uint32_t now) {
+    run(now);
+    if (!visible_) return Status::ok;
+    if (interrupted_ || is_copying(now)) return Status::interrupted;
+    hide();
+    return save(false);
+}
+
+bool DiskSession::is_copying(uint32_t now) const {
+    return save_waits_ && now - last_write_ < COPYING_MS;
+}
+
 void DiskSession::show_if_possible() {
     if (visible_ || !wanted_ || asleep_ || measuring_) return;
+    store_.drop_replacement();
     const Status status = make_disk(store_, image_, size_);
     if (status == Status::ok) {
         visible_ = true;
         save_waits_ = false;
+        interrupted_ = false;
         driver_.show_disk();
     } else {
         wanted_ = false;
@@ -91,15 +112,17 @@ void DiskSession::hide() {
     wanted_ = false;
     visible_ = false;
     driver_.hide_disk();
+    if (driver_.has_new_writes()) interrupted_ = true;
 }
 
-void DiskSession::save(bool deletions) {
+Status DiskSession::save(bool deletions) {
     save_waits_ = false;
     std::vector<std::string> kept;
-    const Status status = take_over(store_, image_, size_, deletions, kept);
+    const Status status = interrupted_ ? Status::interrupted : take_over(store_, image_, size_, deletions, kept);
     if (status == Status::ok) {
         driver_.saved(kept);
     } else {
         driver_.failed(status);
     }
+    return status;
 }

@@ -7,7 +7,8 @@
 #include <string>
 #include <vector>
 
-enum class Status { ok, not_found, no_space, bad_name, damaged_disk, failed };
+// `interrupted`: the computer has not finished copying to the USB disk.
+enum class Status { ok, not_found, no_space, bad_name, damaged_disk, interrupted, failed };
 
 enum class OpenMode { read, append, create };  // append creates a missing file, create empties an existing one
 
@@ -21,6 +22,7 @@ class OpenFile {
 public:
     virtual ~OpenFile() = default;
     virtual int32_t read(void* data, uint32_t size) = 0;  // number of bytes, 0 at the end, below 0 after an error
+    virtual Status seek(uint32_t position) = 0;  // where the next `read` begins; behind the end it reads nothing
     virtual Status write(const void* data, uint32_t size) = 0;
     virtual Status sync() = 0;  // when it returns ok, everything written so far survives a power cut
 };

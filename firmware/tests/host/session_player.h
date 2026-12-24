@@ -10,7 +10,9 @@
 struct SessionEvent {
     uint32_t time;  // ms
     std::string word;
-    std::string image;  // for `write`: the file with the new content of the disk
+    std::string file;  // `write`: the new content of the disk
+                       // `late-write`: the same, but the session hears of it only after its next run()
+                       // `serial`: the bytes that arrive at the serial port; `answer-WORD` is printed for each answer
 };
 
 bool parse_number(const std::string& text, uint32_t& number);  // up to 9 digits

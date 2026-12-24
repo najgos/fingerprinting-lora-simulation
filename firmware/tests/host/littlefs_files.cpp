@@ -31,6 +31,9 @@ public:
         return status_of(result);
     }
     int32_t read(void* data, uint32_t size) override { return lfs_file_read(&lfs_, &file_, data, size); }
+    Status seek(uint32_t position) override {
+        return status_of(lfs_file_seek(&lfs_, &file_, position, LFS_SEEK_SET));
+    }
     Status write(const void* data, uint32_t size) override {
         return status_of(lfs_file_write(&lfs_, &file_, data, size));
     }

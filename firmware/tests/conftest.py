@@ -3,6 +3,7 @@ import pathlib
 import re
 import subprocess
 import sys
+import zlib
 
 import pytest
 
@@ -54,6 +55,12 @@ def tool(*args):
     r = subprocess.run([str(a) for a in args], capture_output=True, timeout=60)
     assert r.returncode == 0, (args, r)
     return r.stdout
+
+
+def request(number, text):
+    """A line for the serial port, by the description in serial_files.h."""
+    body = f"{number} {text}".encode()
+    return b"\n@%08x %s\n" % (zlib.crc32(body), body)
 
 
 class Disk:

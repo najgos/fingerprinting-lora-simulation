@@ -1,6 +1,9 @@
 // fwhost: the code of the firmware on a simulated flash. See "Interface" in .autopilot/DECISIONS.md.
+#include <unistd.h>
+
 #include <algorithm>
 #include <cerrno>
+#include <csignal>
 #include <cstdio>
 #include <cstdlib>
 #include <fstream>
@@ -10,6 +13,7 @@
 #include <vector>
 
 #include "littlefs_files.h"
+#include "serial_files.h"
 #include "session_player.h"
 #include "store.h"
 #include "usb_disk.h"
@@ -34,6 +38,7 @@ int finish(Status status, Store& store, const std::string& name) {
             return refuse("not enough space for " + name + ", " + bytes + " bytes are free");
         }
         case Status::damaged_disk: return refuse("the disk is damaged, nothing was taken over");
+        case Status::interrupted:
         case Status::failed: break;
     }
     return refuse("the flash could not be read or written");
@@ -112,6 +117,21 @@ int disk_session(Store& store, uint32_t flash_size) {
     return 0;
 }
 
+class StandardOutput : public SerialPort {
+public:
+    void send(const std::string& bytes) override { std::cout << bytes << std::flush; }
+};
+
+int serial(Store& store) {
+    std::signal(SIGPIPE, SIG_IGN);  // the flash must be written back also when nobody listens any more
+    StandardOutput port;
+    SerialFiles files(store, port, nullptr);
+    char bytes[4096];
+    ssize_t size;
+    while ((size = read(STDIN_FILENO, bytes, sizeof bytes)) > 0) files.receive(bytes, size, 0);
+    return 0;
+}
+
 int format(SimulatedFlash& flash, const std::string& size_text) {
     uint32_t size = 0;
     // Two blocks for the folder and some for a file and its successor.
@@ -130,6 +150,7 @@ int run_on_files(SimulatedFlash& flash, const std::vector<std::string>& args) {
     const std::string& command = args[0];
     if (command == "list") return finish(list(store), store, "");
     if (command == "disk-session") return disk_session(store, flash.size());
+    if (command == "serial") return serial(store);
     const std::string& name = args[2];
     if (command == "get") return finish(get(store, name), store, name);
     if (command == "put") return finish(put(store, name), store, name);
@@ -141,7 +162,7 @@ int run_on_files(SimulatedFlash& flash, const std::vector<std::string>& args) {
 // Whether the command exists and has the right number of arguments.
 bool is_complete(const std::vector<std::string>& args) {
     if (args.empty()) return false;
-    if (args[0] == "list" || args[0] == "disk-session") return args.size() == 2;
+    if (args[0] == "list" || args[0] == "disk-session" || args[0] == "serial") return args.size() == 2;
     if (args[0] == "disk-import") return args.size() == 4 && (args[3] == "--eject" || args[3] == "--unplug");
     for (const char* command : {"format", "put", "get", "append", "disk-export"}) {
         if (args[0] == command) return args.size() == 3;
@@ -169,7 +190,7 @@ int main(int count, char** values) {
     if (!is_complete(args)) {
         return refuse("usage: fwhost [--cut N] [--count] format FLASH SIZE | list FLASH | (put|get|append) FLASH NAME"
                       " | disk-export FLASH IMAGE | disk-import FLASH IMAGE (--eject|--unplug)"
-                      " | disk-session FLASH");
+                      " | (disk-session|serial) FLASH");
     }
 
     SimulatedFlash flash(args[1], cut_at);

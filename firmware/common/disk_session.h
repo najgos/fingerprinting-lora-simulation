@@ -7,6 +7,10 @@
 //    takes the changes over without deletions and joins the bus again, for the computer to set it up anew.
 //  - A shorter sleep changes nothing, also when the device is set up anew after it: like any USB disk that is pulled
 //    out and plugged in again, it still holds what was written to it.
+//  - A write during the sleep only starts the 3 s again: it may have been held back.
+//  - A copy is interrupted when the sleep begins less than 500 ms after a write, or when a write comes during it. Then
+//    nothing is taken over (Status::interrupted) until the computer, awake again, writes once more: half a plan must
+//    not replace a whole one.
 #pragma once
 
 #include "store.h"
@@ -19,18 +23,29 @@ public:
     virtual void hide_disk() = 0;  // when it returns, the computer no longer does
     // While held, the writes of the computer wait. When hold_writes(true) returns, none is under way.
     virtual void hold_writes(bool held) = 0;
+    // Whether the computer has changed the image and `DiskSession::written` has not been told yet.
+    virtual bool has_new_writes() = 0;
     virtual void leave_bus() = 0;
     virtual void join_bus() = 0;
 
     // The changes are in the flash. `kept` as from `take_over`.
     virtual void saved(const std::vector<std::string>& kept) = 0;
     // The changes could not be taken over, or, when the disk should appear, it could not be made. The next write, eject
-    // or setting up of the device tries again.
+    // or setting up of the device tries again (after Status::interrupted: not the eject).
     virtual void failed(Status status) = 0;
 };
 
 // Gets every event together with the time when it happened, in milliseconds that may overflow, in the order of the
 // events. They must not come from an interrupt or another task: a call can take as long as writing the whole flash.
+//
+// What the board must report:
+//  - `connected` when the computer has set the device up (a configuration other than 0 is chosen), again after a reset.
+//  - `suspended` whenever the device is "not mounted or asleep": when the bus sleeps, and also when the computer drops
+//    the device without that, by a bus reset or by choosing configuration 0. `resumed` when it wakes up set up as
+//    before.
+//  - `written` for every write to the image, also one that was held back, with the time when it was done.
+//  - `ejected` only for the SCSI command START STOP UNIT with `start == 0 && load_eject`. With other values it only
+//    switches the motor of a disk, e.g. before a sleep, and the user has not finished.
 class DiskSession {
 public:
     // The driver shows the disk of `size` bytes at `image`, which the computer changes directly.
@@ -48,21 +63,31 @@ public:
     bool start_measurement(uint32_t now);  // false while the disk is visible: no measurement may start
     void finish_measurement(uint32_t now);
 
+    // Before the serial fallback changes a file. A visible disk would not show the change, and an eject would undo it.
+    // So its changes are taken over without deletions, and it goes until the computer sets the device up anew, while
+    // the device stays on the bus. Unless the result is ok, the file must not be changed. Status::interrupted: the
+    // computer is copying to the disk, which stays.
+    Status hide_for_serial(uint32_t now);
+    bool is_visible() const { return visible_; }
+    bool is_measuring() const { return measuring_; }
+
 private:
+    bool is_copying(uint32_t now) const;
     void show_if_possible();
     void hide();
-    void save(bool deletions);
+    Status save(bool deletions);
 
     Store& store_;
     DiskDriver& driver_;
     uint8_t* image_;
     uint32_t size_;
 
-    bool wanted_ = false;     // a computer has set the device up, and neither ejected the disk nor gone since
-    bool asleep_ = false;     // the bus
+    bool wanted_ = false;       // a computer has set the device up, and neither ejected the disk nor gone since
+    bool asleep_ = false;       // the bus
     bool measuring_ = false;
-    bool visible_ = false;    // only when wanted and not measuring
-    bool save_waits_ = false;
-    uint32_t save_at_ = 0;    // when `save_waits_`
-    uint32_t leave_at_ = 0;   // when asleep
+    bool visible_ = false;      // only when wanted and not measuring
+    bool save_waits_ = false;   // something was written and not saved yet
+    bool interrupted_ = false;  // the last copy of the computer
+    uint32_t last_write_ = 0;   // when `save_waits_`
+    uint32_t leave_at_ = 0;     // when asleep
 };

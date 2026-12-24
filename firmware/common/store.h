@@ -30,6 +30,7 @@ public:
 private:
     friend class Store;
     Writer(Store& store, std::unique_ptr<OpenFile> file, std::string replaces);
+    void drop();  // a replacement that is not committed
 
     Store& store_;
     std::unique_ptr<OpenFile> file_;
@@ -48,6 +49,10 @@ public:
     Status append(const std::string& name, std::unique_ptr<Writer>& writer);
     Status replace(const std::string& name, std::unique_ptr<Writer>& writer);
 
+    // Gives up a replacement that is under way, for one who needs the place of the writer: what it has written is gone,
+    // the old file stays, and its writer returns Status::failed from now on.
+    void drop_replacement();
+
     Status rename(const std::string& from, const std::string& to);  // replaces an existing `to` at once
     Status remove(const std::string& name);
 
@@ -57,6 +62,9 @@ public:
 
     // Blocks for new files, below 0 when a part of the reserve is used. A file takes a little more than its size.
     Status free_blocks(int32_t& blocks);
+
+    // Counts how often a file was replaced, renamed or removed. While it stays the same, files have only grown.
+    uint32_t changes() const { return changes_; }
 
 private:
     friend class Writer;
@@ -72,4 +80,6 @@ private:
     // The names in the flash without the internal ones: listing the folder for every file would be slow.
     std::vector<std::string> names_;
     bool names_known_ = false;
+    Writer* replacing_ = nullptr;
+    uint32_t changes_ = 0;
 };

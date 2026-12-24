@@ -77,10 +77,15 @@ Writer::Writer(Store& store, std::unique_ptr<OpenFile> file, std::string replace
     : store_(store), file_(std::move(file)), replaces_(std::move(replaces)) {}
 
 Writer::~Writer() {
-    if (!replaces_.empty() && file_) {
-        file_.reset();
-        store_.files_.remove(TEMPORARY);
-    }
+    drop();
+    if (store_.replacing_ == this) store_.replacing_ = nullptr;
+}
+
+void Writer::drop() {
+    if (replaces_.empty() || !file_) return;
+    file_.reset();
+    store_.files_.remove(TEMPORARY);
+    status_ = Status::failed;
 }
 
 Status Writer::write(const void* data, uint32_t size) {
@@ -142,8 +147,15 @@ Status Store::replace(const std::string& name, std::unique_ptr<Writer>& writer) 
     Status status = find_or_new(name, stored);
     if (status == Status::ok) status = check_reserve();
     if (status == Status::ok) status = files_.open(TEMPORARY, OpenMode::create, file);
-    if (status == Status::ok) writer.reset(new Writer(*this, std::move(file), stored));
+    if (status == Status::ok) {
+        writer.reset(new Writer(*this, std::move(file), stored));
+        replacing_ = writer.get();
+    }
     return status;
+}
+
+void Store::drop_replacement() {
+    if (replacing_ != nullptr) replacing_->drop();
 }
 
 Status Store::rename(const std::string& from, const std::string& to) {
@@ -157,7 +169,10 @@ Status Store::remove(const std::string& name) {
     std::string stored;
     Status status = find(name, stored);
     if (status == Status::ok) status = files_.remove(stored);
-    if (status == Status::ok) remove_name(stored);
+    if (status == Status::ok) {
+        remove_name(stored);
+        changes_++;
+    }
     return status;
 }
 
@@ -219,6 +234,7 @@ Status Store::move(const std::string& from, const std::string& to) {
     if (status == Status::ok) {
         remove_name(from);
         add_name(to);
+        changes_++;
     }
     return status;
 }

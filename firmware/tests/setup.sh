@@ -14,7 +14,8 @@ if ! dpkg -s $PACKAGES >/dev/null 2>&1; then
 fi
 
 [ -x .venv/bin/pip ] || python3 -m venv .venv
-.venv/bin/pip install --quiet --disable-pip-version-check -r requirements-dev.txt
+.venv/bin/pip install --quiet --disable-pip-version-check -r requirements-dev.txt \
+    -r firmware/bringup/requirements.txt
 
 # fetch NAME URL COMMIT [FOLDER]: the whole repository, or only one folder of a large one
 fetch() {
