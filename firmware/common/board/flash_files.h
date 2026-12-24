@@ -1,5 +1,5 @@
-// The files in the flash of the board: littlefs of the Arduino core, through its POSIX calls. Its classes `File` and `FS`
-// hide errors.
+// The files in the flash of the board: littlefs of the Arduino core, through its POSIX calls. Its classes `File` and
+// `FS` hide errors.
 #pragma once
 
 #include "file_system.h"

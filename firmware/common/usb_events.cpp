@@ -47,7 +47,8 @@ bool UsbEvents::take(UsbEvent& event) {
 }
 
 bool UsbEvents::has_writes() const {
-    return std::any_of(events_.begin(), events_.begin() + count_, [](const auto& e) { return e.kind == UsbEvent::written; });
+    return std::any_of(events_.begin(), events_.begin() + count_,
+                       [](const auto& event) { return event.kind == UsbEvent::written; });
 }
 
 void UsbEvents::add(UsbEvent::Kind kind, uint32_t now) {

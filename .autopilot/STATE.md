@@ -8,13 +8,13 @@ Phase: loop
 Stage: 0 / 5, contract 5 approved (1 to 4 belong to the earlier project)
 Iteration: 9 / 12
 No progress: 0 / 2
-Passing: E0.K1, E0.K2, E0.K3, E0.K4, E0.K5, E0.K6
-Running: reviewer, iteration 9 (cleanup)
+Passing: E0.K1, E0.K2, E0.K3, E0.K4, E0.K5, E0.K6, E0.K7
+Running: none
 Lock: cse_01YBX8EeGLkXehdB18gRbnXh, since 2026-12-24 15:58
 Waiting for: none
 
 ## Now
-Iteration 9: cleanup built, being reviewed; then commit, check of the run in GitHub Actions, review of the stage. The repair of E0.K7 in verify.py is accepted by the user without a fourth check review (contract 5 renewed).
+Iteration 9 done (cleanup, review OK). All tasks done. Next: closing stage 0: full check on the runs of this commit, review of the stage.
 - No branch but this one may be pushed. Agents are agreed to by the user. Slow commands: run independent ones at the same time.
 
 ## Tasks
@@ -30,7 +30,7 @@ Iteration 9: cleanup built, being reviewed; then commit, check of the run in Git
 - [x] BLOCKING (review 6): firmware/README.md "Download" step 3 tells the user to choose "Re-run all jobs" when the artifact is gone after 90 days, but GitHub allows a re-run only for 30 days, so there is no way to an image. Expected: a way that works after 90 days: `workflow_dispatch` in firmware.yml and a "Run workflow" step (the button exists only when the file is on the default branch), and the advice to keep usb-disk.bin.
 - [x] BLOCKING (review 7): firmware/README.md, trial point 17 and the serial tool: nothing says where to get serial_files.py; `main` has no firmware/ folder, so the README's command ends with "No such file". Expected: open the linked file on GitHub, "Download raw file", save it in C:\lora and use that path; works before and after the merge.
 - [x] CONTRACT (check review 1 of the repair of E0.K7): the log must describe what was uploaded, not what lay in images/. After the upload the workflow downloads the artifact with actions/download-artifact into a fresh folder `uploaded` and describes the files there; verify.py requires that order and folder, refuses an expired artifact, and wants the partition table whole (3072 bytes). Builder changes the workflow after the reviewer of iteration 7 is done, the manager verify.py and "Interface"; then check review 2.
-- [ ] cleanup
+- [x] cleanup
 
 ## What failed
 - `pio run` in the container: needs api.registry.platformio.org (blocked by the user's decision). Not to be tried again.

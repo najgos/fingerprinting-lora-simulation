@@ -149,19 +149,26 @@ def test_a_power_cut_at_any_moment(host):
 # --- the program of the computer -------------------------------------------------------------------------------------
 
 def run_tool(*args, env=None):
-    r = subprocess.run([sys.executable, TOOL, *map(str, args)], capture_output=True, timeout=60,
+    r = subprocess.run([sys.executable, TOOL, *args], capture_output=True, timeout=60,
                        env={**os.environ, **(env or {})})
     assert b"Traceback" not in r.stderr, r.stderr.decode()
     return r
 
 
-def through(program):
-    return ["--command", shlex.join(map(str, program)), "--timeout", "0.5"]
+def through(command):
+    return ["--command", command, "--timeout", "0.5"]
 
 
 @pytest.fixture
-def device(host):
-    return through([host.program, "serial", host.flash])
+def command(host):
+    """The command line of a program that answers like a device."""
+    return shlex.join([host.program, "serial", str(host.flash)])
+
+
+@pytest.fixture
+def device(command):
+    """The arguments of the tool for this program."""
+    return through(command)
 
 
 def test_all_commands(host, device, tmp_path):
@@ -238,14 +245,13 @@ class Noisy(serial_files.Program):
 
 
 @pytest.mark.parametrize("seed", range(30))
-def test_a_disturbed_connection(host, tmp_path, seed):
+def test_a_disturbed_connection(host, command, seed):
     """Up to 2 disturbances cost only time. With more, or when the connection ends, every file is the old or the new."""
     rng = random.Random(seed)
     fill(host, CONTENT)
     new, scan = rng.randbytes(20_000), SCAN * 100
     count = [2, 2, 1000][seed % 3]
-    link = Noisy(shlex.join([host.program, "serial", str(host.flash)]), rng,
-                 ["lose", "double", "all", "change", "text"] + ["end"] * (count > 2), count)
+    link = Noisy(command, rng, ["lose", "double", "all", "change", "text"] + ["end"] * (count > 2), count)
     device = serial_files.Device(link, 0.15)
     got = {}
 
@@ -266,10 +272,10 @@ def test_a_disturbed_connection(host, tmp_path, seed):
     assert files.get("scan-001.csv", SCAN * 200) == SCAN * 200 and not ("delete" in got and "scan-001.csv" in files)
 
 
-def test_an_answer_lost_after_busy_costs_only_one_wait(host):
+def test_an_answer_lost_after_busy_costs_only_one_wait(host, command):
     """The device says that it is busy before it compares a file with one of the same size."""
     fill(host, {"map.bin": b"a" * 9000})
-    link = serial_files.Program(shlex.join([host.program, "serial", str(host.flash)]))
+    link = serial_files.Program(command)
     receive, lost = link.receive, []
 
     def lose_first_done():
@@ -285,10 +291,10 @@ def test_an_answer_lost_after_busy_costs_only_one_wait(host):
     link.close()
 
 
-def test_files_that_change_while_they_are_copied(host):
+def test_files_that_change_while_they_are_copied(host, command):
     """Between two parts of a file something else replaces it, as the USB disk can."""
     fill(host, {"map.bin": b"a" * 9000})
-    link = serial_files.Program(shlex.join([host.program, "serial", str(host.flash)]))
+    link = serial_files.Program(command)
     device = serial_files.Device(link, 1)
     ask, new = device.ask, [b"b" * 9000]
 
@@ -303,16 +309,16 @@ def test_files_that_change_while_they_are_copied(host):
     link.close()
 
 
-SILENT = [sys.executable, "-c", "import sys; sys.stdin.read()"]
+SILENT = shlex.join([sys.executable, "-c", "import sys; sys.stdin.read()"])
 
 
 @pytest.mark.parametrize("args, message", [
     ([*through(SILENT), "list"], "error: The program does not answer.\n"),
     ([*through(SILENT), "put", TOOL, "b", "c"], "error: {tool}: The program does not answer.\n"
                                                 "error: not tried any more: b, c\n"),
-    ([*through(["false"]), "list"], "error: The program has ended the connection.\n"
+    ([*through("false"), "list"], "error: The program has ended the connection.\n"
                                     "error: The program has failed with exit code 1.\n"),
-    ([*through(["no-such-program"]), "list"], "error: The program cannot be started: "),
+    ([*through("no-such-program"), "list"], "error: The program cannot be started: "),
     (["--command", "", "list"], "error: The program cannot be started: "),
     (["--port", "/dev/no-such-port", "list"], "error: There is no port /dev/no-such-port. Ports of this computer: "),
     (["--port", "/dev/null", "list"], "error: /dev/null cannot be used: ")])
@@ -334,16 +340,16 @@ def test_messages_about_files(host, device, tmp_path):
             (["get", b"a\xff", "--to", tmp_path], "cannot have this name"),
             (["get", "map.bin", "--to", tmp_path / "file"], "cannot be used"),
             (["get", "map.bin", "--to", tmp_path], "no such file")]:
-        r = subprocess.run([sys.executable, TOOL, *device, *args], capture_output=True, timeout=60)
+        r = run_tool(*device, *args)
         said = r.stderr.decode()
         assert r.returncode == 1 and said.startswith("error: ") and message in said and said.count("\n") <= 2, said
     assert host.files() == {}
 
 
-def test_a_folder_without_write_permission(host, tmp_path, capsys, monkeypatch):
+def test_a_folder_without_write_permission(host, command, tmp_path, capsys, monkeypatch):
     """As on Windows, where `tempfile` of Python before 3.14.4 tries 2147483647 times."""
     fill(host, CONTENT)
-    link = serial_files.Program(shlex.join([host.program, "serial", str(host.flash)]))
+    link = serial_files.Program(command)
     device, tries = serial_files.Device(link, 1), []
 
     def refuse(*args, **options):

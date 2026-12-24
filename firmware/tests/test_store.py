@@ -3,6 +3,7 @@ import random
 import re
 
 import pytest
+from conftest import fill
 
 BLOCK = 4096
 
@@ -16,8 +17,7 @@ def lines(first, last):
 def test_files_of_all_sizes_come_back(host):
     rng = random.Random(1)
     content = {f"file {size}.bin": rng.randbytes(size) for size in (0, 1, 511, 512, 513, 4096, 4097, 30_000)}
-    for name, data in content.items():
-        host.ok("put", name, data=data)
+    fill(host, content)
     assert host.files() == content
 
 
@@ -73,8 +73,7 @@ def test_reading_does_not_touch_the_flash(host):
 
 def test_a_file_that_does_not_fit_changes_nothing(host):
     content = {"map.bin": b"m" * 50_000, "scan-001.csv": b"s" * 30_000}
-    for name, data in content.items():
-        host.ok("put", name, data=data)
+    fill(host, content)
     # 32 blocks, 2 of them for the folder, 13 and 8 for the files (50,000 and 30,000 bytes), 4 in reserve: 5 are left
     message = r"error: not enough space for \S+, 20480 bytes are free\n"
     assert re.fullmatch(message, host.refused("put", "plan.csv", data=b"p" * 60_000))
@@ -161,8 +160,7 @@ def test_what_a_cut_leaves_over_is_hidden_and_its_space_comes_back(host):
 def test_a_cut_hides_no_other_file(host):
     """With many files the folder has several parts, and a new file moves from one to another."""
     content = {f"file {i:03}.csv": b"%d" % i for i in range(150)}
-    for name, data in content.items():
-        host.ok("put", name, data=data)
+    fill(host, content)
     start = host.flash.read_bytes()
     for name in ("z.bin", "file 075.csv"):
         host.flash.write_bytes(start)

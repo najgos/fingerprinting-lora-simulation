@@ -263,6 +263,11 @@ def changed(host, disk):
     return disk
 
 
+def check_damaged(disk):
+    for how in ("--eject", "--unplug"):
+        disk.refused("the disk is damaged", how)
+
+
 def test_the_disk_without_damage_is_taken_over(changed, host):
     changed.link(2, 3)  # as it was
     assert changed.image.read_bytes() == changed.good
@@ -283,14 +288,12 @@ def test_the_disk_without_damage_is_taken_over(changed, host):
 ])
 def test_a_damaged_file_changes_nothing(changed, cluster, to):
     changed.link(cluster, to)
-    changed.refused("the disk is damaged")
-    changed.refused("the disk is damaged", "--unplug")
+    check_damaged(changed)
 
 
 def test_two_files_in_the_same_clusters(changed):
     changed.damage(changed.root + 32 + 26, b"\x02\x00")  # b.bin begins where a.bin does
-    changed.refused("the disk is damaged")
-    changed.refused("the disk is damaged", "--unplug")
+    check_damaged(changed)
 
 
 def test_wrong_entries_of_the_folder(changed):
@@ -301,8 +304,7 @@ def test_wrong_entries_of_the_folder(changed):
                 b"B" + entry[1:],                  # a second b.bin
                 entry[:11] + b"\x18" + entry[12:]):
         changed.damage(changed.root, bad)
-        changed.refused("the disk is damaged")
-        changed.refused("the disk is damaged", "--unplug")
+        check_damaged(changed)
 
 
 def test_a_lost_folder_deletes_no_recording(host, disk):
@@ -393,8 +395,7 @@ def test_a_folder_that_contains_itself(changed):
 ])
 def test_a_wrong_boot_sector(changed, at, data):
     changed.damage(at, data)
-    changed.refused("the disk is damaged")
-    changed.refused("the disk is damaged", "--unplug")
+    check_damaged(changed)
 
 
 @pytest.mark.parametrize("size", [0, 1, 511, 512, 700, 5000, 70_000, 390_000])

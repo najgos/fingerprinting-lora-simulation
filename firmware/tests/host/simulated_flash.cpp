@@ -32,7 +32,13 @@ void SimulatedFlash::program(uint32_t address, const void* data, uint32_t size) 
     check(address, size);
     const bool cut = ++operations_ == cut_at_;
     const auto* from = static_cast<const uint8_t*>(data);
-    for (uint32_t i = 0; i < (cut ? size / 2 : size); i++) bytes_[address + i] &= from[i];
+    for (uint32_t i = 0; i < size; i++) {
+        if ((from[i] & ~bytes_[address + i]) != 0) {
+            std::fprintf(stderr, "programming without erasing: address %u, %u bytes\n", address, size);
+            std::abort();
+        }
+    }
+    std::copy_n(from, cut ? size / 2 : size, bytes_.begin() + address);
     if (cut) power_off();
 }
 

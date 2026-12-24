@@ -1,4 +1,5 @@
-// The flash of a device in a file, with NOR behaviour (programming only clears bits) and power cuts.
+// The flash of a device in a file, with NOR behaviour (programming only clears bits) and power cuts. A wrong access,
+// also programming what is not erased, stops the program.
 #pragma once
 
 #include <cstdint>

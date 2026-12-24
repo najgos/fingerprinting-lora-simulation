@@ -14,7 +14,7 @@ struct DiskFile {
     std::string name;
     bool in_folder;  // not in the root folder
     uint32_t size;
-    uint32_t cluster;            // the first one, 0 for an empty file
+    uint32_t cluster;  // the first one, 0 for an empty file
     // `name` is only the short one, like LONGNA~1.CSV: the long one has over 255 bytes. Not told for one in a folder.
     bool is_short_name = false;
 };

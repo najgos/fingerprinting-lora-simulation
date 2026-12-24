@@ -29,6 +29,7 @@ public:
     void join_bus() override;
 
     // For TinyUSB, from its task and, only `on_event`, from its interrupt.
+    static constexpr uint32_t SECTOR_BYTES = 512;
     int32_t read(uint32_t sector, uint32_t offset, void* data, uint32_t size);
     int32_t write(uint32_t sector, uint32_t offset, const void* data, uint32_t size);
     bool is_present() const { return present_; }
@@ -41,7 +42,6 @@ protected:
     virtual void happened(const UsbEvent&) {}  // before the session is told, for a log
 
 private:
-    static constexpr uint32_t SECTOR_BYTES = 512;
     bool is_inside(uint32_t sector, uint32_t offset, uint32_t size) const;
 
     uint8_t* image_ = nullptr;

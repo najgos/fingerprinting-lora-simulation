@@ -76,7 +76,7 @@ When the cable is pulled, the terminal loses the port and must be started again.
 
 Please write down for each point whether it was as described. If not, copy the text of the terminal, and note the version of Windows. Use copies of files, nothing that exists only once.
 
-Points 4 to 7: the terminal may lose the port as soon as you eject, so that you cannot read `SAVED`. Unplug when the green light is no longer on all the time, without that light after 10 seconds. With a battery the lines are there after plugging in again; without one they are lost, and only the files on the disk show whether it was saved.
+Points 4 to 7: the terminal may lose the port as soon as you eject, so that you cannot read `SAVED`. Unplug when the green light gives two flashes and a pause; if there is no such light, after 10 seconds. With a battery the lines are there after plugging in again; without one they are lost, and only the files on the disk show whether it was saved.
 
 | | Do this | This should happen | Write down |
 |---|---|---|---|

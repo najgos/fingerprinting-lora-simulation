@@ -22,11 +22,14 @@ class Session:
         path.write_bytes(data)
         return path
 
+    def lines(self, events):
+        """`write` alone: the changed disk, `half`: with half a plan.csv."""
+        return "\n".join(f"{e} {self.changed}" if e.endswith("write") else
+                         f"{e[:-4]}{self.half}" if e.endswith("half") else e for e in events).encode()
+
     def play(self, *events, options=()):
-        """What the device does, as {time: words}. `write` alone: the changed disk, `half`: with half a plan.csv."""
-        lines = [f"{e} {self.changed}" if e.endswith("write") else
-                 f"{e[:-4]}{self.half}" if e.endswith("half") else e for e in events]
-        self.result = self.host.run("disk-session", options=options, data="\n".join(lines).encode())
+        """What the device does, as {time: words}."""
+        self.result = self.host.run("disk-session", options=options, data=self.lines(events))
         done = {}
         for line in self.result.stdout.decode().splitlines():
             time, word = line.split(" ")
@@ -235,8 +238,7 @@ def test_a_power_cut_at_any_moment(session, host):
     """Saved without deletions at 6 s, saved again with them at 7 s."""
     start = host.flash.read_bytes()
     events = ["0 connect", "1000 write", "7000 eject", "8000 end"]
-    count = host.operations("disk-session", data="\n".join(
-        f"{e} {session.changed}" if e.endswith("write") else e for e in events).encode())
+    count = host.operations("disk-session", data=session.lines(events))
     assert count > 5
     for cut in range(1, count + 1):
         host.flash.write_bytes(start)

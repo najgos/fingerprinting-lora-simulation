@@ -79,7 +79,9 @@ private:
     // Looks for a recording that is not taken over and whose content is not in the flash.
     Status find_unknown_recording(bool& found) const;
     Status add_missing(const FileInfo& info, bool recordings_stay);
-    Status compare(const FileInfo& info, const DiskFile& file, bool& same) const;
+    // Whether a file in the flash has the same content as one on the disk. `stored` is the one in the flash, opened
+    // here when it is needed: to compare it with several others, pass it on, because opening takes long.
+    Status compare(const FileInfo& info, std::unique_ptr<OpenFile>& stored, const DiskFile& file, bool& same) const;
     bool fit(int32_t free_blocks) const;
     Status remove(const std::vector<std::string>& names);
     Status write(const Copy& copy);
@@ -122,7 +124,8 @@ Status Changes::find_unknown_recording(bool& found) const {
         if (can_be_taken_over(file) || !is_recording(file, disk_)) continue;
         bool known = false;
         for (size_t k = 0; k < stored_.size() && !known; k++) {
-            const Status status = compare(stored_[k], file, known);
+            std::unique_ptr<OpenFile> stored;
+            const Status status = compare(stored_[k], stored, file, known);
             if (status != Status::ok) return status;
         }
         found = !known;
@@ -152,7 +155,8 @@ Status Changes::add_file(const DiskFile& file, bool& unchanged) {
     shown_[i] = true;
 
     bool recording = false;
-    Status status = compare(stored_[i], file, unchanged);
+    std::unique_ptr<OpenFile> stored;
+    Status status = compare(stored_[i], stored, file, unchanged);
     if (unchanged || status != Status::ok) return status;
     status = store_.is_recording(stored_[i].name, recording);
     if (recording) {
@@ -163,15 +167,14 @@ Status Changes::add_file(const DiskFile& file, bool& unchanged) {
     return status;
 }
 
-// A file that is gone from the disk was renamed, if a new or changed one has its content. Otherwise it was deleted. But
-// a recording goes only on clear evidence: it stays when its content is still in any file of the disk, also in a
-// folder, or when `recordings_stay`, because the disk may hold it unseen. Files the flash holds unchanged do not count:
-// the content is safe there.
+// A file that is gone from the disk was renamed, if a new or changed one has its content. Otherwise it was deleted, but
+// a recording goes only on the evidence described at `take_over`. `recordings_stay`: the disk may hold one unseen.
 Status Changes::add_missing(const FileInfo& info, bool recordings_stay) {
+    std::unique_ptr<OpenFile> stored;
     Status status = Status::ok;
     for (size_t i = 0; i < copied_.size(); i++) {
         bool same = false;
-        status = compare(info, copied_[i].from, same);
+        status = compare(info, stored, copied_[i].from, same);
         if (status != Status::ok) return status;
         if (same) {
             free_blocks_ += own_blocks(copied_[i].replaced_size, false);
@@ -183,7 +186,7 @@ Status Changes::add_missing(const FileInfo& info, bool recordings_stay) {
     bool recording = false, stays = recordings_stay;
     status = store_.is_recording(info.name, recording);
     for (size_t i = 0; i < changed_.size() && status == Status::ok && recording && !stays; i++) {
-        if (info.size > 0) status = compare(info, changed_[i], stays);  // an empty one has no content to lose
+        if (info.size > 0) status = compare(info, stored, changed_[i], stays);  // an empty one has no content to lose
     }
     if (status != Status::ok) return status;
     if (!recording) {
@@ -198,12 +201,11 @@ Status Changes::add_missing(const FileInfo& info, bool recordings_stay) {
     return Status::ok;
 }
 
-// Whether a file in the flash has the same content as one on the disk.
-Status Changes::compare(const FileInfo& info, const DiskFile& file, bool& same) const {
+Status Changes::compare(const FileInfo& info, std::unique_ptr<OpenFile>& stored, const DiskFile& file,
+                        bool& same) const {
     same = false;
     if (info.size != file.size) return Status::ok;
-    std::unique_ptr<OpenFile> stored;
-    const Status status = store_.open(info.name, stored);
+    const Status status = stored ? stored->seek(0) : store_.open(info.name, stored);
     if (status != Status::ok) return status;
     std::vector<uint8_t> part(BLOCK_BYTES);
     for (uint32_t left = file.size, cluster = file.cluster; left > 0;) {

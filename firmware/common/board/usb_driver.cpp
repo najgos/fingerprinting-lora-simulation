@@ -170,7 +170,7 @@ bool tud_msc_test_unit_ready_cb(uint8_t) {
 
 void tud_msc_capacity_cb(uint8_t, uint32_t* sectors, uint16_t* sector_bytes) {
     *sectors = driver->is_present() ? driver->sectors() : 0;
-    *sector_bytes = driver->is_present() ? 512 : 0;
+    *sector_bytes = driver->is_present() ? UsbDriver::SECTOR_BYTES : 0;
 }
 
 int32_t tud_msc_read10_cb(uint8_t, uint32_t sector, uint32_t offset, void* data, uint32_t size) {

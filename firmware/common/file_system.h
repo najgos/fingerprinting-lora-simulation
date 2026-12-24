@@ -1,5 +1,5 @@
-// What the store needs from the file system below it. On the board this is the littlefs of the Arduino core behind its
-// file API; on a computer it is littlefs itself on a simulated flash.
+// What the store needs from the file system below it. On the board this is the littlefs of the Arduino core, on a
+// computer littlefs itself on a simulated flash.
 #pragma once
 
 #include <cstdint>
