@@ -37,3 +37,5 @@
 - Stage 4: README tips that come from common sense, not from the document or the program: equal diagonals, reading the scan once after the first node,
   the packing list, removing the disk safely.
 - Stage 4: docs/device-files.md names only the terminal commands, not the buttons of the tab.
+- Stage 4, measured for the README (12 worlds, 2 walks each): refresh lines 10 m apart 6.19 m live, 3.59 m corrected; 20 m 7.65 / 4.82; none 10.06 / 7.31.
+- Stage 4, for the final report: the Windows commands of the README (activating the environment) follow run.bat and were not tried on Windows.

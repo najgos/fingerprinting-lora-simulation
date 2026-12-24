@@ -115,7 +115,7 @@ A single measurement leaves an error of more than 20 m with the realistic preset
 
 **In the window:** choose the preset Realistic, open the Tracking tab and press Run tracking. Under the table of errors, Walk chooses the walk to draw, Show switches between the map and the position over time, and Highlight makes one path stand out. The settings are in the panel's last group, "Tracking a walking person".
 
-**In the terminal:** the first command prints the errors. The second also draws walk 3 as a map and over time, with the delayed path highlighted, and writes the positions of all walks to a CSV file:
+**In the terminal:** [open it in the program folder](#in-the-terminal) first. The first command prints the errors. The second also draws walk 3 as a map and over time, with the delayed path highlighted, and writes the positions of all walks to a CSV file:
 
 ```
 python -m lorasim track --preset realistic
@@ -248,7 +248,7 @@ The steps are the same, only the three buttons under "Practice without hardware"
 - `map.bin` is not a text file. Do not open and save it in an editor, or the receiver refuses it.
 - The program never replaces a recording or a site file.
 
-**Coming back later.** Press **Open site...** and choose the site file. To read another walk, press **Open map...**, choose the map the receiver used, and then press **Read walk...** To make a new map, read the scan again.
+**Coming back later.** Press **Open site...** and choose the site file. To read another walk, press **Open map...**, choose the map the receiver used, and then press **Read walk...** To make a new map, read the scan again, and then the refresh walk if there was one. Without it the new map comes from the scan alone.
 
 A refresh walk that you have read corrects every map you make after it. **Forget refresh walk** ends that: the next map comes from the scan alone.
 
@@ -257,8 +257,8 @@ A refresh walk that you have read corrects every map you make after it. **Forget
 | Show | What you see | What to look for |
 |---|---|---|
 | Site | the area, the stations, the nodes in walking order, and the routes you saved | Are the stations where you will put them? |
-| Scan: RSSI | how strongly each station was heard at every node | It should be strongest near the station. |
-| Scan: coverage | how many of the frames arrived | Hatched: not measured. Grey: measured, but the station was not heard. Black dot: not measured in all four directions. |
+| Scan: RSSI | how strongly each station was heard at every node | It should be strongest near the station. Hatched: not measured. Grey: measured, but the station was not heard. Black dot: not measured in all four directions. |
+| Scan: coverage | how many of the frames arrived | Hatched areas and black dots mean the same as in Scan: RSSI. The darkest colour, 0 %: measured, but the station was not heard. |
 | Map: RSSI | what the receiver expects, also between the nodes | |
 | Map: uncertainty | how far off this may be, in dB | A little more between the nodes is normal. A large area that stands out needs more measuring. |
 | Walk: routes | grey the known route, blue the live one, orange the corrected one, each from light to dark as time passes | Ring: start. Square: stop. **Highlight** makes one route stand out. |
@@ -283,7 +283,15 @@ The **error** is the distance to the known route at the same moment. The **mean 
 
 ![The tab Real site with a walk that was read](docs/screenshots/stage-4/tab-walk.png)
 
-What to expect: in 12 simulated sites of 100 m x 100 m with a node every 10 m, the live position was off by about 10 m on average without a refresh walk and by about 8 m with one. The corrected route was off by about 7 m and 5 m. This is a simulation; a real site will probably give larger errors. On large sites (300 m x 300 m and more) the corrected route can be worse than the live one.
+What to expect: these are the mean errors in 12 simulated sites of 100 m x 100 m with a node every 10 m and two walks of about 10 minutes on each.
+
+| Refresh walk | Live route | Corrected route |
+|---|---|---|
+| none | about 10 m | about 7 m |
+| lines 20 m apart | about 8 m | about 5 m |
+| lines 10 m apart | about 6 m | about 4 m |
+
+This is a simulation; a real site will probably give larger errors. On large sites (300 m x 300 m and more) the corrected route can be worse than the live one.
 
 ### In the field
 
@@ -294,7 +302,7 @@ Which file goes where stands in the [table above](#with-the-real-receiver). Here
 1. Measure or look up the size of the area. It is a rectangle. One corner is the point (0, 0); x runs along the width, and y along the height, a quarter turn to the left of x.
 2. Decide where the stations stand. The corners are the default: station 1 at (0, 0), station 2 at the far end of the width, station 3 at the far end of the height, station 4 opposite station 1. For other places fill in "Stations s1-s4" under **New site...**, e.g. `2,0 58,0 2,40 58,40`. They may also stand outside the area.
 3. Give every site its own name. Two sites with the same name, size, radio settings and grid cannot be told apart.
-4. Choose the grid, see below. When name, size, grid and radio settings are final, save the plan, the refresh route and the route, and copy them to the receiver. The stations need the site id and the radio settings too; how they get them is up to the firmware. If the report warns about the Tx power, it is above the legal limit: make it smaller first.
+4. Choose the grid, see below. When name, size, grid and radio settings are final, save the plan, the refresh route and the route, and copy them to the receiver. Every station needs the site id, the radio settings, the period (the time between two of its frames) and its own number. All but the number stand in the plan. How the stations get them is up to the firmware. If the report warns about the Tx power, it is above the legal limit: make it smaller first.
 5. Compare: the receiver shows the number of nodes and the number of checkpoints. They must be the ones in the report.
 6. Press **Save pictures...** and take `site.png` along, on paper or on the phone. It shows the nodes, the checkpoints and the stations.
 7. Charge all five devices.
@@ -325,7 +333,7 @@ You can try any choice with the virtual receiver before you go. Decide before th
 - Put all four at the same height; the program suggests 2 m. The heights typed under **New site...** only matter for the virtual receiver, so what counts is that the real height does not change between the scan and the last walk.
 - Station 1 must stand at the place of station 1, and so on.
 - Switch on all four and leave them on. Do not move, lower or turn them until the last walk is done. Mark their places if you come back another day.
-- **A station that has moved needs a new scan, under a new site name.** The program cannot notice this by itself. If a station stands where it always stood and only its numbers were typed wrongly, describe the site again with the same name, the same settings and the right numbers: the scan stays usable.
+- **A station that has moved needs a new scan, under a new site name.** The program cannot notice this by itself. The new name gives a new site id: save the plan and the routes again, copy them to the receiver, and give the stations the new id. If a station stands where it always stood and only its numbers were typed wrongly, describe the site again with the same name, the same settings and the right numbers: the scan stays usable. Then save the plan again, read the scan (and the refresh walk, if there was one), and make the map again.
 
 #### The scan
 
@@ -395,6 +403,21 @@ Which button of the receiver has which of these commands is up to the firmware. 
 
 ### In the terminal
 
+The commands must run in the program folder, the one with `run.bat`, and with the Python that has the packages.
+
+1. Open a terminal in the program folder. On Windows: open the folder in the Explorer, type `cmd` in the address bar and press Enter.
+2. Type the command for your computer. From then on `python` is the right Python, until you close the terminal.
+
+   | How you set up the program | Command |
+   |---|---|
+   | Windows, with `run.bat` | `"%LOCALAPPDATA%\lora-fingerprinting-sim\venv\Scripts\activate.bat"` |
+   | Windows, [by hand](#running) | `.venv\Scripts\activate.bat` |
+   | Linux or macOS, [by hand](#running) | `source .venv/bin/activate` |
+
+   If you have only used `run.bat` so far, take the first command. It works once `run.bat` has opened the window for the first time.
+
+The program looks for the files in the program folder and writes them there. For files in another folder, write the folder before the name, e.g. `C:\garden\scan-001.csv`.
+
 These commands do what the buttons of the tab do. With `garden` as the example, a site of 60 m x 40 m:
 
 ```
@@ -415,7 +438,7 @@ python -m lorasim field walk garden.json map.bin walk-002.csv --csv routes.csv -
 
 #### Practice in the terminal
 
-The practice from above. First the scan and the map:
+The practice from above, in a terminal prepared as described under [In the terminal](#in-the-terminal). First the scan and the map:
 
 ```
 python -m lorasim field new practice.json --name practice --width 60 --height 40
@@ -477,6 +500,8 @@ python -m venv .venv
 ```
 
 ## Terminal commands
+
+Run them in the program folder, with the right Python: [In the terminal](#in-the-terminal) shows how.
 
 | Command | What it does | Example |
 |---|---|---|
