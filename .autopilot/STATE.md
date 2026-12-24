@@ -10,7 +10,7 @@ Iteration: 8 / 8
 No progress: 0 / 2
 Passing: all of E0 to E4
 Running: none
-Lock: none
+Lock: cse_01YBX8EenNXh2GxAu7rfpej2, since 2026-12-24 10:35
 Waiting for: Does the user accept the result of the project?
 
 ## Now
