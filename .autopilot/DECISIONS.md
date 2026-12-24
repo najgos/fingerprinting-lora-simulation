@@ -9,7 +9,7 @@ Commands (Linux; run in the repository root):
 - Test command: `.venv/bin/python -m pytest -q firmware/tests`; the desktop program: `QT_QPA_PLATFORM=offscreen .venv/bin/python -m pytest -q` (8.5 min in one process: run groups of files at the same time, at most 4)
 
 ## Technology
-- **pioarduino 55.03.313** (Arduino 3.3.13, ESP-IDF 5.5.6, Apache-2.0), pinned by its release URL, with PlatformIO Core 6.2.0 from PyPI. Every package it loads has a fixed address on GitHub, so a build can be repeated. The official platform offers Arduino 2.0.17 (old) or 4.x (just out). Changing later touches only `platformio.ini`.
+- **pioarduino 55.03.313** (Arduino 3.3.13, ESP-IDF 5.5.6, Apache-2.0), pinned by its release URL, with PlatformIO Core 6.2.0 from PyPI. Its compiler, core and tools have fixed addresses on GitHub, so a build can be repeated (only some small Python helpers of the build are taken in open ranges). The official platform offers Arduino 2.0.17 (old) or 4.x (just out). Changing later touches only `platformio.ini`.
 - **Libraries** are pinned by git tag or commit, with licences listed in `firmware/README.md`: Adafruit ST7735 and ST7789 Library 1.12.0, Adafruit GFX 1.13.0 (BSD), Adafruit BusIO 1.17.4 (MIT), RadioLib 7.8.1 or 8.0.0 (MIT, see open questions). The core brings littlefs, FatFs and TinyUSB.
 - **One `firmware/platformio.ini`** with one environment per image.
 - **Hardware-free logic, thin hardware layer.** Everything but pins, SPI, radio chip, USB and flash driver compiles with `g++` on Linux and does not include `Arduino.h`; the screen code draws on an `Adafruit_GFX` object, on the computer on its `GFXcanvas16`. Proven with a sample on 2026-12-24: GFX canvas to PNG, littlefs on a simulated flash, FAT image read by mtools and fsck.fat. Logic gets the time as an argument and never reads a clock itself.
@@ -18,12 +18,21 @@ Commands (Linux; run in the repository root):
 ## Storage and USB
 - **littlefs in the flash.** FAT on this core has 4096-byte sectors on wear levelling; a power cut while a directory sector is erased can lose the list of files, and Windows support for such sectors is unsure. littlefs is made for power cuts.
 - **The USB disk is a FAT image with 512-byte sectors in the PSRAM**, made with FatFs when a computer connects, from the files in littlefs. The computer never writes to the flash itself. FatFs is the one of ESP-IDF, on the computer too.
-- **Taking over** happens after the computer ejects the disk, or after the cable is pulled. New and changed files are written under a temporary name and renamed. Deletions count only after a clean eject. Only files in the root folder count. An image that is damaged changes nothing.
+- **What is taken over.** New files, and changed files that are no recordings. An existing recording (`scan-*.csv`, `walk-*.csv`, or a file whose first line says so) is never changed from the disk, only deleted: Excel or a half-written copy must not replace an original. Deletions count only after a clean eject. Only files in the root folder count; names are compared without regard to case, as Windows does. Internal files (skip marks, temporary files) are not shown on the disk.
+- **How.** The whole image is checked first, also the space needed: a damaged image, or one that does not fit, changes nothing. Then deletions, then every file under a temporary name and renamed. "Saved" appears only when all is in the flash.
+- **When.** (a) After an eject. (b) 5 s after the last write of the computer, without deletions, while the disk stays visible: so a pulled cable or a power cut costs nothing that was copied earlier. (c) When the USB bus sleeps for 3 s. The board cannot see the cable (no pin senses the USB voltage, and none is free), a pulled cable and a sleeping computer look alike. The device then leaves the bus, takes over without deletions, and joins the bus again.
+- After an eject the disk stays away until the computer sets the device up anew (cable pulled and plugged in again).
+- `ARDUINO_USB_MODE=0` (TinyUSB) is needed for the disk; the board definition says 1. Flashing again may then need the BOOT button.
+- **Erasing stalls the chip** (code in flash and the PSRAM) for about 45 ms, sometimes more. The time of a frame is taken in an interrupt that runs from the internal memory, and syncs are placed right after a station's turn. The fake radio of stages 1 and 2 models the stall.
 - **Fallback:** the same files through the serial port of the same USB cable, with a small Python script on the computer.
 - **Partitions:** no over-the-air slots; one app partition as small as the app allows, the rest for files.
 
 ## Stations
 - **No master.** Every station listens when it does not send, and takes cycle and counter from any station of the same site it hears. So any station may be switched off and on.
+- **Which cycle wins:** the higher counter; with equal counters the lower station number. So groups that meet become one, and drift is corrected by the lowest station heard.
+- **Start:** a station listens for one period plus a random part of one, then begins at counter 0 if it heard nobody. Two that started together may send at the same moment and never hear each other: during its first 32 cycles a station therefore leaves out its turn at random, one in 4, and listens, until it has heard all three others.
+- A station never sends earlier than one period after its last frame, also when it changes its cycle (duty cycle).
+- **LED (green, GPIO48):** steadily lit while the disk is visible and something is not saved yet, blinking the number when all is well, blinking fast when files are missing or wrong or could not be saved.
 - Each station's turn lies at a fixed place in the cycle, in `common`, used by stations and receiver alike.
 
 ## Interface

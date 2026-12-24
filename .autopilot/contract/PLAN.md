@@ -1,14 +1,14 @@
 # Plan
 
 ## Stage 0: safety net and the USB disk
-The existing program is protected. The riskiest part comes first: the storage that survives power cuts, the USB disk made from it and the serial fallback work on a simulated flash, and a trial image for the real board compiles in GitHub Actions and can be downloaded.
+The existing program is protected. The riskiest part comes first: the storage that survives power cuts, the USB disk made from it and the serial fallback work on a simulated flash, also when the cable is pulled, the computer sleeps or the flash is full, and a trial image for the real board compiles in GitHub Actions and can be downloaded.
 (criteria: stage contract)
 
 ## Stage 1: messages, stations, plan and scan
-The radio frame, four simulated stations that keep their turns also after one was off, reading and refusing plans, and the whole scan on the computer with the fake radio: order of the measurements, skip and repeat, free space, power cuts at any moment. The program reads the resulting `scan.csv`.
+The radio frame, four simulated stations that find one common cycle: all switched on at once, two groups that meet, one station off and on, two that send at the same moment; reading and refusing plans, and the whole scan on the computer with the fake radio: order of the measurements, skip and repeat, free space, power cuts at any moment, a full flash, reception while the flash is being erased. The program reads the resulting `scan.csv`.
 
 ## Stage 2: walks, map and live position
-Route, the clock of a walk, presses with undo and skip, `walk.csv` for refresh walk and walk, all checks of `map.bin`, and the live position: equal to the worked example of the document and to the program's numbers with the same random numbers, and as good as the program's on whole walks. Receiving goes on while the position is calculated.
+Route, the clock of a walk, presses with undo and skip, `walk.csv` for refresh walk and walk, all checks of `map.bin`, and the live position: equal to the worked example of the document and to the program's numbers with the same random numbers, and as good as the program's on whole walks. Receiving goes on while the position is calculated and the flash is written. A walk is ended regularly when the flash is full.
 
 ## Stage 3: buttons, menus and screen
 The whole receiver as the person uses it, on the computer: debounced buttons, main menu, scan, both walks, information, USB and battery messages, drawn into pictures of the real size. The user sees the pictures before the stage closes.

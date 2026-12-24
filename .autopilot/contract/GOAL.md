@@ -50,7 +50,9 @@ Finished when: the recordings written by this code on a computer with a fake rad
 First what can be checked on a computer with a fake radio: files, plan and route, map and live position, buttons and menu, power cut. At the end short trial programs for the first start: radio alone, screen alone, buttons alone, USB disk alone.
 
 ## Sizes to cope with
-Plan up to 40,000 nodes and 1000 frames per direction; route up to 999 checkpoints; walk up to 24 h; map up to 10,000 cells and 10,000 particles; the shortest period is 206 ms.
+- A plan of 40,000 nodes with 1000 frames per direction loads and can be walked through; route up to 999 checkpoints; map up to 10,000 cells and 10,000 particles; the shortest period is 206 ms.
+- The flash holds about 6.4 MB of files: a scan of about 3500 nodes with 5 frames per direction, or 45 h of walks with the default radio settings (3 h at the shortest period). Larger recordings do not fit, and the receiver says so: before a scan it shows whether the rest of the plan fits, before a walk how many hours fit. It warns, and the person decides.
+- When the flash runs full: a measurement that does not fit whole is not started, and a walk is ended by the receiver with a regular `end` row. A reserve is kept so that this always works. Nothing recorded before is lost, and the screen says what to do.
 
 ## Out of scope
 Changes of the desktop program, over-the-air updates, Wi-Fi and Bluetooth, security of the radio frames.
