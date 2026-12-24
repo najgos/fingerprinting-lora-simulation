@@ -4,21 +4,25 @@ Program folder: repository root
 Branch: claude/eager-rubin-72mxgf
 Push: yes
 Conversation language: Polish
-Phase: contract
-Stage: 0 / 5, contract not approved yet
-Iteration: 0 / 8
+Phase: loop
+Stage: 0 / 5, contract 5 approved (1 to 4 belong to the earlier project)
+Iteration: 0 / 12
 No progress: 0 / 2
-Passing: none
+Passing: E0.K1, E0.K2
 Running: none
 Lock: cse_01YBX8EeGLkXehdB18gRbnXh, since 2026-12-24 15:58
-Waiting for: approval of the stage 0 contract; compile in this container too?
+Waiting for: none
 
 ## Now
-Stage 0 contract finished (3 check reviews; the finding of the third is repaired and tried by the manager on real logs and on the reference program). Waiting for the user: approval of stage 0, and whether to compile in this container too. After approval: contract --number 5 (the numbers 1 to 4 belong to the earlier project), then write the tasks.
-- No branch but this one may be pushed. Agents are agreed to by the user.
-- Offer in the stage 0 contract: compile in this container too, because every pioarduino package comes from github.com (the user said: compile in GitHub Actions).
-- Tell the user in the stage 0 contract: changed recordings are not taken from the disk, what fits into the flash, saving 5 s after copying, pulled cable = 3 s.
+Stage 0 approved by the user, compiling in this container too. Next: iteration 1, task 1.
+- No branch but this one may be pushed. Agents are agreed to by the user. Slow commands: run independent ones at the same time.
 
 ## Tasks
+- [ ] storage: setup.sh, build_host.py, littlefs on a simulated flash with power cuts, fwhost format/list/put/get/append (E0.K3)
+- [ ] USB disk: FAT image from the files, taking over changes (E0.K4)
+- [ ] disk session: when the disk appears, saves and goes (E0.K5)
+- [ ] serial fallback: protocol, fwhost serial, serial_files.py (E0.K6)
+- [ ] trial image usb-disk for the board: platformio.ini, partitions.csv, firmware.yml, short firmware/README.md with flashing and trial steps, licences (E0.K7); also compile here
+- [ ] cleanup
 
 ## What failed

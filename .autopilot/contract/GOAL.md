@@ -32,6 +32,7 @@ Finished when: the recordings written by this code on a computer with a fake rad
 - Texts on the screen: English.
 
 ## Files and USB
+- In the field all five devices work alone, on their batteries, without a computer. The cable is only for files and charging: before the scan (plan, routes, station numbers), after it (recordings out, map in) and after a walk.
 - Files are in the 8 MB flash; the partition table leaves as much as possible for them. Free space is checked before a scan and a walk.
 - Recordings must survive a power cut at any moment. They lie in a file system made for that; a connected computer sees a copy of them as an ordinary USB disk. Files copied or deleted there are taken over into the flash; the screen says "Saved".
 - A cable connected during a scan or walk changes nothing until it is finished; only then the disk appears. While the disk is visible, no measurement can start. A charger without a computer changes nothing.
@@ -39,6 +40,7 @@ Finished when: the recordings written by this code on a computer with a fake rad
 
 ## Tools
 - PlatformIO with Arduino. RadioLib for the radio, Adafruit ST7735 and ST7789 Library for the screen, TFT_eSPI in reserve. Other libraries only if necessary and well known. Exact versions, licences checked and listed.
+- The user also allows compiling in the cloud container before a push, with what github.com and PyPI serve; GitHub Actions stays the official build.
 - Compile in GitHub Actions with `permissions: contents: read`; look at the result after every push. The existing tests must keep passing. The sites of PlatformIO stay blocked in the cloud session.
 - GitHub Actions leaves images ready to flash. `firmware/README.md` explains step by step how to flash them over USB on Windows without PlatformIO.
 - No passwords or keys in the repository.
