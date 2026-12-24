@@ -11,9 +11,6 @@
 - stage 0, review 1 | confirm the littlefs version and settings inside the prebuilt core libraries when the trial image is built
 - stage 0, review 1 | simulated_flash ignores an attempt to raise a bit from 0 to 1; a counter or abort would show such a mistake directly
 - stage 0, iteration 2 | `append` checks the reserve of 4 blocks only for a new file, not for each row: stage 1 must stop a recording before the reserve is used up
-- stage 0, review 2 | a recording renamed and edited in one session is lost in a power cut (cuts 1 to 8): deletions come first; copy first and delete recordings last when the space allows
-- stage 0, review 2 | one lost cluster after an eject refuses the whole disk, new files too; taking over without deletions would be as safe
-- stage 0, review 2 | one impossible name (byte 0x7F) refuses the whole disk as damaged
-- stage 0, review 2 | a new file with a name over 255 bytes in UTF-8 arrives under its short name, without a message
-- stage 0, review 2 | `files_.rename(TEMPORARY, TEMPORARY)` in store.cpp has no effect on the host: say why the board needs it, or drop it
 - stage 0, review 2 | for the user's instructions: a half-copied new recording must be deleted before it is copied again; a quick format and eject deletes all recordings
+- stage 0, iteration 3 | on an almost full flash a second import of the same image after a power cut can be refused with "not enough space" (12 of 5956 random cuts), no recording lost; on the board the disk is made anew after a power cut
+- stage 0, iteration 3 | a new name of at most 13 characters with a broken surrogate pair would arrive under its short name (from reading, not tried)

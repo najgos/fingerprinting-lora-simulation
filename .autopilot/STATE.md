@@ -14,7 +14,7 @@ Lock: cse_01YBX8EeGLkXehdB18gRbnXh, since 2026-12-24 15:58
 Waiting for: none
 
 ## Now
-Iteration 2 done (USB disk, review FIX with 1 blocking). Next: iteration 3, the BLOCKING task and the minor findings about recordings.
+Iteration 3: repair of the BLOCKING task built; the builder applies one more settled rule (a renamed recording leaves its old name). Next: check, review, commit. The code is uncommitted.
 - No branch but this one may be pushed. Agents are agreed to by the user. Slow commands: run independent ones at the same time.
 
 ## Tasks
