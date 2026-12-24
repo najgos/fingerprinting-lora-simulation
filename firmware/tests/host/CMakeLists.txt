@@ -28,6 +28,7 @@ add_executable(fwhost
     session_player.cpp
     simulated_flash.cpp
     site_commands.cpp
+    station_player.cpp
     ${FIRMWARE}/common/crc32.cpp
     ${FIRMWARE}/common/disk_session.cpp
     ${FIRMWARE}/common/fat_volume.cpp
@@ -35,6 +36,7 @@ add_executable(fwhost
     ${FIRMWARE}/common/plan.cpp
     ${FIRMWARE}/common/radio_settings.cpp
     ${FIRMWARE}/common/serial_files.cpp
+    ${FIRMWARE}/common/station.cpp
     ${FIRMWARE}/common/station_files.cpp
     ${FIRMWARE}/common/store.cpp
     ${FIRMWARE}/common/text.cpp

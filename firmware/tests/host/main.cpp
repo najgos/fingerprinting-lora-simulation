@@ -16,6 +16,7 @@
 #include "serial_files.h"
 #include "session_player.h"
 #include "site_commands.h"
+#include "station_player.h"
 #include "store.h"
 #include "usb_disk.h"
 #include "usb_events.h"
@@ -225,10 +226,12 @@ int main(int count, char** values) {
         }
         args.erase(args.begin(), args.begin() + used);
     }
+    if (args.size() >= 2 && args[0] == "stations") return play_stations(args[1], {args.begin() + 2, args.end()});
     if (!is_complete(args)) {
         return refuse("usage: fwhost [--cut N] [--count] format FLASH SIZE | list FLASH | (put|get|append) FLASH NAME"
                       " | disk-export FLASH IMAGE | disk-import FLASH IMAGE (--eject|--unplug)"
-                      " | (disk-session|serial|station) FLASH | plan FLASH NAME [NODE...]");
+                      " | (disk-session|serial|station) FLASH | plan FLASH NAME [NODE...]"
+                      " | stations PLAN [--seed N] [--ppm A,B,C,D] [--battery MV]");
     }
 
     SimulatedFlash flash(args[1], cut_at);

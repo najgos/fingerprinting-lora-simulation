@@ -28,3 +28,7 @@
 - stage 1, review 1 | plan.cpp: a Tx power outside -9 to 22 dBm (which `field new` allows) and an area above 2000 km are refused with "line 9 of the plan is wrong": a text of its own, or the user copies the same file again and again
 - stage 1, review 1 | plan.h: `read_node` "fails when the file is another one now" promises too much, also in DECISIONS.md: a plan with lines of the same length is not noticed
 - stage 1, review 1 | a plan line above 400 characters is reported as "cut off"; `#name, example ` and `003,...` are accepted (harmless)
+- stage 1, iteration 2 | hand-made plans with less than about 2 ms between the frames of two stations (e.g. 172 ms at SF7) are accepted, but the stations cannot hear their neighbours then; the plan could be refused. The program's plans are far from that
+- stage 1, iteration 2 | two stations with the same number are not noticed: for the instructions of stage 5 (the LED blinks the number)
+- stage 1, review 2 | for stage 4: at 207 ms a station pulled forward by more than 186 us skips its turn: noise of +-50 us in the measured times costs 0.25 % of the turns, +-100 us 4.8 %, +-200 us 15 % (412 ms: 0, 0.24, 4.8 %; 4122 ms: none). The time of a frame must be good to about 50 us, or the station smooths what it follows
+- stage 1, review 2 | test_stations.py does not notice a broken duty cycle limit (EARLIER_PER_MILLION = 1100 passes): add a test that pulls a station forward by 0.5 to 2 thousandths of the period with `foreign` frames
