@@ -14,7 +14,7 @@ Lock: cse_01YBX8EeGLkXehdB18gRbnXh, since 2026-12-24 15:58
 Waiting for: none
 
 ## Now
-Iteration 7: BLOCKING and minor findings of review 6. The first run of firmware.yml (51656535442) succeeded.
+Iteration 7: BLOCKING and minor findings of review 6. The first run of firmware.yml (51656535442) succeeded, but the artifact cannot be downloaded here: its storage host (productionresultssaN.blob.core.windows.net) is not allowed, and the network stays as it is. Planned technical repair of E0.K7 (wording unchanged): the workflow prints size, first bytes, partition table and start of the app of each image (`image NAME SIZE`, `bytes NAME OFFSET HEX`), verify.py judges these from the log. After the builder: change verify.py and "Interface", check review, contract --number 5.
 - No branch but this one may be pushed. Agents are agreed to by the user. Slow commands: run independent ones at the same time.
 
 ## Tasks
