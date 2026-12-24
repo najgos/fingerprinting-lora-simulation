@@ -8,15 +8,14 @@
 - plan | the artifacts of GitHub Actions can be downloaded only when signed in to GitHub, and expire after 90 days at most
 - stage 0, iteration 1 | about 6 flash operations per synchronized row (measured, 512 other files): matters for the timing of syncs in stage 1
 - stage 0, review 1 | "about 6 operations per row" is not exact on the board: esp_littlefs also stores a modification time with each sync
-- stage 0, review 1 | simulated_flash ignores an attempt to raise a bit from 0 to 1; a counter or abort would show such a mistake directly
 - stage 0, iteration 2 | `append` checks the reserve of 4 blocks only for a new file, not for each row: stage 1 must stop a recording before the reserve is used up
 - stage 0, iteration 3 | on an almost full flash a second import of the same image after a power cut can be refused with "not enough space" (12 of 5956 random cuts), no recording lost; on the board the disk is made anew after a power cut
 - stage 0, iteration 3 | a new name of at most 13 characters with a broken surrogate pair would arrive under its short name (from reading, not tried)
-- stage 0, review 3 | usb_disk.cpp opens the flash file again for each changed file of the same size (400 equal ones: 8 s here); once per missing recording would do
 - stage 0, iteration 4 | a large take-over holds back the computer's writes; how long the computer waits before it resets the device must be measured on the board (trial program, for the user to check)
-- stage 0, iteration 4 | 400 moved recordings of equal size take 14 s here (8 s before)
 - stage 0, iteration 4 | accepted: a recording moved into a folder, edited, renamed and with a changed first line is not recognised, so the original goes
 - stage 0, iteration 6 | for stage 3: the boot ROM and the error log of the core write to UART0, whose default TX pin is GPIO43, the SDA of the screen
 - stage 0, iteration 6 | in the emulator a save of 1 MB in 20 files took 24 s; the real time, and whether Windows waits that long, comes from the user's trial (points 3 and 9 in firmware/README.md)
 - stage 0, review 7 | after the merge: try the button "Run workflow" once
-- stage 0, review 8 | README:79: "unplug when the green light flashes twice, pause; without that light after 10 seconds" is clearer than "no longer on all the time"
+- stage 0, iteration 9 | 400 recordings of equal size moved into a folder take 4.5 s here (find_unknown_recording opens flash files again for each); unlikely in practice
+- stage 0, iteration 9 | usb_disk_trial.cpp prints "NOT SAVED" also when the disk could not be made, where nothing was to be saved: for the text on the screen in stage 3
+- stage 0, contract | technical repair of E0.K7: the image is judged from the log of the run, because the storage of the artifacts cannot be reached here. Three check reviews; the repair of the last finding (the describing step is compared word for word) was accepted by the user without a fourth. Report at the end of the stage.

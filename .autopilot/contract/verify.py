@@ -611,6 +611,8 @@ def actions():
             line = line.split(";")[0].strip()
             need(not line or line.startswith("${") or re.search(r"#([0-9a-f]{40}|v?\d+\.\d+\.\d+)$", line),
                  f"library without an exact version: {line}")
+    need(len(re.findall(r"uploaded\b", re.sub(r"#.*", "", text))) == 2,
+         "the folder 'uploaded' may appear only in the download and in the describing step")
     number = finished_run("firmware.yml", "firmware", ".github/workflows/firmware.yml")
     r = run("gh", "api", f"repos/{REPOSITORY}/actions/runs/{number}/logs", timeout=120)
     need(r.returncode == 0, f"the log of run {number} cannot be read: {r.stderr.decode()[-200:]}")
@@ -621,29 +623,78 @@ def actions():
     listed = json.loads(run("gh", "api", f"repos/{REPOSITORY}/actions/runs/{number}/artifacts").stdout)["artifacts"]
     images = [a for a in listed if a["name"] == "firmware-images"]
     need(images, f"no artifact firmware-images in run {number}")
-    r = run("gh", "api", f"repos/{REPOSITORY}/actions/artifacts/{images[0]['id']}/zip", timeout=120)
-    need(r.returncode == 0, f"the artifact cannot be downloaded: {r.stderr.decode()[-300:]}")
-    check_image(zipfile.ZipFile(io.BytesIO(r.stdout)), "usb-disk.bin")
+    newest = max(images, key=lambda a: a["created_at"])  # a run that is repeated leaves one artifact each time
+    need(not newest["expired"], "the artifact has expired: a new run is needed")
+    check_image(uploaded_facts(texts, newest["digest"]), "usb-disk.bin")
 
 
-def check_image(artifact, name):
+DESCRIBE = r"""
+set -o pipefail
+for image in uploaded/*; do
+  name=$(basename "$image")
+  size=$(stat -c %s "$image")
+  echo "image $name $size"
+  for part in 0:16 32768:3072 65536:16; do
+    hex=$(od -An -v -tx1 -j "${part%:*}" -N "${part#*:}" "$image" | tr -d ' \n')
+    echo "bytes $name ${part%:*} $hex"
+  done
+done
+"""
+
+
+def uploaded_facts(texts, digest):
+    """What the run prints about the artifact after fetching it back.
+
+    The storage of the artifacts cannot be reached from every place. So the steps must be: upload images/, fetch the
+    artifact into `uploaded`, describe the files there, with no other step between them. The digest of the artifact
+    stands in the log of the upload and of the download, which ties both to the artifact that the user gets.
+    """
+    for text in texts:
+        steps = re.split(r"^\S+Z ##\[group\]Run ", text, flags=re.M)
+        for upload, fetch, describe in zip(steps, steps[1:], steps[2:], strict=False):
+            if (upload.startswith("actions/upload-artifact@") and re.search(r"Z   path: images/\s*$", upload, re.M)
+                    and digest.removeprefix("sha256:") in upload
+                    and fetch.startswith("actions/download-artifact@") and digest.removeprefix("sha256:") in fetch
+                    and re.search(r"Z   name: firmware-images\s*$", fetch, re.M)
+                    and re.search(r"Z   path: uploaded\s*$", fetch, re.M)
+                    and commands(describe) == DESCRIBE.strip().splitlines()):
+                return describe
+    raise AssertionError("the log does not show: upload of images/, download into uploaded, description of uploaded/*")
+
+
+def commands(step):
+    """The script of a step as the log shows it, without comments."""
+    shown = step.split("##[endgroup]")[0].split("shell:")[0].splitlines()[1:]  # the first line is only the title
+    lines = [re.sub(r"^\S+Z ", "", line).rstrip() for line in shown]
+    title = step.splitlines()[0].strip()
+    need(title.startswith("#") or title in lines, f"a step begins with something its script does not show: {title}")
+    return [line for line in lines if line and not line.startswith("#")]
+
+
+def check_image(log, name):
     """A merged image for address 0: boot loader, partition table, app; it ends before the files."""
-    need(name in artifact.namelist(), f"{name} is not in the artifact: {artifact.namelist()}")
-    image = artifact.read(name)
-    need(image[:1] == b"\xe9", f"{name} has no boot loader at address 0")
-    parts = []
-    for at in range(0x8000, 0x8C00, 32):
-        if image[at:at + 2] != b"\xaa\x50":
+    line = rf"^\S+Z {{}} {re.escape(name)} {{}}\s*$"
+    sizes = set(re.findall(line.format("image", r"(\d+)"), log, re.M))
+    need(len(sizes) == 1, f"the log does not state the size of {name} once: {sorted(sizes)}")
+    dumps = set(re.findall(line.format("bytes", r"(\d+) ([0-9a-f]+)"), log, re.M))
+    data = {int(at): bytes.fromhex(text) for at, text in dumps}
+    need(len(data) == len(dumps), f"the log states the bytes of {name} twice")
+    need(data.get(0, b"")[:1] == b"\xe9", f"{name} has no boot loader at address 0")
+    table, parts = data.get(0x8000, b""), []
+    need(len(table) == 0xC00, f"the log shows {len(table)} bytes of the partition table, not 3072")
+    for at in range(0, len(table), 32):
+        if table[at:at + 2] != b"\xaa\x50":
             break
-        parts.append((image[at + 2], image[at + 12:at + 28].rstrip(b"\0").decode(),
-                      int.from_bytes(image[at + 4:at + 8], "little"), int.from_bytes(image[at + 8:at + 12], "little")))
+        parts.append((table[at + 2], table[at + 12:at + 28].rstrip(b"\0").decode(),
+                      int.from_bytes(table[at + 4:at + 8], "little"), int.from_bytes(table[at + 8:at + 12], "little")))
     apps = [p for p in parts if p[0] == 0]
     stores = [p for p in parts if p[0] == 1 and p[1] == "files"]
     need(len(apps) == 1 and len(stores) == 1, f"partitions of {name}: {parts}")
-    need(image[apps[0][2]] == 0xE9, f"{name} has no app in its partition")
+    need(data.get(apps[0][2], b"")[:1] == b"\xe9", f"{name} has no app in its partition")
     need(stores[0][3] >= 6 * 1024 * 1024, f"the partition 'files' has {stores[0][3]} bytes, not 6 MB")
     need(stores[0][2] + stores[0][3] <= 8 * 1024 * 1024, "the partitions do not fit the flash of 8 MB")
-    need(len(image) <= stores[0][2], f"{name} reaches into the files: flashing would destroy them")
+    size = int(sizes.pop())
+    need(apps[0][2] + 100_000 < size <= stores[0][2], f"{name} has {size} bytes: too few, or into the files")
 
 
 # --- running ---------------------------------------------------------------------------------------------------------
