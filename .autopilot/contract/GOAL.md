@@ -19,6 +19,8 @@ Finished when: the recordings written by this code on a computer with a fake rad
 
 ## Stations
 - A station shows up as a USB disk too. The user copies the same `plan.csv` as on the receiver and `station.txt` with the number 1 to 4. A new site needs only a new `plan.csv`, no new code.
+- `station.txt` holds only the number; spaces and line ends around it do not matter.
+- A station goes on sending while a cable is connected and while files are saved: it may hang on a power bank or a computer for charging. When `plan.csv` or `station.txt` has changed, it starts anew with them.
 - After power-up the green LED blinks as many times as the station's number; with missing or wrong files it blinks fast.
 
 ## Buttons of the receiver (D1 up, D2 middle, D3 down)
@@ -48,11 +50,14 @@ Finished when: the recordings written by this code on a computer with a fake rad
 ## Folder `firmware/`
 `transmitter` (one code for 4 stations), `receiver`, `common` (radio settings, messages, shared code), `bringup` (trial programs), `tests`, `README.md`.
 
+## No devices yet
+The user has no boards yet (2026-12-24). No stage waits for a trial on a board. The trials are collected and stay marked as untried; when boards are there, the USB disk with Windows comes first.
+
 ## Order wanted by the user
 First what can be checked on a computer with a fake radio: files, plan and route, map and live position, buttons and menu, power cut. At the end short trial programs for the first start: radio alone, screen alone, buttons alone, USB disk alone.
 
 ## Sizes to cope with
-- A plan of 40,000 nodes with 1000 frames per direction loads and can be walked through; route up to 999 checkpoints; map up to 10,000 cells and 10,000 particles; the shortest period is 206 ms.
+- A plan of 40,000 nodes with 1000 frames per direction loads and can be walked through; route up to 999 checkpoints; map up to 10,000 cells and 10,000 particles; the shortest period is 207 ms.
 - The flash holds about 6.4 MB of files: a scan of about 3500 nodes with 5 frames per direction, or 45 h of walks with the default radio settings (3 h at the shortest period). Larger recordings do not fit, and the receiver says so: before a scan it shows whether the rest of the plan fits, before a walk how many hours fit. It warns, and the person decides.
 - When the flash runs full: a measurement that does not fit whole is not started, and a walk is ended by the receiver with a regular `end` row. A reserve is kept so that this always works. Nothing recorded before is lost, and the screen says what to do.
 

@@ -62,10 +62,25 @@ Commands (Linux; run in the repository root):
 ## Stations
 - **No master.** Every station listens when it does not send, and takes cycle and counter from any station of the same site it hears. So any station may be switched off and on.
 - **Which cycle wins:** the higher counter; with equal counters the lower station number. So groups that meet become one, and drift is corrected by the lowest station heard.
-- **Start:** a station listens for one period plus a random part of one, then begins at counter 0 if it heard nobody. Two that started together may send at the same moment and never hear each other: during its first 32 cycles a station therefore leaves out its turn at random, one in 4, and listens, until it has heard all three others.
+- **Start:** a station listens for one period plus a random part of one, then begins at counter 0 if it heard nobody. Two that started together may send at the same moment and never hear each other: until a station has heard all three others it leaves out its turn at random during its first 32 cycles, one in 4, and listens. It does so later too, as long as it has heard nobody at all within the last 32 cycles (four stations switched on in the same moment needed up to 1400 cycles without that).
 - A station never sends earlier than one period after its last frame, also when it changes its cycle (duty cycle).
 - **LED (green, GPIO48):** steadily lit while the disk is visible and something is not saved yet, blinking the number when all is well, blinking fast when files are missing or wrong or could not be saved.
 - Each station's turn lies at a fixed place in the cycle, in `common`, used by stations and receiver alike.
+- **Place of the turns:** the frame of station s ends (2s - 1) / 8 of the period after the cycle begins (station 2 at 4122 ms: 1545.75 ms, the example of the document). So the ends of frames are always a quarter of a period apart, 51.75 ms at the shortest period, 207 ms.
+- **Someone is missing:** as long as a station has not heard all three others within the last 32 cycles, it leaves out one turn in 32 at random and listens. Two pairs that meet half a cycle apart would otherwise send at the same moments and never notice each other. Costs 3 % of the frames, only while a station is missing.
+- **Accepted deviations from the document,** which asks for exactly one frame per station and cycle: turns are left out only while a station is missing, as above; and "never earlier than one period" is meant with 1/1000 of the period as tolerance: a station with a slow clock could not follow otherwise. On average nobody sends more often than the station that is followed.
+- Which of two groups is ahead is up to the code (their cycles may be half a period apart), as long as they become one. Counters are compared as plain numbers: 2^32 cycles last 28 years.
+- Frames of another site or with a wrong checksum change nothing.
+- USB never stops a station from sending. After a take-over that changed `plan.csv` or `station.txt` it starts anew like after power-up.
+
+## Tasks and the flash (shape for stage 4, kept to from stage 1 on)
+- One storage task does everything with the flash (`Store`, `DiskSession`, serial protocol have no locks). The radio has its own task of higher priority, with an interrupt in internal memory that notes the time, and a queue of frames to the logic. Between two flash operations the radio task gets its turn.
+- The logic of stations and scan never waits and never reads a clock: it gets events with their time and is asked when it wants to be called next.
+- `Writer::write` reaches the flash as well as `commit`: rows are collected in memory, then written and committed at a chosen moment.
+- Beside one appended file one replacement at a time is allowed (skip marks during a scan). Internal files are written by a way of their own; names from outside that begin with a dot stay refused.
+
+## Plan
+- The receiver refuses what the program never writes: CR LF, a byte order mark, a frequency outside 863 to 870 MHz, a power outside -9 to 22 dBm after rounding down, a period in which four turns do not fit (a frame lasts longer than a quarter of the period), more than 40,000 nodes.
 
 ## Interface
 Host tools, used from the repository root on Linux with the Python of `.venv`.
@@ -92,6 +107,32 @@ Host tools, used from the repository root on Linux with the Python of `.venv`.
 
 `fwhost usb-events FLASH` feeds the shared code with raw USB events, for the tests.
 
+### Stage 1
+**`fwhost plan FLASH NAME [NODE...]`** prints `site 32a93ba7`, `name example`, `nodes 6`, `frames 2`, `period 4122`, `radio 868100000 7 125000 13 10 off` (frequency, SF, bandwidth, power in whole dBm as given to the chip, payload, low data rate optimisation `on` or `off`), then `node 4 20.0 10.0` for every NODE. A refused plan: exit code 1.
+
+**`fwhost station FLASH`** reads `station.txt` and `plan.csv`: `station 3`, then the lines of `plan`. Missing or wrong: exit code 1.
+
+**`fwhost stations PLAN [--seed N] [--ppm A,B,C,D] [--battery MV]`** plays the four stations with the real station code and a fake radio. PLAN is a file on the computer. `--seed` chooses all random numbers, `--ppm` how much too fast each clock runs, `--battery` the voltage (default 3700). Reads lines `US EVENT`, US in whole microseconds in rising order: `on N`, `off N`, `apart 1,2` (these hear only each other, the others too), `together`, `foreign HEX` and `damaged HEX` (at this moment every station that is not sending has received this frame, the second with a wrong checksum), `end`. A station hears a frame only when it listens during the whole frame and no other audible one overlaps it. Prints `US N HEX` for every frame: when it ended, the station, all its bytes. Limits, in periods: a station alone sends its first frame 1 to 10 after it was switched on; stations switched on one after the other are in step 30 after the last one and all send in every cycle 35 later; one that comes back to three others sends within 5, and 11 after its return all send in every cycle; after `together`, or when all are switched on at once, everything is in order within 600. Three stations without the fourth send in at least 90 % of the cycles, and each of them leaves out a turn now and then. In step means: cycles begin within 2 ms plus 1/10,000 of the period.
+
+**`fwhost [--cut N] [--count] scan FLASH NAME [--ppm P] [--erase MS] [--program MS]`** is the receiver from power-up on, with the plan NAME chosen for a scan. `--ppm`: how much too fast its clock runs. `--erase`, `--program`: how long the chip stands still for one flash operation (default 0). Reads lines `US EVENT`, US in rising order from 0 (power-up):
+
+- `frame HEX RSSI SNR`: a frame was completely received at that moment, with the raw numbers of the chip (`RssiPkt` 0 to 255, `SnrPkt` -128 to 127); `damaged HEX RSSI SNR`: the same with a wrong checksum. While the chip stands still only the time of the frame is noted; when a second frame ends before the first one was fetched, the first one is lost.
+- `start`: the person begins the measurement shown. `skip direction`, `skip node`: skips the direction or the node shown, also while it is measured. `repeat N D`: shows this measurement, breaking off a running one; `start` begins it. `finish`: the scan is left. `off`: the power goes (exit code 3). A flash operation that is under way then is not done at all, and none happens afterwards; `--cut` is for operations done in part.
+
+Events after `finish` are ignored. Prints `US WORD...` for what the person sees, US in the time of the events (not the receiver's own clock, which `--ppm` changes), at the moment it is shown:
+
+- `fits K of M` once after power-up, the first line: M measurements are left, neither complete nor skipped; K of them fit into the flash for sure, and at least 0.6 times as many as really fit, minus 3. The largest plan with a full flash of recordings is ready within 20 s on the computer.
+- `next N D`: to be measured now; after power-up, after every `done`, `skip` and `repeat` (also of the measurement that was just running), and only when marks and rows before it are safe in the flash.
+- `waiting N D` after `start`; `begin N D` when the first cycle begins (the row of the start is safe then); `again N D` when the measurement begins anew by itself (then `begin` once more); `done N D` when all its rows are safe. Limits: `begin` comes within 5 ms of the border of a cycle (60 ms when the flash is slow) and is the next cycle after the start was stored: at most 3.2 periods after `start` (with 45 ms per erase at 207 ms, or 400 ms per erase at 4122 ms), 2.1 when nobody is heard; `done` at most 100 ms after the last cycle when the flash costs no time.
+- `finished` when nothing is left, then one line `skipped N D` for every skipped measurement without a complete one, in the order of the plan. `repeat` still works, and after it all this is shown again.
+- `full`: the measurement does not fit whole and is not started; also when a measurement that would have to begin again no longer fits (it is broken off), and when a mark of `skip` has no room. The measurement shown stays the same, no `next` follows. When not even the header of a new recording fits, power-up works, with `fits 0 of M`. `refused`: the event makes no sense now, e.g. `start` during a measurement or when the scan is finished.
+- `closed` after `finish`. At the end of stdin the program ends like after `finish`, without printing it.
+
+An unusable plan: exit code 1. When the site has no recording yet, the new one is created at power-up, before `next`. New recordings are called `scan-001.csv` and so on, one above the highest number there is. Recordings are taken in the order of their numbers, files with other names before them, by name. A recording with CR LF or a byte order mark (changed by an editor on the computer) is no recording for the receiver, as the document says, though the program reads it.
+
+The log of GitHub Actions shows a compile line for every `firmware/common/*.cpp`, `Compiling .pio/build/ENV/.../NAME.cpp.o`, in at least one environment.
+
+### Images
 **GitHub Actions:** `.github/workflows/firmware.yml` runs on every push: `pytest firmware/tests` (its closing line `N passed in ...` stands in the log), then the images. `firmware/platformio.ini` pins the platform by its release address; every line of `lib_deps` ends with `#` and a commit (40 digits) or a version tag. `firmware/partitions.csv` has one app partition and the data partition `files`. The artifact `firmware-images` holds one merged image per environment, to be flashed at address 0, here `usb-disk.bin`. It holds boot loader, partition table and app and ends before the partition `files`, so flashing keeps the files. The storage of the artifacts cannot be reached from the cloud container, so the log tells what was uploaded (both the upload and the download print the digest of the artifact, no other step comes between, the script of the describing step is fixed, see below, and the word `uploaded` appears nowhere else in the workflow): right after `actions/upload-artifact` (with `path: images/`) the job fetches the artifact `firmware-images` with `actions/download-artifact` into the fresh folder `uploaded`, and the next step, "Describe the images", prints facts about each file in `uploaded/`: `image NAME SIZE`, and `bytes NAME OFFSET HEX` for 16 bytes at 0, 3072 at 32768 (the partition table) and 16 at 65536 (the app).
 
 ```
