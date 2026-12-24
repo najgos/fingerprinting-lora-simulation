@@ -6,15 +6,15 @@ Push: yes
 Conversation language: Polish
 Phase: loop
 Stage: 0 / 5, contract 5 approved (1 to 4 belong to the earlier project)
-Iteration: 0 / 12
+Iteration: 1 / 12
 No progress: 0 / 2
 Passing: E0.K1, E0.K2
-Running: none
+Running: builder, iteration 1, task storage (E0.K3)
 Lock: cse_01YBX8EeGLkXehdB18gRbnXh, since 2026-12-24 15:58
 Waiting for: none
 
 ## Now
-Stage 0 approved by the user, compiling in this container too. Next: iteration 1, task 1.
+Iteration 1: task storage (E0.K3). Builder started; next: check, review, commit.
 - No branch but this one may be pushed. Agents are agreed to by the user. Slow commands: run independent ones at the same time.
 
 ## Tasks
