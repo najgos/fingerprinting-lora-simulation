@@ -1,13 +1,17 @@
 // fwhost: the code of the firmware on a simulated flash. See "Interface" in .autopilot/DECISIONS.md.
+#include <algorithm>
 #include <cerrno>
 #include <cstdio>
 #include <cstdlib>
+#include <fstream>
 #include <iostream>
+#include <iterator>
 #include <string>
 #include <vector>
 
 #include "littlefs_files.h"
 #include "store.h"
+#include "usb_disk.h"
 
 namespace {
 
@@ -23,10 +27,12 @@ int finish(Status status, Store& store, const std::string& name) {
         case Status::not_found: return refuse("there is no file " + name);
         case Status::bad_name: return refuse("a file cannot have this name");  // not repeated: it may hold line ends
         case Status::no_space: {
-            uint32_t bytes = 0;
-            store.free_bytes(bytes);
-            return refuse("not enough space for " + name + ", " + std::to_string(bytes) + " bytes are free");
+            int32_t blocks = 0;
+            store.free_blocks(blocks);
+            const std::string bytes = std::to_string(std::max<int32_t>(blocks, 0) * BLOCK_BYTES);
+            return refuse("not enough space for " + name + ", " + bytes + " bytes are free");
         }
+        case Status::damaged_disk: return refuse("the disk is damaged, nothing was taken over");
         case Status::failed: break;
     }
     return refuse("the flash could not be read or written");
@@ -74,6 +80,29 @@ Status append(Store& store, const std::string& name) {
     return status;
 }
 
+int disk_export(Store& store, uint32_t flash_size, const std::string& path) {
+    std::vector<uint8_t> image(flash_size + DISK_EXTRA_BYTES);
+    const Status status = make_disk(store, image.data(), image.size());
+    if (status == Status::no_space) return refuse("the files do not fit on the disk");
+    if (status != Status::ok) return finish(status, store, "");
+    std::ofstream file(path, std::ios::binary);
+    file.write(reinterpret_cast<const char*>(image.data()), image.size());
+    file.close();
+    return file ? 0 : refuse("the file of the disk cannot be written");
+}
+
+int disk_import(Store& store, const std::string& path, bool deletions) {
+    std::ifstream file(path, std::ios::binary);
+    if (!file) return refuse("the file of the disk cannot be read");
+    const std::vector<uint8_t> image(std::istreambuf_iterator<char>(file), {});
+    std::vector<std::string> kept;
+    const Status status = take_over(store, image.data(), image.size(), deletions, kept);
+    if (status != Status::ok) return finish(status, store, "the changes on the disk");
+    for (const std::string& name : kept) std::cout << "kept " << name << "\n";
+    std::cout << "Saved\n";
+    return 0;
+}
+
 bool parse_number(const std::string& text, uint32_t& number) {
     if (text.empty() || text.size() > 9 || text.find_first_not_of("0123456789") != std::string::npos) return false;
     number = std::stoul(text);
@@ -90,16 +119,30 @@ int format(SimulatedFlash& flash, const std::string& size_text) {
     return LittlefsFiles(flash).format() == Status::ok ? 0 : refuse("the flash could not be formatted");
 }
 
-int run_on_files(const std::string& command, SimulatedFlash& flash, const std::string& name) {
+int run_on_files(SimulatedFlash& flash, const std::vector<std::string>& args) {
     if (!flash.load()) return refuse("the file of the flash cannot be read");
     LittlefsFiles files(flash);
     if (flash.size() % BLOCK_BYTES != 0 || files.mount() != Status::ok) return refuse("this flash is not formatted");
     Store store(files);
-    const Status status = command == "list"  ? list(store)
-                          : command == "get" ? get(store, name)
-                          : command == "put" ? put(store, name)
-                                             : append(store, name);
-    return finish(status, store, name);
+    const std::string& command = args[0];
+    if (command == "list") return finish(list(store), store, "");
+    const std::string& name = args[2];
+    if (command == "get") return finish(get(store, name), store, name);
+    if (command == "put") return finish(put(store, name), store, name);
+    if (command == "append") return finish(append(store, name), store, name);
+    if (command == "disk-export") return disk_export(store, flash.size(), name);
+    return disk_import(store, name, args[3] == "--eject");
+}
+
+// Whether the command exists and has the right number of arguments.
+bool is_complete(const std::vector<std::string>& args) {
+    if (args.empty()) return false;
+    if (args[0] == "list") return args.size() == 2;
+    if (args[0] == "disk-import") return args.size() == 4 && (args[3] == "--eject" || args[3] == "--unplug");
+    for (const char* command : {"format", "put", "get", "append", "disk-export"}) {
+        if (args[0] == command) return args.size() == 3;
+    }
+    return false;
 }
 
 }  // namespace
@@ -119,15 +162,13 @@ int main(int count, char** values) {
         }
         args.erase(args.begin(), args.begin() + used);
     }
-    const std::string command = args.empty() ? "" : args[0];
-    const bool takes_two = command == "format" || command == "put" || command == "get" || command == "append";
-    if (args.size() != (takes_two ? 3 : 2) || (!takes_two && command != "list")) {
-        return refuse("usage: fwhost [--cut N] [--count] format FLASH SIZE | list FLASH | (put|get|append) FLASH NAME");
+    if (!is_complete(args)) {
+        return refuse("usage: fwhost [--cut N] [--count] format FLASH SIZE | list FLASH | (put|get|append) FLASH NAME"
+                      " | disk-export FLASH IMAGE | disk-import FLASH IMAGE (--eject|--unplug)");
     }
 
     SimulatedFlash flash(args[1], cut_at);
-    const std::string last = takes_two ? args[2] : "";
-    int code = command == "format" ? format(flash, last) : run_on_files(command, flash, last);
+    int code = args[0] == "format" ? format(flash, args[2]) : run_on_files(flash, args);
     if (flash.operations() > 0 && !flash.save()) code = refuse("the file of the flash cannot be written");
     if (show_operations) std::cerr << "operations " << flash.operations() << "\n";
     std::cout.flush();

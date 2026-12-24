@@ -1,8 +1,14 @@
-// The files of a device: recordings, plan, routes and map. Names are compared without regard to case (A to Z), as
-// Windows does. Names that begin with a dot are internal: they are never shown and cannot be used from outside.
+// The files of a device: recordings, plan, routes and map. Names are compared without regard to case, with the table of
+// FatFs, so that two files never have the same name on the USB disk. Names that begin with a dot are internal: they are
+// never shown and cannot be used from outside.
 #pragma once
 
 #include "file_system.h"
+
+class Store;
+
+bool is_possible_name(const std::string& name);  // of a file of the user: Windows must be able to show it
+bool same_name(const std::string& a, const std::string& b);
 
 // Writes one file. After an error nothing more is written, and every further call returns that error.
 class Writer {
@@ -19,9 +25,9 @@ public:
 
 private:
     friend class Store;
-    Writer(FileSystem& files, std::unique_ptr<OpenFile> file, std::string replaces);
+    Writer(Store& store, std::unique_ptr<OpenFile> file, std::string replaces);
 
-    FileSystem& files_;
+    Store& store_;
     std::unique_ptr<OpenFile> file_;
     std::string replaces_;  // the file whose place the temporary one takes, empty when appending
     Status status_ = Status::ok;
@@ -29,7 +35,7 @@ private:
 
 class Store {
 public:
-    explicit Store(FileSystem& files) : files_(files) {}
+    explicit Store(FileSystem& files);  // cleans up after a power cut; an error shows in the next call
 
     Status list(std::vector<FileInfo>& found);
     Status open(const std::string& name, std::unique_ptr<OpenFile>& file);
@@ -38,12 +44,28 @@ public:
     Status append(const std::string& name, std::unique_ptr<Writer>& writer);
     Status replace(const std::string& name, std::unique_ptr<Writer>& writer);
 
-    // Space for new files. A file takes whole blocks, and a little more than its size.
-    Status free_bytes(uint32_t& bytes);
+    Status rename(const std::string& from, const std::string& to);  // replaces an existing `to` at once
+    Status remove(const std::string& name);
+
+    // Whether the file is a recording, by its name or its first line. Only the user may delete one, and nothing from
+    // outside may change it.
+    Status is_recording(const std::string& name, bool& answer);
+
+    // Blocks for new files, below 0 when a part of the reserve is used. A file takes a little more than its size.
+    Status free_blocks(int32_t& blocks);
 
 private:
+    friend class Writer;
     Status find(const std::string& name, std::string& stored);
-    Status prepare_writing(const std::string& name, std::string& stored);
+    Status find_or_new(const std::string& name, std::string& stored);
+    Status check_reserve();
+    Status move(const std::string& from, const std::string& to);
+    bool has_name(const std::string& name) const;
+    void add_name(const std::string& name);
+    void remove_name(const std::string& name);
 
     FileSystem& files_;
+    // The names in the flash without the internal ones: listing the folder for every file would be slow.
+    std::vector<std::string> names_;
+    bool names_known_ = false;
 };

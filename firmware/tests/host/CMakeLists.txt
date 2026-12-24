@@ -14,11 +14,21 @@ add_library(littlefs STATIC ${DEPS}/littlefs/lfs.c ${DEPS}/littlefs/lfs_util.c)
 target_include_directories(littlefs SYSTEM PUBLIC ${DEPS}/littlefs)
 target_compile_definitions(littlefs PRIVATE LFS_NO_DEBUG LFS_NO_WARN LFS_NO_ERROR)  # they would print on stdout
 
+set(FATFS ${DEPS}/esp-idf/components/fatfs)
+add_library(fatfs STATIC
+    ${FATFS}/src/ff.c
+    ${FATFS}/src/ffunicode.c
+    ${FATFS}/diskio/diskio.c
+    ${FATFS}/port/linux/ffsystem.c)
+target_include_directories(fatfs SYSTEM PUBLIC ${FATFS}/src ${FATFS}/diskio esp-idf)
+
 add_executable(fwhost
     main.cpp
     littlefs_files.cpp
     simulated_flash.cpp
-    ${FIRMWARE}/common/store.cpp)
+    ${FIRMWARE}/common/fat_volume.cpp
+    ${FIRMWARE}/common/store.cpp
+    ${FIRMWARE}/common/usb_disk.cpp)
 target_include_directories(fwhost PRIVATE ${FIRMWARE}/common)
 target_compile_options(fwhost PRIVATE -Wall -Wextra)
-target_link_libraries(fwhost PRIVATE littlefs)
+target_link_libraries(fwhost PRIVATE littlefs fatfs)

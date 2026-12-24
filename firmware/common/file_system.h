@@ -7,7 +7,7 @@
 #include <string>
 #include <vector>
 
-enum class Status { ok, not_found, no_space, bad_name, failed };
+enum class Status { ok, not_found, no_space, bad_name, damaged_disk, failed };
 
 enum class OpenMode { read, append, create };  // append creates a missing file, create empties an existing one
 
@@ -26,6 +26,7 @@ public:
 };
 
 // Files in one folder, with their exact names. A power cut leaves each operation done or not done, never half done.
+// An open file cannot be renamed, replaced or removed: close it first.
 class FileSystem {
 public:
     virtual ~FileSystem() = default;

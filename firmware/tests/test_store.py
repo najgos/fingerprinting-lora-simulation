@@ -75,12 +75,29 @@ def test_a_file_that_does_not_fit_changes_nothing(host):
     content = {"map.bin": b"m" * 50_000, "scan-001.csv": b"s" * 30_000}
     for name, data in content.items():
         host.ok("put", name, data=data)
-    # 32 blocks, 2 of them for the folder, 13 and 8 for the files (50,000 and 30,000 bytes): 9 are left
-    message = r"error: not enough space for \S+, 36864 bytes are free\n"
+    # 32 blocks, 2 of them for the folder, 13 and 8 for the files (50,000 and 30,000 bytes), 4 in reserve: 5 are left
+    message = r"error: not enough space for \S+, 20480 bytes are free\n"
     assert re.fullmatch(message, host.refused("put", "plan.csv", data=b"p" * 60_000))
     assert re.fullmatch(message, host.refused("put", "map.bin", data=b"p" * 40_000)), "the old one stays until the end"
     assert host.files() == content
-    host.ok("put", "plan.csv", data=b"p" * 30_000)
+    host.ok("put", "plan.csv", data=b"p" * 20_000)
+
+
+def test_a_flash_full_of_small_files_refuses_the_next_one(host):
+    """Files up to 512 bytes lie in the blocks of the folder. If it cannot grow, writing on would stop littlefs."""
+    content = {}
+    for i in range(300):
+        name, data = f"file {i:03}.csv", b"%03d" % i * 100
+        r = host.run("put", name, data=data)
+        if r.returncode != 0:
+            assert r.returncode == 1, r.stderr
+            break
+        content[name] = data
+    assert len(content) > 50
+    for name in ("a.bin", "file 010x.bin", "z.bin"):
+        for size in (0, 100, 511, 512, 513, 4000):
+            assert host.refused("put", name, data=b"x" * size).startswith("error: not enough space"), (size, name)
+    assert host.files() == content
 
 
 def test_a_full_flash_keeps_every_synchronized_line(host):
@@ -139,6 +156,22 @@ def test_what_a_cut_leaves_over_is_hidden_and_its_space_comes_back(host):
         host.ok("put", "map.bin", data=new)  # fits only when nothing is left over: 30 blocks, 13 for each file
         assert host.files() == {"map.bin": new}
     assert old in contents
+
+
+def test_a_cut_hides_no_other_file(host):
+    """With many files the folder has several parts, and a new file moves from one to another."""
+    content = {f"file {i:03}.csv": b"%d" % i for i in range(150)}
+    for name, data in content.items():
+        host.ok("put", name, data=data)
+    start = host.flash.read_bytes()
+    for name in ("z.bin", "file 075.csv"):
+        host.flash.write_bytes(start)
+        for cut in range(1, host.operations("put", name, data=b"new") + 1):
+            host.flash.write_bytes(start)
+            assert host.run("put", name, options=["--cut", cut], data=b"new").returncode == 3
+            names = [line.split(" ", 1)[1] for line in host.ok("list").decode().splitlines()]
+            assert set(content) - set(names) == set(), f"cut {cut}"
+            assert host.ok("get", "file 000.csv") == b"0"
 
 
 def test_many_power_cuts_in_a_row(host):

@@ -6,10 +6,15 @@
 - plan | the drawings: the divider 330+330 ohm takes 5.6 mA all the time (told to the user, with a remedy)
 - plan | only real devices can show: does Windows accept the disk, does pulling the cable and sleeping of the computer work as decided, the time of one live update on the chip, the radio range. For the user to check.
 - plan | the artifacts of GitHub Actions can be downloaded only when signed in to GitHub, and expire after 90 days at most
-- stage 0, iteration 1 | names: case is ignored for A to Z only; `Ż.csv` and `ż.csv` are one name on a FAT disk, to be solved in the disk task
 - stage 0, iteration 1 | about 6 flash operations per synchronized row (measured, 512 other files): matters for the timing of syncs in stage 1
-- stage 0, review 1 | an open file can be renamed, replaced and removed on the host but not on the board: state the rule in file_system.h and let LittlefsFiles refuse it (disk task)
-- stage 0, review 1 | `find()` lists the whole folder with sizes: 35 MB of reads for one find with 503 files on the board; the disk task lists once and opens by stored name
 - stage 0, review 1 | "about 6 operations per row" is not exact on the board: esp_littlefs also stores a modification time with each sync
 - stage 0, review 1 | confirm the littlefs version and settings inside the prebuilt core libraries when the trial image is built
 - stage 0, review 1 | simulated_flash ignores an attempt to raise a bit from 0 to 1; a counter or abort would show such a mistake directly
+- stage 0, iteration 2 | `append` checks the reserve of 4 blocks only for a new file, not for each row: stage 1 must stop a recording before the reserve is used up
+- stage 0, review 2 | a recording renamed and edited in one session is lost in a power cut (cuts 1 to 8): deletions come first; copy first and delete recordings last when the space allows
+- stage 0, review 2 | edit scan-001, delete scan-002, rename 001 to 002, eject: 001 is gone in both versions; delete no missing recording while another one is reported as `kept`
+- stage 0, review 2 | one lost cluster after an eject refuses the whole disk, new files too; taking over without deletions would be as safe
+- stage 0, review 2 | one impossible name (byte 0x7F) refuses the whole disk as damaged
+- stage 0, review 2 | a new file with a name over 255 bytes in UTF-8 arrives under its short name, without a message
+- stage 0, review 2 | `files_.rename(TEMPORARY, TEMPORARY)` in store.cpp has no effect on the host: say why the board needs it, or drop it
+- stage 0, review 2 | for the user's instructions: a half-copied new recording must be deleted before it is copied again; a quick format and eject deletes all recordings

@@ -8,18 +8,19 @@ Phase: loop
 Stage: 0 / 5, contract 5 approved (1 to 4 belong to the earlier project)
 Iteration: 2 / 12
 No progress: 0 / 2
-Passing: E0.K1, E0.K2, E0.K3
-Running: builder, iteration 2, task USB disk (E0.K4)
+Passing: E0.K1, E0.K2, E0.K3, E0.K4
+Running: none
 Lock: cse_01YBX8EeGLkXehdB18gRbnXh, since 2026-12-24 15:58
 Waiting for: none
 
 ## Now
-Iteration 1 done (storage, review OK). Next: iteration 2, task USB disk (E0.K4).
+Iteration 2 done (USB disk, review FIX with 1 blocking). Next: iteration 3, the BLOCKING task and the minor findings about recordings.
 - No branch but this one may be pushed. Agents are agreed to by the user. Slow commands: run independent ones at the same time.
 
 ## Tasks
 - [x] storage: setup.sh, build_host.py, littlefs on a simulated flash with power cuts, fwhost format/list/put/get/append (E0.K3)
-- [ ] USB disk: FAT image from the files, taking over changes (E0.K4)
+- [x] USB disk: FAT image from the files, taking over changes (E0.K4)
+- [ ] BLOCKING (review 2): a recording moved into a folder on the disk is deleted from the flash after an eject, and the device answers "Saved". Flash with scan-001.csv, walk-001.csv, plan.csv; disk-export; mmd ::/garden; mmove ::/scan-001.csv ::/walk-001.csv ::/garden; disk-import --eject prints only `Saved`, the flash holds only plan.csv. Expected: a recording whose content is still in a file in any folder of the disk stays and is reported as `kept`. With a test. (usb_disk.cpp add_missing, fat_volume.cpp check_folder)
 - [ ] disk session: when the disk appears, saves and goes (E0.K5)
 - [ ] serial fallback: protocol, fwhost serial, serial_files.py (E0.K6)
 - [ ] trial image usb-disk for the board: platformio.ini, partitions.csv, firmware.yml, short firmware/README.md with flashing and trial steps, licences (E0.K7); also compile here

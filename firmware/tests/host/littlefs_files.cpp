@@ -15,9 +15,11 @@ SimulatedFlash& flash_of(const lfs_config* config) {
 
 class LittlefsFile : public OpenFile {
 public:
-    explicit LittlefsFile(lfs_t& lfs) : lfs_(lfs) {}
+    LittlefsFile(lfs_t& lfs, std::multiset<std::string>& all_open) : lfs_(lfs), all_open_(all_open) {}
     ~LittlefsFile() override {
-        if (open_) lfs_file_close(&lfs_, &file_);
+        if (!open_) return;
+        lfs_file_close(&lfs_, &file_);
+        all_open_.erase(all_open_.find(name_));
     }
     LittlefsFile(const LittlefsFile&) = delete;
     LittlefsFile& operator=(const LittlefsFile&) = delete;
@@ -25,6 +27,7 @@ public:
     Status open(const std::string& name, int flags) {
         const int result = lfs_file_open(&lfs_, &file_, name.c_str(), flags);
         open_ = result == 0;
+        if (open_) name_ = *all_open_.insert(name);
         return status_of(result);
     }
     int32_t read(void* data, uint32_t size) override { return lfs_file_read(&lfs_, &file_, data, size); }
@@ -35,6 +38,8 @@ public:
 
 private:
     lfs_t& lfs_;
+    std::multiset<std::string>& all_open_;
+    std::string name_;
     lfs_file_t file_{};
     bool open_ = false;
 };
@@ -97,17 +102,20 @@ Status LittlefsFiles::open(const std::string& name, OpenMode mode, std::unique_p
     const int flags = mode == OpenMode::read     ? LFS_O_RDONLY
                       : mode == OpenMode::append ? LFS_O_WRONLY | LFS_O_CREAT | LFS_O_APPEND
                                                  : LFS_O_WRONLY | LFS_O_CREAT | LFS_O_TRUNC;
-    auto opened = std::make_unique<LittlefsFile>(lfs_);
+    auto opened = std::make_unique<LittlefsFile>(lfs_, open_);
     const Status status = opened->open(name, flags);
     if (status == Status::ok) file = std::move(opened);
     return status;
 }
 
+// The board refuses to rename, replace and remove open files (EBUSY of esp_littlefs), littlefs itself does not.
 Status LittlefsFiles::rename(const std::string& from, const std::string& to) {
+    if (open_.count(from) + open_.count(to) > 0) return Status::failed;
     return status_of(lfs_rename(&lfs_, from.c_str(), to.c_str()));
 }
 
 Status LittlefsFiles::remove(const std::string& name) {
+    if (open_.count(name) > 0) return Status::failed;
     return status_of(lfs_remove(&lfs_, name.c_str()));
 }
 

@@ -1,6 +1,8 @@
 // littlefs on the simulated flash, with the version and the settings of the Arduino core.
 #pragma once
 
+#include <set>
+
 #include "file_system.h"
 #include "lfs.h"
 #include "simulated_flash.h"
@@ -24,5 +26,6 @@ public:
 private:
     lfs_config config_{};
     lfs_t lfs_{};
+    std::multiset<std::string> open_;  // the names of the open files
     bool mounted_ = false;
 };

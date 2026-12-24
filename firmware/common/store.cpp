@@ -1,67 +1,73 @@
 #include "store.h"
 
+#include <algorithm>
+#include <cstring>
 #include <utility>
+
+#include "ff.h"
 
 namespace {
 
-const std::string TEMPORARY = ".new";  // a file being replaced; left over after a power cut, removed by the next writer
+const std::string TEMPORARY = ".new";  // a file being replaced, left over after a power cut
 constexpr size_t LONGEST_NAME = 255;   // of littlefs, in bytes
+
+// So many blocks must be free before a new name is written: littlefs may need them to enlarge the folder. If it finds
+// none, its next write stops the program with a failed assertion (littlefs 2.11.3, `pcache->block == LFS_BLOCK_NULL`).
+constexpr uint32_t RESERVED_BLOCKS = 4;
 
 bool is_internal(const std::string& name) {
     return name[0] == '.';
 }
 
-// Whether the text is UTF-8: no byte out of place, no character written longer than needed, no surrogates.
-bool is_utf8(const std::string& text) {
+// Reads the character that begins at `at` and moves `at` behind it. False when this is not UTF-8: a byte out of place,
+// a character written longer than needed, a surrogate.
+bool next_character(const std::string& text, size_t& at, uint32_t& character) {
     constexpr uint32_t SMALLEST[] = {0, 0x80, 0x800, 0x10000};  // the smallest character with so many bytes to follow
-    for (size_t i = 0; i < text.size();) {
-        const uint8_t first = text[i++];
-        int following = 0;
-        if (first >= 0x80) {
-            following = first >> 5 == 0x06 ? 1 : first >> 4 == 0x0E ? 2 : 3;
-            if (following == 3 && first >> 3 != 0x1E) return false;
-        }
-        uint32_t character = following == 0 ? first : first & (0x3F >> following);
-        for (int k = 0; k < following; k++, i++) {
-            if (i >= text.size() || (text[i] & 0xC0) != 0x80) return false;
-            character = character << 6 | (text[i] & 0x3F);
-        }
-        if (character < SMALLEST[following] || character > 0x10FFFF || (character >= 0xD800 && character < 0xE000)) {
-            return false;
-        }
+    const uint8_t first = text[at++];
+    int following = 0;
+    if (first >= 0x80) {
+        following = first >> 5 == 0x06 ? 1 : first >> 4 == 0x0E ? 2 : 3;
+        if (following == 3 && first >> 3 != 0x1E) return false;
     }
-    return true;
-}
-
-// Whether a file of the user may have this name: Windows must be able to show it on the USB disk.
-bool is_possible(const std::string& name) {
-    if (name.empty() || name.size() > LONGEST_NAME || is_internal(name)) return false;
-    if (name.back() == '.' || name.back() == ' ') return false;
-    for (const char c : name) {
-        const uint8_t code = c;
-        if (code < 0x20 || code == 0x7F || std::string("\"*/:<>?\\|").find(c) != std::string::npos) return false;
+    character = following == 0 ? first : first & (0x3F >> following);
+    for (int k = 0; k < following; k++, at++) {
+        if (at >= text.size() || (text[at] & 0xC0) != 0x80) return false;
+        character = character << 6 | (text[at] & 0x3F);
     }
-    return is_utf8(name);
-}
-
-bool same_name(const std::string& a, const std::string& b) {
-    if (a.size() != b.size()) return false;
-    auto lower = [](char c) { return c >= 'A' && c <= 'Z' ? static_cast<char>(c + 'a' - 'A') : c; };
-    for (size_t i = 0; i < a.size(); i++) {
-        if (lower(a[i]) != lower(b[i])) return false;
-    }
-    return true;
+    return character >= SMALLEST[following] && character <= 0x10FFFF && (character < 0xD800 || character >= 0xE000);
 }
 
 }  // namespace
 
-Writer::Writer(FileSystem& files, std::unique_ptr<OpenFile> file, std::string replaces)
-    : files_(files), file_(std::move(file)), replaces_(std::move(replaces)) {}
+bool is_possible_name(const std::string& name) {
+    if (name.empty() || name.size() > LONGEST_NAME || is_internal(name)) return false;
+    if (name.back() == '.' || name.back() == ' ') return false;
+    for (size_t at = 0; at < name.size();) {
+        uint32_t character;
+        if (!next_character(name, at, character) || character < 0x20 || character == 0x7F) return false;
+        if (character == 0xFFFF) return false;  // it fills up the entries of a FAT disk
+        if (character < 0x80 && std::strchr("\"*/:<>?\\|", character) != nullptr) return false;
+    }
+    return true;
+}
+
+bool same_name(const std::string& a, const std::string& b) {
+    size_t i = 0, k = 0;
+    while (i < a.size() && k < b.size()) {
+        uint32_t of_a, of_b;
+        if (!next_character(a, i, of_a) || !next_character(b, k, of_b)) return a == b;
+        if (ff_wtoupper(of_a) != ff_wtoupper(of_b)) return false;
+    }
+    return i == a.size() && k == b.size();
+}
+
+Writer::Writer(Store& store, std::unique_ptr<OpenFile> file, std::string replaces)
+    : store_(store), file_(std::move(file)), replaces_(std::move(replaces)) {}
 
 Writer::~Writer() {
     if (!replaces_.empty() && file_) {
         file_.reset();
-        files_.remove(TEMPORARY);
+        store_.files_.remove(TEMPORARY);
     }
 }
 
@@ -74,10 +80,17 @@ Status Writer::commit() {
     if (status_ == Status::ok) status_ = file_ ? file_->sync() : Status::failed;
     if (status_ == Status::ok && !replaces_.empty()) {
         file_.reset();
-        status_ = files_.rename(TEMPORARY, replaces_);
-        if (status_ != Status::ok) files_.remove(TEMPORARY);
+        status_ = store_.move(TEMPORARY, replaces_);
+        if (status_ != Status::ok) store_.files_.remove(TEMPORARY);
     }
     return status_;
+}
+
+Store::Store(FileSystem& files) : files_(files) {
+    // When the power fails while a file is renamed, littlefs 2.11.3 hides another file until the first writing call,
+    // and only then finishes the renaming. This call finds nothing to do, but makes littlefs finish.
+    files_.rename(TEMPORARY, TEMPORARY);
+    files_.remove(TEMPORARY);
 }
 
 Status Store::list(std::vector<FileInfo>& found) {
@@ -99,55 +112,114 @@ Status Store::open(const std::string& name, std::unique_ptr<OpenFile>& file) {
 Status Store::append(const std::string& name, std::unique_ptr<Writer>& writer) {
     std::string stored;
     std::unique_ptr<OpenFile> file;
-    Status status = prepare_writing(name, stored);
+    Status status = find_or_new(name, stored);
+    if (status == Status::ok && !has_name(stored)) status = check_reserve();
     if (status == Status::ok) status = files_.open(stored, OpenMode::append, file);
-    if (status == Status::ok) writer.reset(new Writer(files_, std::move(file), ""));
+    if (status == Status::ok) {
+        add_name(stored);
+        writer.reset(new Writer(*this, std::move(file), ""));
+    }
     return status;
 }
 
 Status Store::replace(const std::string& name, std::unique_ptr<Writer>& writer) {
     std::string stored;
     std::unique_ptr<OpenFile> file;
-    Status status = prepare_writing(name, stored);
+    Status status = find_or_new(name, stored);
+    if (status == Status::ok) status = check_reserve();
     if (status == Status::ok) status = files_.open(TEMPORARY, OpenMode::create, file);
-    if (status == Status::ok) writer.reset(new Writer(files_, std::move(file), stored));
+    if (status == Status::ok) writer.reset(new Writer(*this, std::move(file), stored));
     return status;
 }
 
-Status Store::free_bytes(uint32_t& bytes) {
-    std::vector<FileInfo> all;
-    uint32_t blocks = 0;
-    Status status = files_.free_blocks(blocks);
-    if (status == Status::ok) status = files_.list(all);
-    for (const FileInfo& file : all) {
-        if (file.name == TEMPORARY) blocks += file.size / BLOCK_BYTES;  // the next writer removes it first
-    }
-    bytes = blocks * BLOCK_BYTES;
+Status Store::rename(const std::string& from, const std::string& to) {
+    std::string stored, target;
+    Status status = find(from, stored);
+    if (status == Status::ok) status = find_or_new(to, target);
+    return status == Status::ok ? move(stored, target) : status;
+}
+
+Status Store::remove(const std::string& name) {
+    std::string stored;
+    Status status = find(name, stored);
+    if (status == Status::ok) status = files_.remove(stored);
+    if (status == Status::ok) remove_name(stored);
+    return status;
+}
+
+Status Store::is_recording(const std::string& name, bool& answer) {
+    std::string start(5, ' '), end(4, ' ');
+    if (name.size() >= 9) start = name.substr(0, 5), end = name.substr(name.size() - 4);
+    answer = (same_name(start, "scan-") || same_name(start, "walk-")) && same_name(end, ".csv");
+    if (answer) return Status::ok;
+
+    std::unique_ptr<OpenFile> file;
+    const Status status = open(name, file);
+    if (status != Status::ok) return status;
+    char line[14];
+    const int32_t size = file->read(line, sizeof line);
+    answer = size == sizeof line &&
+             (std::memcmp(line, "#lorasim-scan,", size) == 0 || std::memcmp(line, "#lorasim-walk,", size) == 0);
+    return size < 0 ? Status::failed : Status::ok;
+}
+
+Status Store::free_blocks(int32_t& blocks) {
+    uint32_t free = 0;
+    const Status status = files_.free_blocks(free);
+    blocks = static_cast<int32_t>(free) - static_cast<int32_t>(RESERVED_BLOCKS);
     return status;
 }
 
 // The spelling under which the file is stored.
 Status Store::find(const std::string& name, std::string& stored) {
-    if (!is_possible(name)) return Status::bad_name;
-    std::vector<FileInfo> all;
-    const Status status = files_.list(all);
-    if (status != Status::ok) return status;
-    for (const FileInfo& file : all) {
-        if (same_name(file.name, name)) {
-            stored = file.name;
-            return Status::ok;
-        }
+    if (!is_possible_name(name)) return Status::bad_name;
+    if (!names_known_) {
+        std::vector<FileInfo> all;
+        const Status status = list(all);
+        if (status != Status::ok) return status;
+        names_.clear();
+        for (FileInfo& file : all) names_.push_back(std::move(file.name));
+        names_known_ = true;
     }
-    return Status::not_found;
+    const auto found = std::find_if(names_.begin(), names_.end(), [&](const auto& n) { return same_name(n, name); });
+    if (found == names_.end()) return Status::not_found;
+    stored = *found;
+    return Status::ok;
 }
 
-// Finds the spelling to write to, the given one for a new file, and removes what a power cut has left over.
-Status Store::prepare_writing(const std::string& name, std::string& stored) {
-    Status status = find(name, stored);
-    if (status == Status::not_found) {
-        stored = name;
-        status = Status::ok;
+// The spelling to write to: the given one for a new file.
+Status Store::find_or_new(const std::string& name, std::string& stored) {
+    const Status status = find(name, stored);
+    if (status != Status::not_found) return status;
+    stored = name;
+    return Status::ok;
+}
+
+Status Store::check_reserve() {
+    uint32_t blocks = 0;
+    const Status status = files_.free_blocks(blocks);
+    return status == Status::ok && blocks < RESERVED_BLOCKS ? Status::no_space : status;
+}
+
+// Renames with exact names.
+Status Store::move(const std::string& from, const std::string& to) {
+    Status status = check_reserve();
+    if (status == Status::ok) status = files_.rename(from, to);
+    if (status == Status::ok) {
+        remove_name(from);
+        add_name(to);
     }
-    if (status == Status::ok) status = files_.remove(TEMPORARY);
-    return status == Status::not_found ? Status::ok : status;
+    return status;
+}
+
+bool Store::has_name(const std::string& name) const {
+    return std::find(names_.begin(), names_.end(), name) != names_.end();
+}
+
+void Store::add_name(const std::string& name) {
+    if (!has_name(name)) names_.push_back(name);
+}
+
+void Store::remove_name(const std::string& name) {
+    names_.erase(std::remove(names_.begin(), names_.end(), name), names_.end());
 }
