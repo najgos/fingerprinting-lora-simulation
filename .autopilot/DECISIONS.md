@@ -89,4 +89,17 @@ Host tools, used from the repository root on Linux with the Python of `.venv`.
 
 `fwhost usb-events FLASH` feeds the shared code with raw USB events, for the tests.
 
-**GitHub Actions:** `.github/workflows/firmware.yml` runs on every push: `pytest firmware/tests` (its closing line `N passed in ...` stands in the log), then the images. `firmware/platformio.ini` pins the platform by its release address; every line of `lib_deps` ends with `#` and a commit (40 digits) or a version tag. `firmware/partitions.csv` has one app partition and the data partition `files`. The artifact `firmware-images` holds one merged image per environment, to be flashed at address 0, here `usb-disk.bin`. It holds boot loader, partition table and app and ends before the partition `files`, so flashing keeps the files. The storage of the artifacts cannot be reached from the cloud container, so the log tells what was uploaded (both the upload and the download print the digest of the artifact, no other step comes between, and the describing step begins with the loop `for image in uploaded/*; do`): right after `actions/upload-artifact` (with `path: images/`) the job fetches the artifact `firmware-images` with `actions/download-artifact` into the fresh folder `uploaded`, and the next step, "Describe the images", prints facts about each file in `uploaded/`: `image NAME SIZE`, and `bytes NAME OFFSET HEX` for 16 bytes at 0, 3072 at 32768 (the partition table) and 16 at 65536 (the app).
+**GitHub Actions:** `.github/workflows/firmware.yml` runs on every push: `pytest firmware/tests` (its closing line `N passed in ...` stands in the log), then the images. `firmware/platformio.ini` pins the platform by its release address; every line of `lib_deps` ends with `#` and a commit (40 digits) or a version tag. `firmware/partitions.csv` has one app partition and the data partition `files`. The artifact `firmware-images` holds one merged image per environment, to be flashed at address 0, here `usb-disk.bin`. It holds boot loader, partition table and app and ends before the partition `files`, so flashing keeps the files. The storage of the artifacts cannot be reached from the cloud container, so the log tells what was uploaded (both the upload and the download print the digest of the artifact, no other step comes between, the script of the describing step is fixed, see below, and the word `uploaded` appears nowhere else in the workflow): right after `actions/upload-artifact` (with `path: images/`) the job fetches the artifact `firmware-images` with `actions/download-artifact` into the fresh folder `uploaded`, and the next step, "Describe the images", prints facts about each file in `uploaded/`: `image NAME SIZE`, and `bytes NAME OFFSET HEX` for 16 bytes at 0, 3072 at 32768 (the partition table) and 16 at 65536 (the app).
+
+```
+set -o pipefail
+for image in uploaded/*; do
+  name=$(basename "$image")
+  size=$(stat -c %s "$image")
+  echo "image $name $size"
+  for part in 0:16 32768:3072 65536:16; do
+    hex=$(od -An -v -tx1 -j "${part%:*}" -N "${part#*:}" "$image" | tr -d ' \n')
+    echo "bytes $name ${part%:*} $hex"
+  done
+done
+```

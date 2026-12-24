@@ -6,15 +6,15 @@ Push: yes
 Conversation language: Polish
 Phase: loop
 Stage: 0 / 5, contract 5 approved (1 to 4 belong to the earlier project)
-Iteration: 8 / 12
+Iteration: 9 / 12
 No progress: 0 / 2
 Passing: E0.K1, E0.K2, E0.K3, E0.K4, E0.K5, E0.K6
-Running: none
+Running: builder, iteration 9, cleanup
 Lock: cse_01YBX8EeGLkXehdB18gRbnXh, since 2026-12-24 15:58
 Waiting for: none
 
 ## Now
-Iteration 8 done (BLOCKING of review 7 fixed; the workflow describes the downloaded artifact). Next: the technical repair of E0.K7 in verify.py (draft in the scratchpad, facts/verify.py; findings of check review 2 repaired): try it on the real run of this commit, check review 3, contract --number 5. Then iteration 9: cleanup.
+Iteration 9: cleanup. In parallel OPEN with the user: the repair of E0.K7 in verify.py (draft in the scratchpad, facts/verify.py, passes on the real run 51659335497) had 3 check reviews; the finding of the third (the whole describing step must be compared, `uploaded` nowhere else) is repaired and tried by the manager on the reviewer's cases, not reviewed again. The user decides: accept it, or one more round. Then contract --number 5 and the review of the stage.
 - No branch but this one may be pushed. Agents are agreed to by the user. Slow commands: run independent ones at the same time.
 
 ## Tasks
