@@ -69,6 +69,7 @@ private:
     uint32_t new_page() override { return ++last_page_; }
     void show_now() override;
     void tell(const Message& message) override;
+    void drop_disk_messages() override;
 
     void forget_before(int64_t time);
     void update();
@@ -94,6 +95,7 @@ private:
     void choose_files();
     void go_on_with(uint8_t kind);
     void open_files(FileKind kind);
+    std::vector<std::string> lines_of(FileKind kind) const;
     void choose_file(uint32_t line);
     bool take(FileKind kind, const std::string& name);
     void open_activity();
@@ -102,7 +104,7 @@ private:
     std::string activity_title() const;
 
     View view() const;
-    View message_view(const std::string& title, const std::vector<Text>& texts, uint32_t number) const;
+    View message_view(const Message& message, uint32_t number) const;
     View battery_view() const;
     View page_view() const;
     bool shows_battery() const;

@@ -7,6 +7,7 @@
 #include <sstream>
 
 #include "fat_volume.h"
+#include "shot.h"
 #include "site_commands.h"
 #include "text.h"
 #include "usb_disk.h"
@@ -79,6 +80,10 @@ bool carry_out(const DiskChange& change, uint8_t* image, uint32_t size) {
 }  // namespace
 
 bool HandPlayer::read_option(const std::string& name, const std::string& value) {
+    if (name == "--shots") {
+        shots_ = value;
+        return !value.empty();
+    }
     return calculation_.read_option(name, value) || (name == "--seed" && read_number(value, seed_));
 }
 
@@ -133,8 +138,18 @@ void HandPlayer::change_disk(int64_t now, const std::string& command) {
     receiver_->happened(UsbEvent::written, now);
 }
 
-void HandPlayer::answer(int64_t time) {
-    std::cout << time << " look " << shown_ << std::endl;
+std::string HandPlayer::shot_name(const std::string& event) {
+    const std::string shot = "shot ";
+    const bool is_shot = event.rfind(shot, 0) == 0 && event.find('/') == std::string::npos;
+    return is_shot ? event.substr(shot.size()) : "";
+}
+
+void HandPlayer::answer(int64_t time, const std::string& question) {
+    if (question == "look") {
+        std::cout << time << " look " << shown_ << std::endl;
+    } else if (shots_.empty() || !take_shot(screen_, shots_ + "/" + shot_name(question))) {
+        stop("the picture cannot be written: " + question);
+    }
 }
 
 int64_t HandPlayer::show(const Screen& screen) {
@@ -142,5 +157,6 @@ int64_t HandPlayer::show(const Screen& screen) {
     std::string text = text_form(screen);
     if (text != shown_) std::cout << now_ << " screen " << text << "\n";
     shown_ = std::move(text);
+    screen_ = screen;
     return own_time();
 }

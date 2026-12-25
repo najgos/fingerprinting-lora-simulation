@@ -8,13 +8,13 @@ Phase: loop
 Stage: 3 / 5, contract 8 approved by the user on 2026-12-25
 Iteration: 3 / 12
 No progress: 0 / 2
-Passing: all of E0; all of E1; all of E2; E3.K1 to K5, K7, K8
-Running: builder, iteration 3
+Passing: all of E0; all of E1; all of E2; all of E3
+Running: none
 Lock: cse_01YBX8EeGLkXehdB18gRbnXh, since 2026-12-25 18:19
 Waiting for: none
 
 ## Now
-Iteration 2 is done (review: two BLOCKING tasks). Iteration 3: both of them first, then the pictures. Check with `--stage 3` (`--only` for the slow E1.K3, K4, K6, K7, E2.K1, K3, K7 when their code is touched), then the reviewer.
+Iteration 3 is done (review OK). Iteration 4: small repairs, then the cleanup. Check with `--stage 3` (`--only` for the slow E1.K3, K4, K6, K7, E2.K1, K3, K7 when their code is touched), then the reviewer; then close the stage (old-data/stage-3 with a corrected map in use).
 - At the end of the stage show the user the pictures of all screens made by the finished code.
 - The look for the builder of the pictures: scratchpad sketch/receiver-screens-draft-3.png.
 - The user has no devices yet: trials on a board are postponed, not a condition for going on (NOTES.md).
@@ -27,11 +27,12 @@ Iteration 2 is done (review: two BLOCKING tasks). Iteration 3: both of them firs
 - [x] the receiver as a program without board: main menu, choosing files, information, messages; `fwhost receiver` (E3.K1, K2)
 - [x] scan by hand (E3.K3)
 - [x] refresh walk and walk by hand (E3.K4)
-- [ ] BLOCKING: after a disk has gone, the message of an EARLIER disk that was never confirmed is shown (`SAVED`) although this copy was not saved, and the other way round (usb_disk_by_hand.cpp:106 `show_result`). Connect, copy, eject, no `ok`, connect, copy 200,000 bytes on a 128 kB flash, eject: must say `NOT SAVED` at once
-- [ ] BLOCKING: names of one list can still look the same (screen.cpp:75 `shown_names`): garden-2025-plan-north.csv, garden-2026-plan-north.csv, garden-2025-plan-south.csv, garden-2026-plan-south.csv; also plán.csv, plàn.csv, `plän.csv 1`
+- [x] BLOCKING: after a disk has gone, the message of an EARLIER disk that was never confirmed is shown (`SAVED`) although this copy was not saved, and the other way round (usb_disk_by_hand.cpp:106 `show_result`). Connect, copy, eject, no `ok`, connect, copy 200,000 bytes on a 128 kB flash, eject: must say `NOT SAVED` at once
+- [x] BLOCKING: names of one list can still look the same (screen.cpp:75 `shown_names`): garden-2025-plan-north.csv, garden-2026-plan-north.csv, garden-2025-plan-south.csv, garden-2026-plan-south.csv; also plán.csv, plàn.csv, `plän.csv 1`
 - [x] USB disk, batteries, full and broken flash (E3.K5)
-- [ ] the pictures with Adafruit GFX (E3.K6)
+- [x] the pictures with Adafruit GFX (E3.K6)
 - [x] power cuts over a whole day and old flashes (E3.K7, K8)
+- [ ] small repairs from the notes of the reviews 1 to 3 of this stage
 - [ ] cleanup
 
 ## What failed

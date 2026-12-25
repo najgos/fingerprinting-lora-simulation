@@ -2,6 +2,7 @@
 
 #include <algorithm>
 #include <cstdio>
+#include <set>
 
 namespace {
 
@@ -36,9 +37,9 @@ std::string tenths(int32_t millimetres) {
 
 }  // namespace
 
-void Screen::add_place(const Point& place) {
-    add("x " + tenths(place.x));
-    add_beside("y " + tenths(place.y));
+void Screen::add_place(const Point& place, Tone tone, Column column) {
+    texts.push_back({"x " + tenths(place.x), tone, Form::normal, false, column});
+    texts.push_back({"y " + tenths(place.y), tone, Form::normal, column == Column::whole, column});
 }
 
 void Screen::add_long(const std::string& text, Tone tone) {
@@ -72,27 +73,43 @@ std::string shown_name(const std::string& name) {
     return shortened(printable(name), LONGEST_NAME, NAME_END);
 }
 
-std::vector<std::string> shown_names(const std::vector<std::string>& names) {
-    std::vector<std::string> shown;
-    for (const std::string& name : names) shown.push_back(shown_name(name));
-    const auto is_double = [&](size_t i) { return std::count(shown.begin(), shown.end(), shown[i]) > 1; };
-    // Behind the dots comes the part from where they begin to differ, as far as there is room for it.
-    std::vector<std::string> cut = shown;
-    for (size_t i = 0; i < names.size(); i++) {
-        if (!is_double(i)) continue;
-        const std::string text = printable(names[i]);
-        size_t same = text.size();
-        for (size_t j = 0; j < names.size(); j++) {
-            if (j != i && shown[j] == shown[i]) same = std::min(same, common_start(text, printable(names[j])));
+std::vector<std::string> shown_names(const std::vector<std::string>& names, const std::vector<std::string>& others) {
+    std::vector<std::string> lines, texts;
+    for (const std::string& name : names) {
+        texts.push_back(printable(name));
+        lines.push_back(shown_name(name));
+    }
+    // Which lines still have to change. A name that stands there whole does not, unless it looks like one of `others`.
+    const auto doubles = [&] {
+        std::vector<bool> result;
+        for (size_t i = 0; i < names.size(); i++) {
+            const bool is_other = std::count(others.begin(), others.end(), lines[i]) > 0;
+            const bool is_like_another = std::count(lines.begin(), lines.end(), lines[i]) > 1;
+            result.push_back(is_other || (is_like_another && lines[i] != names[i]));
         }
-        cut[i] = shortened(text, LONGEST_NAME, std::clamp(text.size() - same, NAME_END, LONGEST_END));
-    }
-    shown = std::move(cut);
-    std::vector<std::string> numbered = shown;
+        return result;
+    };
+    // First, behind the dots comes the part from where they begin to differ, as far as there is room for it.
+    const std::vector<std::string> before = lines;
+    std::vector<bool> is_double = doubles();
     for (size_t i = 0; i < names.size(); i++) {
-        if (!is_double(i)) continue;
-        const std::string number = " " + std::to_string(std::count(shown.begin(), shown.begin() + i, shown[i]) + 1);
-        numbered[i] = shortened(printable(names[i]), LONGEST_NAME - number.size(), NAME_END) + number;
+        if (!is_double[i]) continue;
+        size_t same = texts[i].size();
+        for (size_t j = 0; j < names.size(); j++) {
+            if (j != i && before[j] == before[i]) same = std::min(same, common_start(texts[i], texts[j]));
+        }
+        lines[i] = shortened(texts[i], LONGEST_NAME, std::clamp(texts[i].size() - same, NAME_END, LONGEST_END));
     }
-    return numbered;
+    // What is still double gets the first number with which it looks like no line at all.
+    std::set<std::string> taken(lines.begin(), lines.end());
+    taken.insert(others.begin(), others.end());
+    is_double = doubles();
+    for (size_t i = 0; i < names.size(); i++) {
+        for (uint32_t number = 1; is_double[i]; number++) {
+            const std::string end = " " + std::to_string(number);
+            lines[i] = shortened(texts[i], LONGEST_NAME - end.size(), NAME_END) + end;
+            is_double[i] = !taken.insert(lines[i]).second;
+        }
+    }
+    return lines;
 }

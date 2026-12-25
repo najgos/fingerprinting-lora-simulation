@@ -55,7 +55,8 @@ private:
 
     void show_before(View& view) const;
     void show_walk(View& view) const;
-    void show_place(Screen& screen) const;
+    void show_position(Screen& screen) const;
+    Point place_of(uint32_t checkpoint) const;
     void show_finish(View& view) const;
 
     const WalkFiles& files_;

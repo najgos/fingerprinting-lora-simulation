@@ -38,7 +38,7 @@ protected:
 
     // A question gets its answer also while the chip stands still.
     virtual bool is_question(const std::string&) const { return false; }
-    virtual void answer(int64_t) {}
+    virtual void answer(int64_t, const std::string&) {}
 
     // Up to the last event and what is due then. With `to_the_end` also what comes later by itself. After the last
     // event of a live player the power goes off.

@@ -105,7 +105,7 @@ void ReceiverPlayer::before(FlashOperation operation) {
         if (event.word == "off") flash_.power_off();
         if (event.word == POWER_OFF) switch_off();
         if (is_question(event.word) && !event.is_done) {
-            answer(event.time);
+            answer(event.time, event.word);
             event.is_done = true;
         }
         if (event.time <= now_ || !is_frame(event.word)) continue;
@@ -141,7 +141,7 @@ void ReceiverPlayer::happens(const Event& event) {
     if (event.word == "off") flash_.power_off();
     if (event.word == "break") return flash_.break_down();
     if (event.is_done) return;
-    if (is_question(event.word)) return answer(event.time);
+    if (is_question(event.word)) return answer(event.time, event.word);
     const int64_t time = clock_.shown_at(event.time);
     if (!is_frame(event.word)) press(time, event.word);
     else received(time, event.bytes, event.word == "frame", event.signal);

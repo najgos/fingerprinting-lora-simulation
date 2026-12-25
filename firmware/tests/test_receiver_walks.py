@@ -71,12 +71,12 @@ def test_the_screens_of_a_walk(walk):
     x, y = (float(part) for part in rows(walk, kind="live")[0].split(",")[3:5])
     assert waiting == "WALK|3.90V|WAITING|for the stations|1 -60|2 -60|3 silent|4 silent|-|-|menu"
     assert begun == f"WALK|3.90V|0:00|next 1|of 3|no position yet|{HEARD}|-|CHECKPOINT 1|menu"
-    assert position.startswith("WALK|3.90V|0:06|next 1|of 3|x ") and position.endswith(
-        f"|heard 4|{HEARD}|-|CHECKPOINT 1|menu")
-    shown = [float(text[2:]) for text in position.split("|")[5:7]]
+    assert position.startswith("WALK|3.90V|0:06|next 1|of 3|heard 4|x ") and position.endswith(
+        f"|{HEARD}|-|CHECKPOINT 1|menu")
+    shown = [float(text[2:]) for text in position.split("|")[6:8]]
     assert shown == [pytest.approx(x, abs=0.0501), pytest.approx(y, abs=0.0501)]
-    assert pressed.startswith("WALK|3.90V|0:10|next 2|of 3|x ")
-    assert pressed.endswith(f"|{HEARD}|pressed 1|LEAVING 1 now|CHECKPOINT 2|menu")
+    assert pressed.startswith("WALK|3.90V|0:10|next 2|of 3|heard 4|x ")
+    assert pressed.endswith(f"|pressed 1|{HEARD}|LEAVING 1 now|CHECKPOINT 2|menu")
     assert later.endswith(f"|{HEARD}|LEAVING 1 now|CHECKPOINT 2|menu")
 
 
@@ -84,10 +84,10 @@ def test_without_a_map_the_next_checkpoint_shows(without_map):
     pressed = [e for i in (1, 2, 3) for e in tap(at(i), "middle")]
     shown = looks(without_map, [*REFRESH, *frames(range(9)), *STARTED, *pressed, (at(1) - 1, "look"),
                                 (at(2) - 1, "look"), (at(3, 0.9), "look")])
-    place = "REFRESH|3.90V|{}|next {}|of 3|x {}|y {}|" + HEARD
-    assert shown[0] == place.format("0:02", 1, "0.0", "0.0") + "|-|CHECKPOINT 1|menu"  # just before the press
+    place = "REFRESH|3.90V|{}|next {}|of 3|x {}|y {}|"
+    assert shown[0] == place.format("0:02", 1, "0.0", "0.0") + HEARD + "|-|CHECKPOINT 1|menu"  # just before the press
     assert shown[1].startswith(place.format("0:06", 2, "20.0", "0.0"))
-    assert shown[2] == f"REFRESH|3.90V|0:11|ROUTE FINISHED|{HEARD}|pressed 3|LEAVING 3 now|-|menu"
+    assert shown[2] == f"REFRESH|3.90V|0:11|ROUTE FINISHED|pressed 3|{HEARD}|LEAVING 3 now|-|menu"
 
 
 def test_a_refresh_walk_never_uses_a_map(walk):
@@ -112,11 +112,11 @@ def test_the_menu_of_a_walk(walk):
     assert shown_at(walk, at(2) + S, [*begun, *tap(at(2), "down")]) == menu.format("[Skip checkpoint 1]")
     skipped = [*begun, *tap(at(2), "down", "middle")]
     screen = shown_at(walk, at(2) + S, skipped)
-    assert "|next 2|of 3|" in screen and screen.endswith("|skipped 1|-|CHECKPOINT 2|menu")
+    assert "|next 2|of 3|" in screen and screen.endswith(f"|skipped 1|{HEARD}|-|CHECKPOINT 2|menu")
     undone = [*skipped, *tap(at(3), "middle", "down")]
     assert shown_at(walk, at(3) + S, undone) == menu.format("[Skip checkpoint 3]|Undo press 2")
     screen = shown_at(walk, at(4) + S, [*undone, *tap(at(4), "down", "middle")])
-    assert "|next 1|of 3|" in screen and screen.endswith("|undone 2|-|CHECKPOINT 1|menu")
+    assert "|next 1|of 3|" in screen and screen.endswith(f"|undone 2|{HEARD}|-|CHECKPOINT 1|menu")
 
 
 def test_finishing_is_asked(walk):
@@ -147,7 +147,8 @@ def test_a_walk_without_frames(without_map):
 def test_the_stations_of_another_site(walk):
     foreign = [frame(c, s, site="DEADBEEF") for c in range(6) for s in (1, 2, 3, 4)]
     events = [*WALK, *foreign, *STARTED]
-    assert last(walk, [*events, (at(4), "look")]) == f"WALK|3.90V|OTHER SITE|for the stations|{SILENT}|-|-|menu"
+    assert last(walk, [*events, (at(4), "look")]) == (
+        f"WALK|3.90V|OTHER SITE|stations of another|site are heard|{SILENT}|-|-|menu")
     assert last(walk, [*events, *tap(at(4), "down", "middle", "down")]) == (
         "WALK|3.90V|NOTHING SAVED|the walk had not|begun yet|-|ok|-")
 

@@ -67,6 +67,8 @@ private:
 struct Message {
     std::string title;
     std::vector<Text> texts;
+    bool is_about_disk = false;  // the USB disk: a new disk makes it pointless
+    bool is_centred = true;
 };
 
 Message memory_failed(const std::string& title);  // the flash could not be read or written
@@ -79,6 +81,7 @@ public:
     virtual uint32_t new_page() = 0;           // a number for a page that opens now
     virtual void show_now() = 0;               // instead of later: work with the flash follows, which takes long
     virtual void tell(const Message& message) = 0;  // after those that wait
+    virtual void drop_disk_messages() = 0;     // those that still wait
 };
 
 enum class Exit : uint8_t { none, main_menu, other_files };  // how the person, or an error, has left a scan or walk

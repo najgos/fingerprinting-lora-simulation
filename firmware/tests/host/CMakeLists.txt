@@ -21,6 +21,11 @@ add_library(fatfs STATIC
     ${FATFS}/port/linux/ffsystem.c)
 target_include_directories(fatfs SYSTEM PUBLIC ${FATFS}/src ${FATFS}/diskio esp-idf)
 
+set(GFX ${DEPS}/adafruit-gfx)
+add_library(gfx STATIC ${GFX}/Adafruit_GFX.cpp)
+target_include_directories(gfx SYSTEM PUBLIC ${GFX} arduino)
+target_compile_definitions(gfx PUBLIC ARDUINO=10800)
+
 add_executable(fwhost
     main.cpp
     hand_player.cpp
@@ -28,6 +33,7 @@ add_executable(fwhost
     receiver_player.cpp
     scan_player.cpp
     session_player.cpp
+    shot.cpp
     simulated_flash.cpp
     site_commands.cpp
     station_player.cpp
@@ -45,7 +51,9 @@ add_executable(fwhost
     ${FIRMWARE}/common/radio_settings.cpp
     ${FIRMWARE}/common/random_numbers.cpp
     ${FIRMWARE}/common/receiver/buttons.cpp
+    ${FIRMWARE}/common/receiver/draw.cpp
     ${FIRMWARE}/common/receiver/heard_stations.cpp
+    ${FIRMWARE}/common/receiver/layout.cpp
     ${FIRMWARE}/common/receiver/page.cpp
     ${FIRMWARE}/common/receiver/receiver.cpp
     ${FIRMWARE}/common/receiver/scan_by_hand.cpp
@@ -71,7 +79,7 @@ target_compile_options(fwhost PRIVATE -Wall -Wextra)
 # The chip has no hardware for double.
 set_source_files_properties(${FIRMWARE}/common/live_position.cpp ${FIRMWARE}/common/random_numbers.cpp
     PROPERTIES COMPILE_OPTIONS -Werror=double-promotion)
-target_link_libraries(fwhost PRIVATE littlefs fatfs)
+target_link_libraries(fwhost PRIVATE littlefs fatfs gfx)
 
 # Random use of the store, see test_histories.py.
 add_executable(store_histories

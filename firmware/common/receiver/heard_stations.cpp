@@ -39,7 +39,6 @@ void HeardStations::show(Screen& screen) const {
             text += " " + std::to_string(-((station.rssi + 1) / 2));  // half a dBm goes to the weaker side
             if (*station.battery < WEAK_BATTERY) text += " !";
         }
-        if (number % 2 == 0) screen.add_beside(text, tone, Form::station);
-        else screen.add(text, tone, Form::station);
+        screen.add(text, tone, Form::station);
     }
 }

@@ -14,7 +14,7 @@ from test_scan import at, frames
 from test_walk import ROUTE, rows, site_map
 
 EMPTY = "USB DISK|3.90V|copy your files|then eject the disk|-|-|-"
-SAVED = "USB DISK|3.90V|SAVED|-|-|-"
+SAVED = "USB DISK|3.90V|SAVED|eject, then unplug|-|-|-"
 GONE = "DISK REMOVED|3.90V|SAVED|-|ok|-"
 INTERRUPTED = "|NOT SAVED|the copying was|interrupted, copy|again|"
 
@@ -91,6 +91,18 @@ def test_the_same_message_comes_once(host):
     assert last(host, [*nights, *tap(48 * S, "middle")]).startswith("RECEIVER|")
 
 
+def test_the_message_is_the_result_of_the_disk_that_has_just_gone(host, copy):
+    """Nobody has confirmed the message of the first disk when the second one goes. A weak battery is not forgotten."""
+    full = "DISK REMOVED|3.90V|NOT SAVED|there is not enough|room|-|ok|-"
+    good, too_much = b"g", bytes(200_000)
+    for first, second, message in ((good, too_much, full), (too_much, good, GONE)):
+        events = [(S, "connect"), copy(2 * S, "a.txt", first), (2 * S + 1, "battery 3400"), (2 * S + 2, "battery 3900"),
+                  (3 * S, "eject"), (11 * S, "connect"), copy(12 * S, "b.txt", second), (13 * S, "eject")]
+        assert last(host, events) == message
+        assert last(host, [*events, *tap(15 * S, "middle")]).startswith("BATTERY|")
+        host.ok("format", str(128 * 1024))
+
+
 def test_disk_and_map_share_their_memory(host, copy):
     """A disk before and after a walk with a map: the walk is the one of `fwhost walk`, the second disk is whole."""
     files = {"plan.csv": PLAN, "map.bin": site_map(), "route.csv": ROUTE}
@@ -123,6 +135,16 @@ def test_a_broken_flash(host, copy):
     assert last(host, [*broken, (4 * S, "eject")]) == "DISK REMOVED|3.90V|NOT SAVED|the memory has|failed|-|ok|-"
     no_disk = last(host, [(S, "break"), (2 * S, "connect")])
     assert no_disk == "NO DISK|3.90V|MEMORY FAILED|switch the receiver|off and on again|-|ok|-"
+
+
+def test_kept_files_do_not_look_the_same(host, copy):
+    """Changed recordings with names that are shortened alike."""
+    names = [f"scan-2025-{place}-of-the-garden.csv" for place in ("north", "south")] + ["scan-3.csv", "scan-4.csv"]
+    fill(host, {name: SCAN for name in names})
+    events = [(S, "connect"), *(copy(2 * S + i, name, b"changed") for i, name in enumerate(names)), (3 * S, "eject")]
+    title, _, saved, *kept, _, _, _ = last(host, events).split("|")
+    assert (title, saved, kept[-1]) == ("DISK REMOVED", "SAVED", "and 2 more")
+    assert kept[0] == kept[2] == "kept" and kept[1] != kept[3] and all(len(text) <= 18 for text in kept)
 
 
 def test_a_disk_with_too_much_on_it(host, copy):

@@ -3,6 +3,7 @@
 By "Interface", "Stage 3" in .autopilot/DECISIONS.md. Times are in us from the power-up, the stations those of
 test_scan.py.
 """
+import random
 import re
 
 import pytest
@@ -142,6 +143,17 @@ def shown_as(host, names):
     return [text.strip("[]") for text in last(host, tap(S, "middle")).split("|")[2:-4]]
 
 
+def all_lines(host, names):
+    """Of the list of these plans, also those that it shows only after some steps."""
+    fill(host, {name: PLAN for name in names})
+    events = [*tap(S, "middle"), *tap(2 * S, *["down"] * len(names))]
+    lists = [screen.split("|")[2:-3] for screen in screens(host, events)]
+    lines = lists[0]
+    for shown in lists[1:]:
+        lines += [shown[-1]] if shown[-1].strip("[]") != lines[-1].strip("[]") else []
+    return lines
+
+
 def test_long_names_do_not_look_the_same(host):
     """The end begins where they differ. Other names stay as they were."""
     assert shown_as(host, ["site-north-new-plan.csv", "site-north-old-plan.csv", "the-garden-of-may.plan.csv"]) == [
@@ -152,6 +164,35 @@ def test_names_that_no_cut_tells_apart_are_numbered(host):
     names = ["plán.csv", "plàn.csv", "the-first-measurements-a-in-the-garden.csv",
              "the-first-measurements-b-in-the-garden.csv"]
     assert sorted(shown_as(host, names)) == ["pl?n.csv 1", "pl?n.csv 2", "the-fir...en.csv 1", "the-fir...en.csv 2"]
+
+
+@pytest.mark.parametrize("names", [
+    [f"garden-{year}-plan-{side}.csv" for year in (2025, 2026) for side in ("north", "south")],
+    ["plán.csv", "plàn.csv", "plän.csv 1", "plan.csv 1"],
+    ["plán.csv 1", "plàn.csv 1", "plán.csv", "plàn.csv", "plán.csv 1 1", "plán.csv 2"],
+    # Real names like the shortened and the numbered ones, and like the other lines of the list.
+    ["sit...new-plan.csv", "site-north-new-plan.csv", "site-north-old-plan.csv", "site-nort...an.csv"],
+    ["the-fir...en.csv 1", "the-first-measurements-a-in-the-garden.csv", "the-first-measurements-b-in-the-garden.csv"],
+    ["Back", "Back 1"],
+    [f"{a}{b}{'-' * 20}.csv" for a in "xy" for b in "áàä"],
+])
+def test_no_two_lines_look_the_same(host, names):
+    lines = [line.strip("[]") for line in all_lines(host, names)]
+    assert len(set(lines)) == len(lines) == len(names) + 1, lines
+    assert all(len(line) <= 18 for line in lines)
+    whole = {name for name in names if len(name) <= 18 and name.isascii()}
+    assert whole <= set(lines)  # what the screen can show whole stays as it is
+
+
+@pytest.mark.parametrize("seed", range(10))
+def test_random_names_never_look_the_same(host, seed):
+    rng = random.Random(seed)
+    parts = ["a", "á", "à", "...", " 1", " 2", "north", "south", "garden", ".csv", "Back"]
+    names = {"".join(rng.choices(parts, k=rng.randint(1, 7))).strip(" .") for _ in range(14)}
+    names.discard("")
+    lines = [line.strip("[]") for line in all_lines(host, names)]
+    assert len(set(lines)) == len(lines) == len({name.lower() for name in names}) + 1, lines
+    assert all(len(line) <= 18 for line in lines)
 
 
 def test_a_refused_file_is_named_as_in_the_list(host):

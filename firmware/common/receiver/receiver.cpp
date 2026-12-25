@@ -146,7 +146,7 @@ void Receiver::update() {
     show_now();
 }
 
-// The same message does not wait twice: a computer that falls asleep every night would fill the memory with `SAVED`.
+// The same message does not wait twice: a computer that tries again and again would fill the memory with `NO DISK`.
 void Receiver::tell(const Message& message) {
     const auto is_same = [&](const WaitingMessage& waiting) {
         const std::vector<Text>&a = waiting.message.texts, &b = message.texts;
@@ -155,6 +155,11 @@ void Receiver::tell(const Message& message) {
                           [](const Text& one, const Text& other) { return one.text == other.text; });
     };
     if (std::none_of(messages_.begin(), messages_.end(), is_same)) messages_.push_back({new_page(), message});
+}
+
+void Receiver::drop_disk_messages() {
+    const auto is_about_disk = [](const WaitingMessage& waiting) { return waiting.message.is_about_disk; };
+    messages_.erase(std::remove_if(messages_.begin(), messages_.end(), is_about_disk), messages_.end());
 }
 
 void Receiver::show_now() {
@@ -179,9 +184,11 @@ View Receiver::view() const {
         view = disk_.view();
     } else if (!messages_.empty()) {
         const WaitingMessage& first = messages_.front();
-        view = message_view(first.message.title, first.message.texts, first.number);
+        view = message_view(first.message, first.number);
     } else if (is_reading_ || (has_activity() && !is_activity_ready())) {
         view.screen.title = "READING";
+        view.screen.is_centred = true;
+        view.screen.add("reading the files", Tone::quiet);
         for (const Button button : {Button::up, Button::middle, Button::down}) view.no_button(button);
     } else if (shows_battery()) {
         view = battery_view();
@@ -192,10 +199,11 @@ View Receiver::view() const {
     return view;
 }
 
-View Receiver::message_view(const std::string& title, const std::vector<Text>& texts, uint32_t number) const {
+View Receiver::message_view(const Message& message, uint32_t number) const {
     View view;
-    view.screen.title = title;
-    view.screen.texts = texts;
+    view.screen.title = message.title;
+    view.screen.texts = message.texts;
+    view.screen.is_centred = message.is_centred;
     view.message = number;
     view.no_button(Button::up);
     view.button(Button::middle, "ok", {Action::close, 0, number});
@@ -223,7 +231,7 @@ View Receiver::battery_view() const {
         texts.push_back({name + voltage(weak_[device])});
     }
     texts.push_back({"charge soon", Tone::quiet});
-    return message_view("BATTERY", texts, number);
+    return message_view({"BATTERY", std::move(texts)}, number);
 }
 
 View Receiver::page_view() const {
@@ -418,20 +426,23 @@ void Receiver::open_files(FileKind kind) {
     asked_[index_of(kind)] = true;
     const std::optional<std::string>& latest = latest_[index_of(kind)];
     const std::vector<std::string>& names = files_.of(kind);
-    uint32_t chosen = 0;
-    std::vector<std::string> lines = shown_names(names);
+    uint32_t chosen = latest == "" ? names.size() : 0;  // the line behind the files
     for (uint32_t i = 0; i < names.size(); i++) {
         if (latest == names[i]) chosen = i;
     }
-    if (kind != FileKind::plan) {
-        if (latest == "") chosen = lines.size();
-        lines.push_back(WORDS[index_of(kind)].none);
-    }
-    lines.push_back("Back");
-    list_ = List(std::move(lines), chosen);
+    list_ = List(lines_of(kind), chosen);
     is_reading_ = false;
     page_ = Page::files;
     page_number_ = new_page();
+}
+
+// The files, `no map` or `no route`, and `Back`.
+std::vector<std::string> Receiver::lines_of(FileKind kind) const {
+    std::vector<std::string> others = {"Back"};
+    if (kind != FileKind::plan) others.insert(others.begin(), WORDS[index_of(kind)].none);
+    std::vector<std::string> lines = shown_names(files_.of(kind), others);
+    lines.insert(lines.end(), others.begin(), others.end());
+    return lines;
 }
 
 void Receiver::choose_file(uint32_t line) {
@@ -474,9 +485,11 @@ bool Receiver::take(FileKind kind, const std::string& name) {
     screen.add(WORDS[index_of(kind)].refused, Tone::bad, Form::large);
     const std::vector<std::string>& names = files_.of(kind);
     const auto place = std::find(names.begin(), names.end(), name) - names.begin();
-    screen.add(shown_names(names)[place], Tone::attention);  // as in the list
+    screen.add(lines_of(kind)[place], Tone::attention);
     screen.add_long(problem);
-    tell({activity_title(), std::move(screen.texts)});
+    Message message = {activity_title(), std::move(screen.texts)};
+    message.is_centred = false;  // the reason can be long
+    tell(message);
     if (is_choice(kind)) open_files(kind);
     else open_main_menu();
     return false;

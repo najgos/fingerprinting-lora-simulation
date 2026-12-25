@@ -64,3 +64,7 @@
 - stage 3, review 2 | the check E3.K5 does not try a disk that comes back while the message of the earlier one still waits
 - stage 3, iteration 2 | the same hiccup of GitHub as in stage 1 (runs Firmware of 7ed433ea6 and 96866bcf9, 3 of 56 in all: "Artifact not found for name: firmware-images" 0.3 s after the upload); the next run with the same code passed. For the contract of stage 4: allow a second try of the download in the workflow and in E0.K7
 - stage 3, iteration 3 | for the user: 58 screens drawn by firmware/tests/draw_screens.py; show them at the end of the stage
+- stage 3, review 3 | layout.cpp:306 `place_site`: a map narrower or lower than 0.5 mm divides by zero (a hand-made file only; the program's areas are 1 mm or more)
+- stage 3, review 3 | layout.cpp:217 `place_row`: from x 1000000.0 on the text of x reaches 7 pixels under a short y
+- stage 3, review 3 | screen.cpp `shown_names`: `garden-...th.csv 1` to `4` differ but do not say which file is which; a cut that keeps the telling parts before the number would help
+- stage 3, review 3 | usb_disk_by_hand.cpp:75: the computer sleeps in the middle of a copy and wakes: `NOT SAVED` gives way to `copy your files`, a later eject says `SAVED`, though the first file never arrived: a hint on the screen or a line in the instructions of stage 5

@@ -139,6 +139,8 @@ Everything has a fixed version.
 | [ESP-IDF](https://github.com/espressif/esp-idf) | 5.5.6 (`a45de8ccca1`) | Apache-2.0 |
 | [TinyUSB](https://github.com/hathach/tinyusb) | `ad7c83db8` | MIT |
 | [littlefs](https://github.com/littlefs-project/littlefs), not the copy of the Arduino core | 2.11.3 with [one change](common/littlefs/README.md) | BSD-3-Clause |
+| [Adafruit GFX Library](https://github.com/adafruit/Adafruit-GFX-Library), which draws the screens of the receiver; not part of the image yet | 1.13.0 (`85ce269b2`) | BSD-2-Clause |
+| [Adafruit BusIO](https://github.com/adafruit/Adafruit_BusIO), which Adafruit GFX needs; not part of the image yet | 1.17.4 (`3b8364267`) | MIT |
 | [FatFs](http://elm-chan.org/fsw/ff/) by ChaN, changed by Espressif | R0.15 | its own, like BSD with one clause |
 
 Only used as tools, not part of the image: [PlatformIO Core](https://github.com/platformio/platformio-core) 6.2.0 (Apache-2.0), [esptool](https://github.com/espressif/esptool) 5.6.0 (GPL-2.0-or-later), [pyserial](https://github.com/pyserial/pyserial) 3.5 (BSD-3-Clause).
@@ -147,7 +149,8 @@ Only used as tools, not part of the image: [PlatformIO Core](https://github.com/
 
 `sh firmware/tests/setup.sh` and `.venv/bin/python -m pytest -q firmware/tests` run the tests on Debian or Ubuntu, without a board. `pio run -d firmware` with PlatformIO Core 6.2.0 compiles; the merged image is `firmware/.pio/build/usb-disk/firmware.factory.bin`.
 
-- `common/`: what all programs share; `common/board/` needs the board, the rest also runs in the tests. `common/receiver/` is what the person sees on the receiver and what its buttons do, without the hardware. `common/littlefs/` is littlefs with a change that keeps files from being overwritten: do not replace it without reading its README
+- `common/`: what all programs share; `common/board/` needs the board, the rest also runs in the tests. `common/receiver/` is what the person sees on the receiver and what its buttons do, without the hardware: `layout.*` puts a screen in its place, `draw.*` paints it with Adafruit GFX. `common/littlefs/` is littlefs with a change that keeps files from being overwritten: do not replace it without reading its README
+- `PYTHONPATH=. .venv/bin/python firmware/tests/draw_screens.py --out DIR` draws all kinds of screens of the receiver into `DIR/sheet.png`
 - `bringup/`: the trial program and the serial tool
 - `partitions.csv`: 1.25 MB for the program, 6.7 MB for files. All programs must keep it, so that the files survive a change of the program
 - The disk is announced when the program starts, in the constructor of `UsbDriver`. The class `USBMSC` of the Arduino core must not be used beside it

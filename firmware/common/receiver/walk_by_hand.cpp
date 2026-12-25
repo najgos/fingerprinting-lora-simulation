@@ -22,8 +22,10 @@ std::string time_text(uint32_t seconds) {
     return text;
 }
 
+// Of a map, which may be wider than any other file allows.
 int32_t millimetres(float metres) {
-    return std::lround(metres * 1000);
+    constexpr float LARGEST = LARGEST_METRES;
+    return std::lround(std::clamp(metres, -LARGEST, LARGEST) * 1000);
 }
 
 // A position to 0.1 m, inside the area. `most`: a side of the area.
@@ -191,6 +193,7 @@ View WalkByHand::view() const {
     View view;
     view.screen.title = choice_.is_refresh ? "REFRESH" : "WALK";
     if (walk_.is_ending() || exit_ != Exit::none) {
+        view.screen.is_centred = true;
         view.screen.add(exit_ == Exit::none ? "SAVING" : "PLEASE WAIT", Tone::attention, Form::large);
         for (const Button button : {Button::up, Button::middle, Button::down}) view.no_button(button);
         return view;
@@ -234,49 +237,67 @@ void WalkByHand::show_walk(View& view) const {
     view.button(Button::down, "menu", {Action::open_menu, page_number_});
     if (!has_begun_) {
         const bool is_other_site = is_other_site_ && !clock_.has_heard();
-        screen.add(is_other_site ? "OTHER SITE" : "WAITING", is_other_site ? Tone::bad : Tone::attention, Form::large);
-        screen.add("for the stations", Tone::quiet);
+        screen.is_centred = true;
+        if (is_other_site) {
+            screen.add("OTHER SITE", Tone::bad, Form::large);
+            screen.add_long("stations of another site are heard");
+        } else {
+            screen.add("WAITING", Tone::attention, Form::large);
+            screen.add("for the stations", Tone::quiet);
+        }
         return stations_.show(screen);
     }
     const uint32_t next = walk_.point_of(Walk::Press::next), latest = walk_.point_of(Walk::Press::same);
+    const bool has_picture = files_.map && position_;
+    // The picture is on the left. Without it the place of the next checkpoint is on the right.
+    const Column column = has_picture ? Column::right : Column::left;
     screen.add(time_text(walk_.seconds(now_)), Tone::plain, Form::time);
+    if (files_.route && next == 0) screen.add("ROUTE FINISHED", Tone::good);
     if (next != 0) {
-        screen.add("next " + number(next), Tone::attention, Form::value);
-        screen.add_beside("of " + number(files_.route->points()));
+        screen.add_in(column, "next " + number(next), Tone::attention, Form::value);
+        screen.add_in(Column::right, "of " + number(files_.route->points()), Tone::quiet);
         view.button(Button::middle, "CHECKPOINT " + number(next), {Action::checkpoint, page_number_, next});
-    } else if (files_.route) {
-        screen.add("ROUTE FINISHED", Tone::good);
     }
     if (latest != 0) {
         view.button(Button::up, "LEAVING " + number(latest) + " now", {Action::leaving, page_number_, latest});
     }
-    show_place(screen);
+    if (has_picture) show_position(screen);
+    else if (files_.map) screen.add("no position yet", Tone::quiet);
+    else if (next != 0) screen.add_place(place_of(next), Tone::plain, Column::right);
+    if (note_.empty()) screen.spare_rows = 1;
+    else screen.add(note_, Tone::good);
     stations_.show(screen);
-    if (!note_.empty()) screen.add(note_, Tone::good);
 }
 
-// The position, or without a map the next checkpoint.
-void WalkByHand::show_place(Screen& screen) const {
-    if (!files_.map) {
-        const uint32_t next = walk_.point_of(Walk::Press::next);
-        if (next == 0) return;
-        std::string_view parts[2];
-        Point place{};
-        split(files_.route->place(next), parts);
-        read_metres(parts[0], place.x);  // good, or the route would have been refused
-        read_metres(parts[1], place.y);
-        return screen.add_place(place);
-    }
-    if (!position_) return screen.add("no position yet", Tone::quiet);
+Point WalkByHand::place_of(uint32_t checkpoint) const {
+    std::string_view parts[2];
+    Point place{};
+    split(files_.route->place(checkpoint), parts);
+    read_metres(parts[0], place.x);  // good, or the route would have been refused
+    read_metres(parts[1], place.y);
+    return place;
+}
+
+void WalkByHand::show_position(Screen& screen) const {
     const MapHeader& map = files_.map->header;
     SitePicture picture{{millimetres(map.width), millimetres(map.height)}, {}, {}, 0};
     picture.dot = {rounded(position_->x, picture.area.x), rounded(position_->y, picture.area.y)};
     for (uint8_t s = 0; s < STATIONS; s++) {
         picture.stations[s] = {millimetres(map.stations[s].x), millimetres(map.stations[s].y)};
     }
+    const uint32_t next = walk_.point_of(Walk::Press::next);
+    if (next != 0) {
+        const uint32_t around = SitePicture::CHECKPOINTS_AROUND;
+        const uint32_t first = next > around ? next - around : 1;
+        const uint32_t last = std::min<uint32_t>(next + around, files_.route->points());
+        for (uint32_t i = first; i <= last; i++) picture.checkpoints[i - first] = place_of(i);
+        picture.shown_checkpoints = last - first + 1;
+        picture.next = next - first;
+    }
     screen.picture = picture;
-    screen.add_place(picture.dot);
-    screen.add("heard " + number(position_->number), position_->number == 0 ? Tone::bad : Tone::plain);
+    const uint32_t heard = position_->number;
+    screen.add_in(Column::right, "heard " + number(heard), heard == 0 ? Tone::bad : Tone::plain);
+    screen.add_place(picture.dot, Tone::good);
 }
 
 uint32_t WalkByHand::points_left() const {
@@ -287,6 +308,7 @@ uint32_t WalkByHand::points_left() const {
 
 void WalkByHand::show_finish(View& view) const {
     view.screen.title = "FINISH WALK?";
+    view.screen.is_centred = true;
     view.screen.add(time_text(has_begun_ ? walk_.seconds(now_) : 0), Tone::plain, Form::time);
     if (files_.route) view.screen.add(number(points_left()) + " checkpoints left", Tone::attention);
     view.button(Button::up, "no, go on", {Action::go_on, page_number_});

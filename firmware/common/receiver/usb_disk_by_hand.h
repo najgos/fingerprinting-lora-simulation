@@ -38,6 +38,7 @@ private:
     void saved(const std::vector<std::string>& kept) override;
     void failed(Status status) override;
     void show_result(std::vector<Text> result);
+    void tell(Message message);
 
     DiskDriver& usb_;
     ScreenKeeper& keeper_;

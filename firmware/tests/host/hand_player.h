@@ -20,14 +20,15 @@ public:
     int64_t show(const Screen& screen) override;
 
 private:
+    static std::string shot_name(const std::string& event);  // of `shot NAME`; empty for all others
     bool read_option(const std::string& name, const std::string& value) override;
     bool is_command(const std::string& text) const override;
     void received(int64_t end, const std::vector<uint8_t>& bytes, bool intact, Signal signal) override;
     void press(int64_t now, const std::string& command) override;
     int64_t wake_at() const override;
     void run(int64_t now) override;
-    bool is_question(const std::string& word) const override { return word == "look"; }
-    void answer(int64_t time) override;
+    bool is_question(const std::string& text) const override { return text == "look" || !shot_name(text).empty(); }
+    void answer(int64_t time, const std::string& question) override;
 
     void change_disk(int64_t now, const std::string& command);
 
@@ -37,5 +38,7 @@ private:
     uint8_t* disk_ = nullptr;  // its image
     uint32_t disk_bytes_ = 0;
     std::optional<Receiver> receiver_;  // while it is played
+    std::string shots_;  // the folder for pictures
+    Screen screen_;      // what the person sees, and its text form
     std::string shown_;
 };

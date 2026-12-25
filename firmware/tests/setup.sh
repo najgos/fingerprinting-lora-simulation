@@ -37,4 +37,7 @@ fetch() {
 # from the commit of ESP-IDF the Arduino core 3.3.13 was built from
 fetch esp-idf https://github.com/espressif/esp-idf a45de8ccca14543ede6e6342f1e16931a9c601ac components/fatfs
 
+# Adafruit GFX 1.13.0 (BSD), which draws the screens of the receiver
+fetch adafruit-gfx https://github.com/adafruit/Adafruit-GFX-Library 85ce269b270eb1241e36a22cceec2c5e0905f48c
+
 echo "Everything for the tests is installed."

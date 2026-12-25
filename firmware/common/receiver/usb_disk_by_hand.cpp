@@ -2,7 +2,7 @@
 
 namespace {
 
-constexpr size_t NAMED_KEPT = 3;  // files that were not taken over
+constexpr size_t KEPT_ROWS = 4;  // for the names of files that were not taken over
 
 uint32_t milliseconds(int64_t time) {
     return static_cast<uint32_t>(time / 1000);
@@ -74,6 +74,7 @@ void UsbDiskByHand::making_disk() {
 void UsbDiskByHand::show_disk() {
     state_ = State::there;
     result_.clear();
+    keeper_.drop_disk_messages();  // or, when this disk goes, the result of an earlier one would come first
     usb_.show_disk();
 }
 
@@ -93,10 +94,16 @@ void UsbDiskByHand::saved(const std::vector<std::string>& kept) {
     usb_.saved(kept);
     Screen screen;
     screen.add("SAVED", Tone::good, Form::large);
-    for (size_t i = 0; i < kept.size() && i < NAMED_KEPT; i++) {
-        screen.add_long("kept " + shown_name(kept[i]), Tone::attention);
+    const std::vector<std::string> names = shown_names(kept);
+    size_t named = 0;
+    for (; named < names.size(); named++) {
+        const std::string line = "kept " + names[named];
+        const bool is_long = line.size() > Screen::CHARACTERS;
+        if (screen.texts.size() + (is_long ? 2 : 1) > 1 + KEPT_ROWS) break;
+        if (is_long) screen.add("kept", Tone::attention);
+        screen.add(is_long ? names[named] : line, Tone::attention);
     }
-    if (kept.size() > NAMED_KEPT) screen.add("and " + std::to_string(kept.size() - NAMED_KEPT) + " more");
+    if (named < names.size()) screen.add("and " + std::to_string(names.size() - named) + " more");
     show_result(std::move(screen.texts));
 }
 
@@ -104,15 +111,20 @@ void UsbDiskByHand::failed(Status status) {
     usb_.failed(status);
     if (state_ != State::making) return show_result(with_reason("NOT SAVED", reason_of(status)));
     state_ = State::gone;
-    if (status != Status::no_space) return keeper_.tell(memory_failed("NO DISK"));
-    keeper_.tell({"USB", with_reason("NO DISK", "too many small files")});
+    if (status != Status::no_space) return tell(memory_failed("NO DISK"));
+    tell({"USB", with_reason("NO DISK", "too many small files")});
 }
 
 void UsbDiskByHand::show_result(std::vector<Text> result) {
     result_ = std::move(result);
     if (state_ == State::there) return;
     state_ = State::gone;
-    keeper_.tell({"DISK REMOVED", result_});
+    tell({"DISK REMOVED", result_});
+}
+
+void UsbDiskByHand::tell(Message message) {
+    message.is_about_disk = true;
+    keeper_.tell(message);
 }
 
 // --- the screen ------------------------------------------------------------------------------------------------------
@@ -120,11 +132,15 @@ void UsbDiskByHand::show_result(std::vector<Text> result) {
 View UsbDiskByHand::view() const {
     View view;
     Screen& screen = view.screen;
+    screen.is_centred = true;
     screen.title = state_ == State::making ? "READING" : state_ == State::there ? "USB DISK" : "DISK REMOVED";
     if (state_ == State::leaving || is_saving_) {
         screen.add("SAVING", Tone::attention, Form::large);
+    } else if (state_ == State::making) {
+        screen.add("reading the files", Tone::quiet);
     } else if (state_ == State::there && !result_.empty()) {
         screen.texts = result_;
+        if (result_.front().tone == Tone::good) screen.add("eject, then unplug", Tone::quiet);
     } else if (state_ == State::there) {
         screen.add("copy your files", Tone::attention);
         screen.add("then eject the disk", Tone::quiet);

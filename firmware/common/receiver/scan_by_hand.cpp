@@ -15,6 +15,11 @@ std::string short_text(Measurement m) {
     return number(m.node) + " direction " + number(m.direction);
 }
 
+void add_large(Screen& screen, Measurement m) {
+    screen.add_in(Column::left, "node " + number(m.node), Tone::plain, Form::value);
+    screen.add_in(Column::right, "direction " + number(m.direction), Tone::plain, Form::value);
+}
+
 uint32_t index_of(Measurement m) {
     return (m.node - 1) * DIRECTIONS + m.direction - 1;
 }
@@ -201,8 +206,8 @@ void ScanByHand::show_scan(View& view) const {
 }
 
 void ScanByHand::show_ready(Screen& screen) const {
-    screen.add("node " + number(measurement_.node), Tone::plain, Form::value);
-    screen.add("direction " + number(measurement_.direction), Tone::attention, Form::value);
+    screen.add_in(Column::left, "node " + number(measurement_.node), Tone::plain, Form::value);
+    screen.add_in(Column::left, "direction " + number(measurement_.direction), Tone::attention, Form::side_value);
     screen.add_place(place_);
     stations_.show(screen);
     screen.picture = SitePicture{plan_.area, {}, place_, measurement_.direction};
@@ -210,12 +215,11 @@ void ScanByHand::show_ready(Screen& screen) const {
 }
 
 void ScanByHand::show_measuring(Screen& screen) const {
-    screen.add("node " + number(measurement_.node), Tone::plain, Form::value);
-    screen.add_beside("direction " + number(measurement_.direction), Tone::plain, Form::value);
+    add_large(screen, measurement_);
     if (phase_ == Phase::starting) return screen.add("GET READY", Tone::attention, Form::large);
     screen.add("STAND STILL", Tone::attention, Form::large);
     const uint32_t cycle = scan_.cycle();
-    screen.add(number(cycle) + " of " + number(plan_.frames));
+    screen.add(number(cycle) + " of " + number(plan_.frames), Tone::plain, Form::progress);
     if (cycle == 1) return;  // not every station had its turn yet
     std::string silent;
     for (uint8_t s = 0; s < STATIONS; s++) {
@@ -243,8 +247,7 @@ void ScanByHand::show_menu(View& view) const {
 void ScanByHand::show_repeat(View& view) const {
     const Measurement m = measurement_at(repeat_);
     view.screen.title = "REPEAT";
-    view.screen.add("node " + number(m.node), Tone::plain, Form::value);
-    view.screen.add_beside("direction " + number(m.direction), Tone::plain, Form::value);
+    add_large(view.screen, m);
     if (scan_.is_complete(m)) view.screen.add("done", Tone::good);
     else if (scan_.is_skipped(m)) view.screen.add("skipped", Tone::attention);
     else view.screen.add("open");
@@ -256,6 +259,7 @@ void ScanByHand::show_repeat(View& view) const {
 
 void ScanByHand::show_finish(View& view) const {
     view.screen.title = "FINISH SCAN?";
+    view.screen.is_centred = true;
     view.screen.add("left " + number(scan_.left()), Tone::attention);
     view.button(Button::up, "no, go on", {Action::go_on, page_number_});
     view.no_button(Button::middle);
