@@ -251,14 +251,31 @@ def test_the_numbers_of_the_stations_in_the_picture(host, tmp_path):
 
 
 def test_the_next_checkpoint_is_yellow(host, tmp_path):
-    """At (15, 15) in an area of 30 x 20 m, where others stand too."""
+    """At (15, 15) in an area of 30 x 20 m, where others stand too, with its number beside it. The others are white:
+    blue is for the stations."""
     files = {**FILES, "route.csv": route_file([(0.0, 0.0), (15.0, 15.0), (15.0, 15.0), (15.1, 15.0), (30.0, 0.0)])}
     events = [*WALK, *STARTED, *hears(range(9)), *tap(at(3), "middle"), *tap(at(4), "middle")]
     shot = take(host, tmp_path, files, events, at(8))
     x0, y0, x1, y1 = shot.boxes["area"]
-    yellow = [(x, y) for x in range(x0, x1) for y in range(y0, y1) if tuple(shot.pixels[y, x]) == (255, 211, 0)]
-    assert len(yellow) == 25 and np.mean(yellow, axis=0) == pytest.approx(
-        ((x0 + x1) / 2, y1 - (y1 - y0) * 0.75), abs=1)
+    x, y = (x0 + x1) // 2, round(y1 - (y1 - y0) * 0.75)
+    yellow = shot.with_color((255, 211, 0))
+    mark = yellow[(abs(yellow - (x, y)) <= 5).all(axis=1)]
+    assert len(mark) == 49 and mark.mean(axis=0) == pytest.approx((x, y), abs=1)
+    (number,) = find(shot, "3")
+    assert np.hypot(*(np.array(number) - (x, y))) < 22
+    assert len(shot.with_color((255, 255, 255))) >= 2 * 25  # checkpoints 1 and 5
+    assert not len(shot.with_color((74, 154, 255)))
+
+
+@pytest.mark.parametrize("place", [(0.0, 0.0), (30.0, 0.0), (0.0, 20.0), (30.0, 20.0), (15.0, 10.0), (20.0, 7.0)])
+def test_the_number_of_the_next_checkpoint_covers_nothing(host, tmp_path, place):
+    """In every corner, and where the person stands."""
+    files = {**FILES, "route.csv": route_file([place, (15.0, 20.0), (0.0, 10.0)])}
+    shot = take(host, tmp_path, files, [*WALK, *STARTED, *hears(range(9))], at(8))
+    x0, y0, x1, y1 = shot.boxes["area"]
+    (number,) = find(shot, "1")
+    assert x0 < number[0] - 6 and number[0] + 6 <= x1 and y0 < number[1] - 8 and number[1] + 8 <= y1
+    assert np.ptp(shot.with_color(shot.colors["dot"]), axis=0).tolist() == [8, 8]  # the dot is whole
 
 
 # --- what must not move ----------------------------------------------------------------------------------------------

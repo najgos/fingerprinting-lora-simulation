@@ -9,12 +9,13 @@ Stage: 4 / 5, contract 9 is a draft, not approved yet
 Iteration: 4 / 12
 No progress: 0 / 2
 Passing: all of E0; all of E1; all of E2; all of E3
-Running: reviewer, check review of contract 9, round 2
+Running: none
 Lock: cse_01YBX8EeGLkXehdB18gRbnXh, since 2026-12-25 18:19
 Waiting for: none
 
 ## Now
-Iteration 4 is done (review OK). Closing: old-data/stage-3, the last repairs and firmware/docs/receiver-screens.png are made (WIP commit); the full verify.py passes, 31 of 31; the stage review is OK. Next: the contract of stage 4 (number 9), shown together with the result of stage 3.
+Stage 3 is done. Contract 9 (stage 4) went through 2 check reviews; the one blocking finding of the second is put in with the text and the check the reviewer had tried. It waits for the user's approval (QUESTIONS.md). Then: `contract --number 9` and the tasks.
+- The user has asked for a clearer way in the picture of a walk and agreed to: way yellow, other checkpoints white, next one larger with its number. It is built and tested (WIP commit, all tests and `--stage 3` pass), but no reviewer has seen it: it belongs to the first iteration of stage 4.
 - At the end of the stage show the user the pictures of all screens made by the finished code.
 - The look for the builder of the pictures: scratchpad sketch/receiver-screens-draft-3.png.
 - The user has no devices yet: trials on a board are postponed, not a condition for going on (NOTES.md).

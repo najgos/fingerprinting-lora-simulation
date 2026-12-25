@@ -1,7 +1,9 @@
 #include "layout.h"
 
 #include <algorithm>
+#include <climits>
 #include <cstdio>
+#include <cstdlib>
 
 #include "heard_stations.h"
 
@@ -16,7 +18,7 @@ constexpr Color rgb(uint8_t red, uint8_t green, uint8_t blue) {
 constexpr Color BLACK = 0, WHITE = rgb(255, 255, 255), BAR = rgb(30, 50, 90), CHOSEN = rgb(0, 90, 200);
 constexpr Color QUIET = rgb(165, 168, 176), OFF = rgb(74, 84, 104), OUTLINE = rgb(150, 150, 156);
 constexpr Color GOOD = rgb(60, 230, 90), ATTENTION = rgb(255, 210, 0), BAD = rgb(255, 80, 60);
-constexpr Color BAD_ON_BAR = rgb(255, 112, 96), BLUE = rgb(75, 155, 255), WAY = rgb(90, 90, 98);
+constexpr Color BAD_ON_BAR = rgb(255, 112, 96), BLUE = rgb(75, 155, 255), WAY = rgb(176, 144, 0);
 
 constexpr uint8_t NORMAL = 2, HEADLINE = 3, LARGE_HEADLINE = 4, SMALLEST_NUMBER = 3, LARGEST_NUMBER = 6;  // sizes
 constexpr int ROW = 8 * NORMAL, LINE = ROW + 4, STATION_ROW = ROW + 1, NARROW_GAP = 2;
@@ -28,6 +30,8 @@ constexpr int BAR_HEIGHT = 12;         // of the progress
 constexpr int LEFT_OF_PICTURE = 132, RIGHT_OF_PICTURE = 84;  // the width of the column beside it
 constexpr int ARROW_MARGIN = Layout::ARROW_END + 1, DOT_MARGIN = Layout::DOT_REACH + 2;
 constexpr int NUMBER_X = 11, NUMBER_Y = 13;  // from a station to the middle of its number in the picture
+constexpr int CHECKPOINT_REACH = 2, NEXT_REACH = 3;  // of the marks
+constexpr int NUMBER_GAP = 2, NUMBER_AWAY = 16;  // from a mark to the number of a checkpoint, at least and at most
 
 int width_of(size_t characters, uint8_t size) {
     return characters * 6 * size;
@@ -324,14 +328,60 @@ private:
             const Point* const place = picture.checkpoints + i;
             if (!is_in_area(*place)) continue;
             if (i > 0 && is_in_area(place[-1])) site.ways.push_back({pixel(place[-1]), pixel(*place), WAY});
-            if (i != picture.next) site.marks.push_back({pixel(*place), BLUE, 2});
+            if (i != picture.next) site.marks.push_back({pixel(*place), WHITE, CHECKPOINT_REACH});
         }
         const Point& next = picture.checkpoints[picture.next];  // over all others
-        if (picture.shown_checkpoints > 0 && is_in_area(next)) site.marks.push_back({pixel(next), ATTENTION, 2});
+        if (picture.shown_checkpoints > 0 && is_in_area(next)) place_next(picture.next_number, pixel(next));
         if (picture.shown_checkpoints > 0) return;
         for (uint8_t s = 0; s < STATIONS; s++) {
             if (is_in_area(picture.stations[s])) place_number(s + 1, pixel(picture.stations[s]));
         }
+    }
+
+    // The next checkpoint, and its number at the nearest place where it covers nothing else; if there is none close by,
+    // only the line at the top of the screen tells the number.
+    void place_next(uint32_t number, Pixel at) {
+        PlacedSite& site = *layout_.site;
+        site.marks.push_back({at, ATTENTION, NEXT_REACH});
+        PlacedText text = {{}, NORMAL, ATTENTION, BLACK, std::to_string(number)};
+        const int half_width = width_of(text.text.size(), NORMAL) / 2, half_height = ROW / 2;
+        const int reach_x = half_width + NUMBER_AWAY, reach_y = half_height + NUMBER_AWAY;
+        int nearest = INT_MAX;
+        for (int y = -reach_y; y <= reach_y; y += 2) {
+            for (int x = -reach_x; x <= reach_x; x += 2) {
+                const int beside = std::max(std::abs(x) - half_width, 0);
+                const int above = std::max(std::abs(y) - half_height, 0);
+                const int distance = beside * beside + above * above;
+                const PlacedText there = {{at.x + x - half_width, at.y + y - half_height}, NORMAL, ATTENTION, BLACK,
+                                          text.text};
+                if (distance >= nearest || !is_free_in_site(there.box())) continue;
+                nearest = distance;
+                text = there;
+            }
+        }
+        if (nearest != INT_MAX) site.numbers.push_back(text);
+    }
+
+    bool is_free_in_site(const Box& box) const {
+        const PlacedSite& site = *layout_.site;
+        const Box& area = site.area;
+        const auto has_point = [&](int x, int y) { return is_inside({x, y, x, y}, box); };
+        const auto covers_mark = [&](const PlacedMark& mark) {
+            const int reach = mark.reach + NUMBER_GAP;
+            return !is_apart(box, {mark.at.x - reach, mark.at.y - reach, mark.at.x + reach, mark.at.y + reach});
+        };
+        const auto covers_way = [&](const PlacedWay& way) {
+            const int x = way.to.x - way.from.x, y = way.to.y - way.from.y;
+            const int steps = std::max({std::abs(x), std::abs(y), 1});
+            for (int i = 0; i <= steps; i++) {
+                if (has_point(way.from.x + x * i / steps, way.from.y + y * i / steps)) return true;
+            }
+            return false;
+        };
+        const bool covers_outline = box.x0 <= area.x0 || box.x1 >= area.x1 || box.y0 <= area.y0 || box.y1 >= area.y1;
+        return !covers_outline && is_apart(box, dot_and_arrow()) &&
+               std::none_of(site.marks.begin(), site.marks.end(), covers_mark) &&
+               std::none_of(site.ways.begin(), site.ways.end(), covers_way);
     }
 
     // The number of a station beside its place: outside the area if it can be, and nowhere when it would touch the dot,

@@ -47,7 +47,7 @@ struct PlacedSite {  // all of it lies in the frame
     Box area;   // where the corners of the area lie
     std::vector<PlacedMark> marks;
     std::vector<PlacedWay> ways;
-    std::vector<PlacedText> numbers;  // of the stations, beside their marks
+    std::vector<PlacedText> numbers;  // of the stations or of the next checkpoint, beside their marks
     Pixel dot;
     Color dot_color;  // nothing else in the frame has it
     uint8_t facing;   // where the arrow points: 1 right, 2 up, 3 left, 4 down, 0 for no arrow

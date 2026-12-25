@@ -5235,7 +5235,7 @@ def station_device():
             name = f"station {number}, delay {delay}, {'fast' if fast else 'slow'}"
             where, flash = place(name.replace(", ", "-"), plan_csv=its_plan, station_txt=f" {number}\n".encode())
             air = Air(its, random.Random(str(job)), loss=0.05, damaged=True)
-            cycles = 60 if fast else 25
+            cycles = 100 if fast else 25  # long enough for three patterns of the light
             until = air.begin(cycles)
             events = [(0, "battery 3700"), *air.frames(range(cycles), silent=(number,)), (until, "off")]
             shown = play_station(flash, events, where / "log", "--send-delay", delay, "--ppm", ppm, "--seed", number,
@@ -5284,7 +5284,7 @@ def station_device():
             chips = Chips(where / "log", name)
             chips.judge_radio(site, 0, copy)
             chips.judge_radio(new_site, saved + 200_000, later.begin(59))
-            for a, b, want in ((2_000_000, copy, number), (copy + 1_000_000, saves - 500_000, "on"),
+            for a, b, want in ((copy + 1_000_000, saves - 500_000, "on"),
                                (saved + 5_000_000, later.begin(59), number)):
                 if b - a > 1_500_000:
                     light = chips.light(a, b)

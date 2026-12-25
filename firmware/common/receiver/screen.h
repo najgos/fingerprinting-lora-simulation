@@ -48,6 +48,7 @@ struct SitePicture {
     Point checkpoints[2 * CHECKPOINTS_AROUND + 1]{};
     uint8_t shown_checkpoints = 0;
     uint8_t next = 0;  // which of them is the next one, from 0
+    uint32_t next_number = 0;
 };
 
 // Every colour and everything in the picture follows from the texts: two screens with the same text form are the same.

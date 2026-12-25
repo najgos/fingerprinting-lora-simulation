@@ -295,6 +295,7 @@ void WalkByHand::show_position(Screen& screen) const {
         for (uint32_t i = first; i <= last; i++) picture.checkpoints[i - first] = place_of(i);
         picture.shown_checkpoints = last - first + 1;
         picture.next = next - first;
+        picture.next_number = next;
     }
     screen.picture = picture;
     const uint32_t heard = position_->number;
