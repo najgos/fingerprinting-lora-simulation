@@ -13,7 +13,7 @@ constexpr uint32_t ROWS_AT_ONCE = 64;
 
 Scan::Scan(Store& store, const Plan& plan, CycleClock& clock, ScanView& view)
     : store_(store), plan_(plan), clock_(clock), view_(view), complete_(plan.nodes), skipped_(plan.nodes),
-      reader_(std::make_unique<ScanReader>(store, plan.site, complete_)), cycles_(plan.frames) {}
+      reader_(std::make_unique<ScanReader>(store, plan.site, complete_)), recording_(store), cycles_(plan.frames) {}
 
 // --- events ----------------------------------------------------------------------------------------------------------
 
@@ -99,11 +99,11 @@ void Scan::skip_node() {
 
 void Scan::skip(uint8_t first, uint8_t last) {
     // Without a recording the next power-up would forget the mark.
-    Status status = name_.empty() ? create_recording() : Status::ok;
+    Status status = recording_.exists() ? Status::ok : create_recording();
     if (status == Status::ok) status = set_marks(first, last, true);
     if (status == Status::ok) {
         status = break_off();
-    } else if (state_ != State::shown && writer_) {
+    } else if (state_ != State::shown && recording_.is_open()) {
         return show(status == Status::no_space ? ScanNews::full : ScanNews::failed);  // the measurement goes on
     }
     if (status != Status::ok) return report(status);
@@ -120,8 +120,9 @@ void Scan::repeat(Measurement measurement) {
 }
 
 void Scan::finish() {
-    break_off();
-    writer_.reset();
+    const Status status = break_off();
+    if (status != Status::ok) report(status);
+    recording_.close();
     state_ = State::closed;
     show(ScanNews::closed);
 }
@@ -133,18 +134,19 @@ void Scan::read_on() {
     Status status = reader_->status();
     if (status == Status::ok) {
         next_name_ = reader_->next_name();
-        name_ = reader_->last().name;
-        size_ = committed_size_ = reader_->last().size;
         // Marks left from an earlier scan do not count in a new one, `create_recording` removes them.
-        if (!name_.empty()) status = read_marks(store_, plan_.site, skipped_, marks_stored_);
+        if (!reader_->last().name.empty()) {
+            recording_.go_on_with(reader_->last());
+            status = read_marks(store_, plan_.site, skipped_, marks_stored_);
+        }
     }
     if (status != Status::ok) {
         state_ = State::closed;
         return show(ScanNews::failed);
     }
     // Without room for it `start` and `skip` say so.
-    if (name_.empty()) create_recording();
-    if (!name_.empty()) open_recording();
+    if (!recording_.exists()) create_recording();
+    if (recording_.exists()) open_recording();
     std::optional<Measurement> target = reader_->interrupted();
     if (!target || skipped_.has(*target)) target = first_open();
     reader_.reset();
@@ -194,7 +196,7 @@ Status Scan::set_marks(uint8_t first, uint8_t last, bool skipped) {
 
 Status Scan::store_marks(const MeasurementSet& marks) {
     uint32_t free = 0;
-    Status status = free_blocks(free);
+    Status status = recording_.free_blocks(free);
     if (status == Status::ok && file_blocks(marks_bytes(marks)) > free) status = Status::no_space;
     if (status == Status::ok) status = write_marks(store_, plan_.site, marks);
     marks_stored_ = marks_stored_ || status == Status::ok;
@@ -212,16 +214,16 @@ void Scan::begin(ScanNews::Kind kind) {
         show(kind);
         if (skipped_.has(*target_)) status = set_marks(target_->direction, target_->direction, false);
     }
-    if (status == Status::ok) status = write(row(0, 0) + ",\n");
-    if (status == Status::ok) status = commit();
+    if (status == Status::ok) status = recording_.write(row(0, 0) + ",\n");
+    if (status == Status::ok) status = recording_.commit();
     if (status != Status::ok) return report(status);
     state_ = State::started;
 }
 
 void Scan::end() {
     Status status = write_rows();
-    if (status == Status::ok) status = write(row(0, plan_.frames) + ",\n");
-    if (status == Status::ok) status = commit();
+    if (status == Status::ok) status = recording_.write(row(0, plan_.frames) + ",\n");
+    if (status == Status::ok) status = recording_.commit();
     if (status != Status::ok) return report(status);
     complete_.add(*target_);
     show(ScanNews::done);
@@ -233,74 +235,31 @@ Status Scan::break_off() {
     if (state_ == State::reading || state_ == State::shown) return Status::ok;
     state_ = State::shown;
     const Status status = write_rows();
-    return status == Status::ok ? commit() : status;
+    return status == Status::ok ? recording_.commit() : status;
 }
 
 // --- the recording ---------------------------------------------------------------------------------------------------
 
-// In this order: a power cut in between leaves no recording, and the next power-up does it all again. The file appears
-// only with its whole head.
+// In this order: a power cut in between leaves no recording, and the next power-up does it all again.
 Status Scan::create_recording() {
     if (next_name_.empty()) return Status::bad_name;
-    Status status = remove_marks(store_, plan_.site);
+    const Status status = remove_marks(store_, plan_.site);
     if (status != Status::ok) return status;
     skipped_.clear();
     marks_stored_ = false;
-    const std::string head = scan_head(plan_.site);
-    std::unique_ptr<Writer> writer;
-    status = store_.replace(next_name_, writer);
-    if (status == Status::ok) status = writer->write(head.data(), head.size());
-    if (status == Status::ok) status = writer->commit();
-    if (status != Status::ok) return status;
-    name_ = next_name_;
-    size_ = committed_size_ = head.size();
-    needs_line_end_ = false;
-    return Status::ok;
+    return recording_.create(next_name_, scan_head(plan_.site));
 }
 
 Status Scan::open_recording() {
-    if (writer_) return Status::ok;
-    if (name_.empty()) {
+    if (recording_.is_open()) return Status::ok;
+    if (!recording_.exists()) {
         const Status status = create_recording();
         if (status != Status::ok) return status;
     }
     // The marks take their room now, also when there are none. Otherwise fewer measurements would fit after the first
     // skip than the person was told. Without room for them measuring is still possible, but `skip` has none either.
     if (!marks_stored_) store_marks(skipped_);
-    uint32_t free = 0;
-    Status status = free_blocks(free);
-    if (status == Status::ok && free == 0) status = Status::no_space;
-    if (status == Status::ok) status = store_.append(name_, writer_);
-    if (status == Status::ok) status = writer_->prepare_room();
-    if (status != Status::ok) writer_.reset();
-    return status;
-}
-
-Status Scan::write(const std::string& text) {
-    const std::string lines = (needs_line_end_ ? "\n" : "") + text;
-    const Status status = writer_->write(lines.data(), lines.size());
-    if (status != Status::ok) {
-        drop_writer();
-        return status;
-    }
-    size_ += lines.size();
-    needs_line_end_ = false;
-    return Status::ok;
-}
-
-Status Scan::commit() {
-    if (size_ == committed_size_) return Status::ok;
-    const Status status = writer_->commit();
-    if (status == Status::ok) committed_size_ = size_;
-    else drop_writer();
-    return status;
-}
-
-// After an error only a new one can go on. What was not committed is lost.
-void Scan::drop_writer() {
-    writer_.reset();
-    size_ = committed_size_;
-    needs_line_end_ = true;
+    return recording_.open();
 }
 
 Status Scan::write_rows() {
@@ -310,13 +269,12 @@ Status Scan::write_rows() {
         Cycle& cycle = cycles_[i];
         for (uint8_t s = 0; s < STATIONS; s++) {
             if (((cycle.heard & ~cycle.written) >> s & 1) == 0) continue;
-            const Signal& signal = cycle.signals[s];
-            text += row(s + 1, i + 1) + quarters(-2 * signal.rssi) + "," + quarters(signal.snr) + "\n";
+            text += row(s + 1, i + 1) + signal_text(cycle.signals[s]) + "\n";
         }
         cycle.written = cycle.heard;
     }
     unwritten_ = 0;
-    return write(text);
+    return recording_.write(text);
 }
 
 // The first four columns, with a comma behind them.
@@ -327,15 +285,6 @@ std::string Scan::row(uint8_t station, uint32_t seq) const {
 
 // --- room in the flash -----------------------------------------------------------------------------------------------
 
-// Rows not yet committed are committed first, or the recording would count twice.
-Status Scan::free_blocks(uint32_t& blocks) {
-    int32_t free = 0;
-    Status status = commit();
-    if (status == Status::ok) status = store_.free_blocks(free);
-    blocks = std::max<int32_t>(free, 0);
-    return status;
-}
-
 // The longest that a measurement can become, with a line end before it.
 uint32_t Scan::measurement_bytes() const {
     const uint32_t start = 1 + std::to_string(plan_.nodes).size() + 9;  // LF, node and `,4,0,0,,` with its line end
@@ -344,20 +293,14 @@ uint32_t Scan::measurement_bytes() const {
     return start + STATIONS * plan_.frames * frame + end;
 }
 
-// How many whole measurements fit into so many free blocks. The recording is open, so it has at least one block.
+// How many whole measurements fit into so many free blocks.
 uint32_t Scan::fitting(uint32_t free) const {
-    // When a pair of blocks of the folder has been written very often, littlefs once takes two more, but only while more
-    // than an eighth of the flash is free.
-    if (free > 32) free -= 2;
-    if (!writer_ || free == 0) return 0;
-    // While the last block of a file grows, its older version stays: that is the block that is not counted.
-    const uint32_t blocks = std::max<uint32_t>(file_blocks(size_), 1) + free - 1;
-    return (bytes_in_blocks(blocks) - size_) / measurement_bytes();
+    return recording_.room(free) / measurement_bytes();
 }
 
 Status Scan::check_room() {
     uint32_t free = 0;
-    const Status status = free_blocks(free);
+    const Status status = recording_.free_blocks(free);
     if (status != Status::ok) return status;
     const bool marks_fit = !skipped_.has(*target_) || file_blocks(marks_bytes(skipped_)) <= free;
     return marks_fit && fitting(free) > 0 ? Status::ok : Status::no_space;
@@ -371,6 +314,6 @@ void Scan::tell_what_fits() {
         }
     }
     uint32_t free = 0;
-    if (free_blocks(free) == Status::ok) news.fitting = std::min(news.left, fitting(free));
+    if (recording_.free_blocks(free) == Status::ok) news.fitting = std::min(news.left, fitting(free));
     view_.show(news);
 }

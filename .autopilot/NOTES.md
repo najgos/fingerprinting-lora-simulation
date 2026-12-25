@@ -40,3 +40,8 @@
 - contract 7 | E2.K1 (11 s), K3 (23 s) and K7 (18 s) are slow: mark K1 and K7 so from stage 3 on
 - contract 7 | not noticed by the checks, tried with a reference program: an `end` earlier than a late frame, and `fits` that forgets the 100 presses, and a live position not limited to the area once more after rounding: the reviewer of the walk looks at them in the code
 - contract 7 | for stage 3: a walk shows site id, map id and the number of checkpoints; after a refused map no older one is taken without asking
+- stage 2, iteration 1 | for stage 4: the document's checks do not cover the radio numbers of a map; a bandwidth below 125000 would divide by zero in `low_data_rate_optimisation`, so check them before the radio is set
+- stage 2, iteration 1 | the points of a route are not compared with the area (no duty of the document); for the review of the walk or stage 3
+- stage 2, iteration 1 | E2.K1 "a walk does not begin with a wrong map" proves something only once `fwhost walk` exists
+- stage 2, review 1 | for the task "ends of a walk": `Recording` should also give the room of a new file with a head of N bytes, for `fits` and `full` before a file exists; or the walk repeats its rules
+- stage 2, review 1 | for stage 4: if a single flash operation fails and later ones work again, littlefs can stop the program with an assertion (lfs.c:263), so on the board a restart instead of `failed` (10 of 87 operations of a scripted scan); the same before this stage

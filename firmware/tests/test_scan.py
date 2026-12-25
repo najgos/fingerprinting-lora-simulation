@@ -297,7 +297,7 @@ def test_only_recordings_of_the_site_count(scan):
 
 
 def test_a_new_recording_gets_the_next_number(scan):
-    for name in ("scan-007.csv", "Scan-41.csv", "scan-x99.csv", "scan-1234567890.csv"):
+    for name in ("scan-007.csv", "Scan-41.csv", "scan-x99.csv", "scan-1234567890.csv", "walk-099.csv"):
         scan.ok("put", name, data=b"something else")
     assert comes_next(scan) == "next 1 1"
     assert scan.files()["scan-042.csv"].decode() == HEAD
@@ -382,6 +382,17 @@ def test_what_a_power_cut_leaves_of_a_long_measurement(scan_30):
     assert count > 30
     with concurrent.futures.ThreadPoolExecutor(4) as pool:
         list(pool.map(cut, range(1, count + 1)))
+
+
+@pytest.mark.parametrize(("command", "last"), [
+    ("finish", ["closed"]), ("skip direction", []), ("repeat 2 1", []), ("start", ["refused"])])
+def test_a_flash_that_fails_during_a_measurement(scan, command, last):
+    """What was received by then cannot be stored any more, and the person is told."""
+    events = [*frames(range(3)), (at(0), "start"), (at(2, 0.1), "break"), (at(2, 0.9), command)]
+    shown = texts(scan, events)
+    assert shown[:4] == ["fits 24 of 24", "next 1 1", "waiting 1 1", "begin 1 1"]
+    assert shown[4:] == (last if command == "start" else ["failed", *last])
+    assert scan.files()["scan-001.csv"].decode() == HEAD + "1,1,0,0,,\n", "rows committed before stay"
 
 
 def test_the_chip_stands_still_during_a_flash_operation(scan):

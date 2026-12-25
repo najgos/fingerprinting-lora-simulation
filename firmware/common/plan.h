@@ -8,10 +8,7 @@
 #include "file_system.h"
 #include "frame.h"
 #include "radio_settings.h"
-
-struct Point {
-    int32_t x, y;  // mm
-};
+#include "text.h"
 
 // From the end of a frame to the beginning of the next one: the next station must be able to hear the frame to its end
 // before it gets ready to send. In the plans of the program it is 31 ms or more.

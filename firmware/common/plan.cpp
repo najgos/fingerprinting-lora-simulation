@@ -9,49 +9,10 @@ namespace {
 
 constexpr uint32_t MOST_NODES = 40000;
 constexpr uint32_t NODES_PER_PLACE = 64;
-constexpr uint32_t LARGEST_METRES = 2000000;  // so that millimetres fit into 32 bits
 constexpr int LEAST_POWER = -9, MOST_POWER = 22;  // dBm, the range of the SX1262
 constexpr uint32_t HEADER_LINES = 12;
 
 const char* const CUT_OFF = "the plan is cut off, copy it again";
-
-// `-61.5` or `12`: at least one digit on both sides of the point, no plus sign, no exponent.
-struct Decimal {
-    bool negative = false;
-    uint32_t whole = 0;         // UINT32_MAX for a larger one
-    std::string_view fraction;  // its digits
-};
-
-bool read_decimal(std::string_view text, Decimal& decimal) {
-    decimal.negative = !text.empty() && text[0] == '-';
-    if (decimal.negative) text.remove_prefix(1);
-    const size_t point = text.find('.');
-    const std::string_view whole = text.substr(0, point);
-    decimal.fraction = {};
-    if (point != std::string_view::npos) {
-        decimal.fraction = text.substr(point + 1);
-        if (decimal.fraction.empty()) return false;
-    }
-    const char* const digits = "0123456789";
-    if (whole.empty() || whole.find_first_not_of(digits) != std::string_view::npos ||
-        decimal.fraction.find_first_not_of(digits) != std::string_view::npos) {
-        return false;
-    }
-    if (!read_number(whole, decimal.whole)) decimal.whole = UINT32_MAX;
-    return true;
-}
-
-// More than LARGEST_METRES become one more, see `is_too_far`.
-bool read_metres(std::string_view text, int32_t& millimetres) {
-    Decimal decimal;
-    if (!read_decimal(text, decimal) || decimal.fraction.size() > 3) return false;
-    millimetres = std::min(decimal.whole, LARGEST_METRES + 1);
-    for (size_t i = 0; i < 3; i++) {
-        millimetres = millimetres * 10 + (i < decimal.fraction.size() ? decimal.fraction[i] - '0' : 0);
-    }
-    if (decimal.negative) millimetres = -millimetres;
-    return true;
-}
 
 bool is_too_far(const Point& point) {
     return std::max(std::abs(point.x), std::abs(point.y)) / 1000 > static_cast<int32_t>(LARGEST_METRES);
@@ -73,12 +34,6 @@ bool in_range(std::string_view text, uint32_t least, uint32_t most, uint32_t& nu
 
 // One function for each kind of line: whether it is as the program writes it.
 
-bool read_site(std::string_view line, uint32_t& site) {
-    std::string_view parts[2];
-    // `hex` finds capitals and a wrong number of digits.
-    return split(line, parts) && parts[0] == "#site" && read_number(parts[1], site, 16) && hex(site) == parts[1];
-}
-
 bool read_name(std::string_view line, std::string& name) {
     std::string_view parts[2];
     if (!split(line, parts) || parts[0] != "#name" || parts[1].empty() || parts[1].size() > 40) return false;
@@ -95,17 +50,9 @@ bool read_area(std::string_view line, Point& area) {
            read_metres(parts[2], area.y) && area.x > 0 && area.y > 0;
 }
 
-// Also for the nodes, which have no word at the beginning.
-bool read_numbered(std::string_view line, uint32_t number, Point& point) {
-    std::string_view parts[3];
-    uint32_t found;
-    return split(line, parts) && read_number(parts[0], found) && found == number && read_metres(parts[1], point.x) &&
-           read_metres(parts[2], point.y);
-}
-
 bool read_station(std::string_view line, uint32_t number, Point& station) {
     constexpr std::string_view WORD = "#station,";
-    return line.substr(0, WORD.size()) == WORD && read_numbered(line.substr(WORD.size()), number, station);
+    return line.substr(0, WORD.size()) == WORD && read_point(line.substr(WORD.size()), number, station);
 }
 
 bool read_radio(std::string_view line, RadioSettings& radio) {
@@ -159,10 +106,6 @@ std::string unusable(const Plan& plan) {
     return "";
 }
 
-bool is_edited(std::string_view first_line) {
-    return first_line.substr(0, 3) == "\xEF\xBB\xBF" || (!first_line.empty() && first_line.back() == '\r');
-}
-
 }  // namespace
 
 std::string read_plan(OpenFile& file, Plan& plan) {
@@ -182,7 +125,7 @@ std::string read_plan(OpenFile& file, Plan& plan) {
             if (plan.nodes % NODES_PER_PLACE == 0) plan.places.push_back(reader.start());
             plan.nodes++;
             Point node;
-            good = read_numbered(reader.line(), plan.nodes, node) && node.x >= 0 && node.x <= plan.area.x &&
+            good = read_point(reader.line(), plan.nodes, node) && node.x >= 0 && node.x <= plan.area.x &&
                    node.y >= 0 && node.y <= plan.area.y;
         }
         if (!good) return "line " + std::to_string(count) + " of the plan is wrong";
@@ -199,5 +142,5 @@ Status read_node(OpenFile& file, const Plan& plan, uint32_t number, Point& node)
     for (uint32_t skipped = 0; skipped <= (number - 1) % NODES_PER_PLACE; skipped++) {
         if (!reader.next()) return Status::failed;
     }
-    return read_numbered(reader.line(), number, node) ? Status::ok : Status::failed;
+    return read_point(reader.line(), number, node) ? Status::ok : Status::failed;
 }

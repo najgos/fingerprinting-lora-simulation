@@ -1,11 +1,14 @@
 #include "site_commands.h"
 
+#include <algorithm>
 #include <cstdio>
 #include <cstdlib>
 #include <iostream>
 #include <optional>
 
 #include "cycle_clock.h"
+#include "map.h"
+#include "route.h"
 #include "station_files.h"
 #include "text.h"
 
@@ -67,6 +70,54 @@ int show_station(Store& store) {
     if (!problem.empty()) return refuse(problem);
     std::cout << "station " << +files.number << "\n";
     print(files.plan);
+    return 0;
+}
+
+int show_map(Store& store, OpenFile& file, const std::vector<std::string>& options) {
+    std::optional<uint32_t> site;
+    uint32_t memory_bytes = LARGEST_MAP_MEMORY;
+    for (size_t i = 0; i < options.size(); i += 2) {
+        const std::string value = i + 1 < options.size() ? options[i + 1] : "";
+        if (options[i] == "--plan") {
+            std::unique_ptr<OpenFile> plan_file;
+            if (store.open(value, plan_file) != Status::ok) return refuse("there is no file with the name of the plan");
+            Plan plan;
+            const std::string problem = read_plan(*plan_file, plan);
+            if (!problem.empty()) return refuse(problem);
+            site = plan.site;
+        } else if (options[i] != "--memory" || !read_number(value, memory_bytes)) {
+            return refuse("wrong option of map");
+        }
+    }
+    memory_bytes = std::min(memory_bytes, LARGEST_MAP_MEMORY);
+    std::vector<float> memory((memory_bytes + sizeof(float) - 1) / sizeof(float));
+    Map map;
+    const std::string problem = read_map(file, site, memory.data(), memory_bytes, map);
+    if (!problem.empty()) return refuse(problem);
+    const MapHeader& h = map.header;
+    std::cout << "site " << hex(h.site) << "\nmap " << hex(map.id) << "\ncells " << h.nx << " " << h.ny
+              << "\nparticles " << h.particles << "\nframes " << h.frames << "\nperiod " << h.period_ms << "\nradio "
+              << h.frequency << " " << +h.spreading_factor << " " << h.bandwidth << " " << +h.payload << "\nrefreshed "
+              << (map.is_refreshed() ? "yes" : "no") << "\nusable";
+    for (uint8_t station = 1; station <= STATIONS; station++) {
+        if (map.is_usable(station)) std::cout << " " << +station;
+    }
+    std::cout << "\n";
+    return 0;
+}
+
+int show_route(OpenFile& file, const std::string& site) {
+    uint32_t number;
+    if (!read_number(site, number, 16)) return refuse("wrong site id");
+    Route route;
+    const std::string problem = route.read(file, number);
+    if (!problem.empty()) return refuse(problem);
+    std::cout << "points " << route.points() << "\n";
+    for (uint32_t i = 1; i <= route.points(); i++) {
+        std::string place(route.place(i));
+        std::replace(place.begin(), place.end(), ',', ' ');
+        std::cout << "point " << i << " " << place << "\n";
+    }
     return 0;
 }
 

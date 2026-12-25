@@ -62,7 +62,7 @@ bool ScanPlayer::read_event(const std::string& line, Event& event) {
         uint32_t direction;
         if (!(text >> event.measurement.node >> direction)) return false;
         event.measurement.direction = std::min(direction, 255u);
-    } else if (event.word != "start" && event.word != "finish" && event.word != "off") {
+    } else if (event.word != "start" && event.word != "finish" && event.word != "off" && event.word != "break") {
         return false;
     }
     return !(text >> more);
@@ -112,6 +112,7 @@ int ScanPlayer::play(Store& store, const std::string& name) {
 
 void ScanPlayer::happens(Scan& scan, const Event& event) {
     if (event.word == "off") flash_.power_off();
+    if (event.word == "break") flash_.break_down();
     if (event.word == "start") scan.start();
     if (event.word == "skip direction") scan.skip_direction();
     if (event.word == "skip node") scan.skip_node();

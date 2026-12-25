@@ -187,10 +187,13 @@ int run_on_files(SimulatedFlash& flash, const std::vector<std::string>& args) {
     if (command == "radio") return radio();
     const std::string& name = args[2];
     if (command == "scan") return scan.play(store, name);
-    if (command == "plan") {
+    if (command == "plan" || command == "map" || command == "route") {
         std::unique_ptr<OpenFile> file;
         const Status status = store.open(name, file);
-        return status == Status::ok ? show_plan(*file, {args.begin() + 3, args.end()}) : finish(status, store, name);
+        if (status != Status::ok) return finish(status, store, name);
+        if (command == "route") return show_route(*file, args[4]);
+        const std::vector<std::string> more(args.begin() + 3, args.end());
+        return command == "plan" ? show_plan(*file, more) : show_map(store, *file, more);
     }
     if (command == "get" || command == "get-internal") {
         return finish(get(store, name, command == "get-internal"), store, name);
@@ -207,7 +210,8 @@ bool is_complete(const std::vector<std::string>& args) {
     for (const char* command : {"list", "disk-session", "serial", "usb-events", "station", "radio"}) {
         if (args[0] == command) return args.size() == 2;
     }
-    if (args[0] == "plan" || args[0] == "scan") return args.size() >= 3;
+    if (args[0] == "plan" || args[0] == "map" || args[0] == "scan") return args.size() >= 3;
+    if (args[0] == "route") return args.size() == 5 && args[3] == "--site";
     if (args[0] == "disk-import") return args.size() == 4 && (args[3] == "--eject" || args[3] == "--unplug");
     for (const char* command : {"format", "put", "get", "get-internal", "append", "disk-export"}) {
         if (args[0] == command) return args.size() == 3;
@@ -242,6 +246,7 @@ int main(int count, char** values) {
         return refuse("usage: fwhost [--cut N] [--count] format FLASH SIZE | list FLASH | (put|get|append) FLASH NAME"
                       " | disk-export FLASH IMAGE | disk-import FLASH IMAGE (--eject|--unplug)"
                       " | (disk-session|serial|station) FLASH | plan FLASH NAME [NODE...]"
+                      " | map FLASH NAME [--plan NAME] [--memory BYTES] | route FLASH NAME --site ID"
                       " | scan FLASH NAME [--ppm P] [--erase MS] [--program MS]"
                       " | stations PLAN [--seed N] [--ppm A,B,C,D] [--battery MV]");
     }

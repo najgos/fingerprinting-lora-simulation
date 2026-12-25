@@ -10,7 +10,8 @@
 #include "simulated_flash.h"
 
 // The command `scan`, see "Interface" in .autopilot/DECISIONS.md. Exists before the flash is mounted, because the first
-// flash operations can come from there.
+// flash operations can come from there. For tests there is one more event, `break`: from then on the flash cannot be read
+// or written.
 class ScanPlayer : public FlashTimer, public ScanView {
 public:
     explicit ScanPlayer(SimulatedFlash& flash) : flash_(flash) {}

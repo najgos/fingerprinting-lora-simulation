@@ -34,9 +34,12 @@ add_executable(fwhost
     ${FIRMWARE}/common/fat_volume.cpp
     ${FIRMWARE}/common/frame.cpp
     ${FIRMWARE}/common/littlefs_files.cpp
+    ${FIRMWARE}/common/map.cpp
     ${FIRMWARE}/common/measurements.cpp
     ${FIRMWARE}/common/plan.cpp
     ${FIRMWARE}/common/radio_settings.cpp
+    ${FIRMWARE}/common/recording.cpp
+    ${FIRMWARE}/common/route.cpp
     ${FIRMWARE}/common/scan.cpp
     ${FIRMWARE}/common/scan_files.cpp
     ${FIRMWARE}/common/serial_files.cpp

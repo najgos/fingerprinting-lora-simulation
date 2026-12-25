@@ -12,6 +12,8 @@ bool read_bytes(const std::string& text, std::vector<uint8_t>& bytes);  // two h
 
 int show_plan(OpenFile& file, const std::vector<std::string>& nodes);
 int show_station(Store& store);
+int show_map(Store& store, OpenFile& file, const std::vector<std::string>& options);
+int show_route(OpenFile& file, const std::string& site);
 
 // Reads lines, one question each, and prints the answers. HEX: the bytes of a frame.
 //   make SITE STATION COUNTER BATTERY PAYLOAD   HEX

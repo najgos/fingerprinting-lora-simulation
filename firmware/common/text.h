@@ -16,6 +16,27 @@ std::string hex(uint32_t number);  // 8 lowercase digits
 // A number of quarters with the decimals it needs, at least one: -246 is `-61.5`.
 std::string quarters(int32_t number);
 
+// `-61.5` or `12`: at least one digit on both sides of the point, no plus sign, no exponent.
+struct Decimal {
+    bool negative = false;
+    uint32_t whole = 0;         // UINT32_MAX for a larger one
+    std::string_view fraction;  // its digits
+};
+bool read_decimal(std::string_view text, Decimal& decimal);
+
+struct Point {
+    int32_t x, y;  // mm
+};
+constexpr uint32_t LARGEST_METRES = 2000000;  // so that millimetres fit into 32 bits
+
+// Metres with at most 3 decimals. More than LARGEST_METRES become one more.
+bool read_metres(std::string_view text, int32_t& millimetres);
+
+// Lines that several files have.
+bool read_site(std::string_view line, uint32_t& site);                  // `#site,32a93ba7`
+bool read_point(std::string_view line, uint32_t number, Point& point);  // `3,20.0,10.0` with this number
+bool is_edited(std::string_view first_line);  // it has a byte order mark or CR LF, which the program never writes
+
 // Fills `parts` with what stands between the commas. False when their number is another one.
 template <size_t COUNT>
 bool split(std::string_view line, std::string_view (&parts)[COUNT]) {

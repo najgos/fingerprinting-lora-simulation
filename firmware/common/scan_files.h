@@ -1,4 +1,4 @@
-// The recordings of a scan, `scan-001.csv` and so on: reading them after a power-up, and the space they take.
+// The recordings of a scan, `scan-001.csv` and so on: reading them after a power-up.
 #pragma once
 
 #include <optional>
@@ -39,6 +39,3 @@ private:
     std::optional<Measurement> last_start_;
     FileInfo last_{};
 };
-
-uint32_t file_blocks(uint32_t size);     // of the flash, for a file of so many bytes
-uint32_t bytes_in_blocks(uint32_t blocks);  // the largest file that fits into so many

@@ -38,6 +38,7 @@ public:
     bool erase(uint32_t address) override;
 
     [[noreturn]] void power_off() const;  // like a cut, between two operations
+    void break_down() { is_off_ = true; }  // the program goes on, and all further calls fail
 
     // Only for a flash in memory: begins to count the operations anew.
     void power_on(uint32_t cut_at);

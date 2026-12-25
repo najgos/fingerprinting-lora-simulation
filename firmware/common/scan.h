@@ -4,12 +4,8 @@
 
 #include "cycle_clock.h"
 #include "plan.h"
+#include "recording.h"
 #include "scan_files.h"
-
-struct Signal {  // as the radio chip reports it
-    uint8_t rssi;  // RssiPkt, in steps of -0.5 dBm
-    int8_t snr;    // SnrPkt, in steps of 0.25 dB
-};
 
 // What the person is told, and when.
 struct ScanNews {
@@ -97,11 +93,7 @@ private:
 
     Status create_recording();
     Status open_recording();
-    Status write(const std::string& text);
     Status write_rows();
-    Status commit();
-    void drop_writer();
-    Status free_blocks(uint32_t& blocks);
     Status check_room();
     uint32_t fitting(uint32_t free) const;
     uint32_t measurement_bytes() const;
@@ -118,11 +110,8 @@ private:
     std::unique_ptr<ScanReader> reader_;  // only while reading
     std::optional<Measurement> target_;   // the measurement shown or running; none when the scan is finished
 
-    std::string name_, next_name_;    // of the recording, empty while there is none; and of a new one
-    uint32_t size_ = 0;               // of the recording, with what is not committed
-    uint32_t committed_size_ = 0;
-    std::unique_ptr<Writer> writer_;  // of the recording
-    bool needs_line_end_ = true;      // the last line of the recording may be cut
+    Recording recording_;
+    std::string next_name_;  // of a new recording; empty when no number is left
 
     uint32_t first_ = 0;  // cycle of the measurement
     std::vector<Cycle> cycles_;

@@ -74,6 +74,13 @@ Commands (Linux; run in the repository root):
 - `fwhost scan` also prints `failed` when the flash cannot be read or written. `fwhost radio` also answers `clock`, `heard` and `cycle`, for tests. `failed` also means that no number is left for a new recording.
 - On the ESP32 `int32_t` is `long`: write `std::max<int32_t>(x, 0)`, or it compiles only on the computer.
 
+## Recording, map and route (`firmware/common/`: `recording`, `map`, `route`)
+- `Recording` holds what scan and walk share: opening (the file appears only with its whole header), appending, committing, recovery, room; `next_name` and `number_of` take `scan-` or `walk-`. It holds no measuring rule.
+- `Recording::room()` is 0 until the recording is open. `free_blocks` goes through the whole file system: a walk asks once and counts its own bytes.
+- `read_map(file, site, memory, bytes, map)`: the caller gives one block of memory. The grids are read into it and checked there; `map.rest` behind them has room for 66 bytes per particle. No second copy, at most 820,000 bytes. A map too large for the block is only read through, so that the reasons keep the order of the document.
+- `fwhost scan` has the test event `break`: from then on the flash fails and the program goes on. `finish` then shows `failed` before `closed`.
+- `Route::place(n)` gives the coordinates exactly as in the file, for the `point` rows; about 25 kB for 999 checkpoints.
+
 ## Old data
 `firmware/tests/old-data/stage-N/` holds a flash of each stage, made at its end with `PYTHONPATH=. .venv/bin/python firmware/tests/make_old_data.py stage-N`; `test_old_data.py` opens every set with the present program. Offset and size of the partition `files` must never change, or the user's files are lost (tested). The contents of stage-0 are made up: no valid map or plan. stage-1 was written by the desktop program and `fwhost scan`: two sites, a repeat, skips, a measurement broken off; no walk recording yet. `fwhost get-internal` reads names with a dot, for tests only.
 
