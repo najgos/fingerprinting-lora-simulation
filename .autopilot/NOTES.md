@@ -56,3 +56,6 @@
 - contract of stage 4, stage review | `UsbEvent::time` is a 32-bit `millis()`, the receiver wants 64-bit microseconds of the clock of frames and buttons: one conversion in one place, events of all sources in order of time
 - contract of stage 4, stage review | at 207 ms a walk shows 18.5 different screens per second and a full picture takes at least 23 ms on the SPI at 40 MHz: send only changed rows, or limit changes of signals alone to a few per second; `Display::show` must return when the person can see the screen
 - contract of stage 4, stage review | the battery must be smoothed before `measured_battery`: each 10 mV is a new screen, and one dip below 3.50 V uses up the only warning
+- contract 9, check review 1 | for the builder of the real devices: `Adafruit_ST7789::init` waits 400 ms for its reset alone, the first picture is due within 1 s after power-up; RadioLib leaves the image calibration out when `begin` is called again on the same object
+- contract 9, check review 1 | in QEMU 9.2.2 every image with the ADC driver hangs before `setup` in the self-calibration (`read_cal_channel`, adc_hal_common.c:128); idea, not tried: `-Wl,--wrap=adc_hal_self_calibration`
+- contract 9, check review 1 | the way the picture is turned on the real screen: ask the user in stage 5
