@@ -195,7 +195,7 @@ int run_on_files(SimulatedFlash& flash, const std::vector<std::string>& args) {
     if (command == "station") return show_station(store);
     if (command == "radio") return radio();
     if (command == "walk") return walk.play(store);
-    if (command == "receiver") return hand.play(store);
+    if (command == "receiver") return hand.play(store, flash.size());
     const std::string& name = args[2];
     if (command == "scan") return scan.play(store, name);
     if (command == "plan" || command == "map" || command == "route") {
@@ -263,7 +263,7 @@ int main(int count, char** values) {
                       " | scan FLASH NAME [--ppm P] [--erase MS] [--program MS]"
                       " | walk FLASH [--map NAME] [--plan NAME] [--route NAME] [--seed N] [--ppm P] [--erase MS]"
                       " [--program MS] [--calculate MS]"
-                      " | receiver FLASH [--seed N] [--ppm P] [--erase MS] [--program MS]"
+                      " | receiver FLASH [--seed N] [--ppm P] [--erase MS] [--program MS] [--calculate MS]"
                       " | stations PLAN [--seed N] [--ppm A,B,C,D] [--battery MV]"
                       " | position MAPFILE [--seed N] [--numbers FILE] [--particles FILE] [--dump FILE]");
     }

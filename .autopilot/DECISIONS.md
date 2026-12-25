@@ -108,7 +108,11 @@ Commands (Linux; run in the repository root):
 - `Scan` refuses a command that names a measurement which is over.
 - `CycleClock` is kept only while site id and period stay the same.
 - The message of a weak battery shows the latest weak voltage before it appeared, and does not change while it stands there.
-- `DiskSession::start_measurement` belongs before `choose_files()`, because opening `Scan` or `Walk` writes to the flash; "other files" passes there again without the main menu.
+- `Receiver` owns the `DiskSession`. It is held off before the files are chosen, because opening `Scan` or `Walk` writes to the flash, and let go when the main menu is back and all waiting messages are closed.
+- Map and disk image share one block of memory (`ReceiverMemory`), so the PSRAM does not need both. A walk is left only when `needs_map()` is false; until then the screen says `PLEASE WAIT`.
+- `UpdateRequest` carries the map. For stage 4: the board calls `Receiver::happened` and `Receiver::calculated`; `UsbDriver::run` still takes a `DiskSession` and must be adapted.
+- `CHECKPOINT N` and `LEAVING N now` count only when N is still right as the press is handled: a second press before the screen has changed does nothing.
+- Names that would look the same in a list are cut where they begin to differ, and numbered when that is not enough. A refused file is named as in its list.
 - No other file stays open while the room is calculated: with the plan open littlefs reported about 2 blocks less, and `ROOM FOR N` was too small. The plan is opened only to read the place of a node.
 
 ## Old data

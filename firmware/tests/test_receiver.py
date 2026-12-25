@@ -137,6 +137,28 @@ def test_the_last_choice_is_offered_first(host):
     assert shown[5].startswith("SCAN|3.90V|example|site 32a93ba7|")
 
 
+def shown_as(host, names):
+    fill(host, {name: PLAN for name in names})
+    return [text.strip("[]") for text in last(host, tap(S, "middle")).split("|")[2:-4]]
+
+
+def test_long_names_do_not_look_the_same(host):
+    """The end begins where they differ. Other names stay as they were."""
+    assert shown_as(host, ["site-north-new-plan.csv", "site-north-old-plan.csv", "the-garden-of-may.plan.csv"]) == [
+        "sit...new-plan.csv", "sit...old-plan.csv", "the-garde...an.csv"]
+
+
+def test_names_that_no_cut_tells_apart_are_numbered(host):
+    names = ["plán.csv", "plàn.csv", "the-first-measurements-a-in-the-garden.csv",
+             "the-first-measurements-b-in-the-garden.csv"]
+    assert sorted(shown_as(host, names)) == ["pl?n.csv 1", "pl?n.csv 2", "the-fir...en.csv 1", "the-fir...en.csv 2"]
+
+
+def test_a_refused_file_is_named_as_in_the_list(host):
+    fill(host, {"site-north-new-plan.csv": with_line(10, "#period,0"), "site-north-old-plan.csv": PLAN})
+    assert "|PLAN REFUSED|sit...new-plan.csv|" in last(host, tap(S, "middle", "middle"))
+
+
 def test_a_refused_plan(scan):
     fill(scan, {"plan.csv": with_line(10, "#period,0")})
     refused = "SCAN|3.90V|PLAN REFUSED|plan.csv|"

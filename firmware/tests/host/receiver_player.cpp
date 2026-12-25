@@ -66,6 +66,11 @@ bool ReceiverPlayer::read_live() {
     return true;
 }
 
+void ReceiverPlayer::stop(const std::string& problem) {
+    is_stopped_ = true;
+    problem_ = problem;
+}
+
 // The program ends as usual, but nothing gets into the flash any more.
 void ReceiverPlayer::switch_off() {
     is_off_ = true;
@@ -82,7 +87,9 @@ bool ReceiverPlayer::read_event(const std::string& line, Event& event) const {
         event.signal = {static_cast<uint8_t>(rssi), static_cast<int8_t>(snr)};
         return read_bytes(bytes, event.bytes) && !(text >> more);
     }
-    for (std::string more; text >> more;) event.word += " " + more;
+    std::string rest;  // a file on the disk may have several spaces in its name
+    std::getline(text, rest);
+    event.word += rest.substr(0, rest.find_last_not_of(" \r") + 1);
     return event.word == "off" || event.word == "break" || is_command(event.word);
 }
 
@@ -114,6 +121,7 @@ void ReceiverPlayer::play_events(bool to_the_end) {
             const Event event = events_[next_++];  // a copy: more may be read meanwhile
             if (event.word == POWER_OFF) return switch_off();
             happens(event);
+            if (is_stopped_) return;
         }
         const int64_t wake = wake_at();
         if (wake <= own_time()) {

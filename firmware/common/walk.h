@@ -45,6 +45,7 @@ public:
 
 // An update to be calculated.
 struct UpdateRequest {
+    const Map* map;
     bool is_first;  // of a walk
     uint32_t seed;  // of the walk, for its random numbers
     MeanRssi rssi;
@@ -65,12 +66,9 @@ public:
 // What such a task does: the positions of one walk after the other, each with new particles and new random numbers.
 class WalkPositions {
 public:
-    explicit WalkPositions(const Map& map) : map_(map) {}
-
     Position calculate(const UpdateRequest& request);  // blocks for a good part of a second
 
 private:
-    const Map& map_;
     std::optional<RandomGenerator> random_;
     std::optional<LivePosition> live_;
 };
@@ -96,7 +94,10 @@ public:
     enum class Press { next, same, skip, undo };
     uint32_t point_of(Press press) const;  // the checkpoint that such a press concerns now; 0 when it makes no sense
     uint32_t seconds(int64_t now) const { return time_at(now) / 1000; }  // since cycle 0, until the end of the walk
-    const std::string& file_name() const { return recording_.name(); }   // of the latest walk
+    int64_t next_second(int64_t now) const { return moment_of((seconds(now) + uint64_t{1}) * 1000); }
+    bool has_frames() const { return latest_frame_ > 0; }  // recorded in the latest walk
+    const std::string& file_name() const { return recording_.name(); }  // of the latest walk
+    uint32_t next_seed() const { return next_seed_; }                    // for the walk after the latest one
 
     // Then the map and its memory must stay: a calculation may still be running when the walk is over.
     bool needs_map() const { return !is_over() || is_calculating_; }
@@ -146,6 +147,7 @@ private:
     int32_t cycle() const { return static_cast<int32_t>(clock_.cycle() - first_); }
     uint64_t update_end(uint32_t updates) const;
     uint32_t time_at(int64_t now) const;
+    int64_t moment_of(uint64_t time) const;
 
     Status create_recording(uint32_t room);
     void store();

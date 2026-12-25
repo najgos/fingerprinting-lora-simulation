@@ -8,7 +8,7 @@
 
 bool WalkPlayer::read_option(const std::string& name, const std::string& value) {
     if (name == "--seed") return read_number(value, seed_);
-    if (name == "--calculate") return read_milliseconds(value, calculate_us_);
+    if (calculation_.read_option(name, value)) return true;
     std::string* const file = name == "--map"     ? &names_.map
                               : name == "--plan"  ? &names_.plan
                               : name == "--route" ? &names_.route
@@ -33,8 +33,7 @@ int WalkPlayer::play(Store& store) {
     if (!problem.empty()) return refuse(problem);
 
     CycleClock cycles(files.period_ms, 0);
-    walk_.emplace(store, files, cycles, *this, *this, seed_);
-    if (files.map) positions_.emplace(*files.map);
+    walk_.emplace(store, files, cycles, calculation_, *this, seed_);
     walk_->run(own_time());  // shows how much fits, before any event
     play_events();
     // A walk that nobody has ended is ended now, but not shown any more.
@@ -47,27 +46,21 @@ int WalkPlayer::play(Store& store) {
     return 0;
 }
 
-// The calculation stands still too.
 void WalkPlayer::before(FlashOperation operation) {
     const int64_t start = now_;
     ReceiverPlayer::before(operation);
-    if (calculated_ && calculated_at_ > start) calculated_at_ += now_ - start;
-}
-
-void WalkPlayer::calculate(const UpdateRequest& request) {
-    calculated_ = positions_->calculate(request);
-    calculated_at_ = now_ + calculate_us_;
+    calculation_.stood_still_since(start);
 }
 
 int64_t WalkPlayer::wake_at() const {
-    return calculated_ ? std::min(walk_->wake_at(), clock_.shown_at(calculated_at_)) : walk_->wake_at();
+    const std::optional<int64_t> ready = calculation_.ready_at();
+    return ready ? std::min(walk_->wake_at(), clock_.shown_at(*ready)) : walk_->wake_at();
 }
 
 void WalkPlayer::run(int64_t now) {
-    if (!calculated_ || now < clock_.shown_at(calculated_at_)) return walk_->run(now);
-    const Position position = *calculated_;
-    calculated_.reset();
-    walk_->calculated(position);
+    const std::optional<int64_t> ready = calculation_.ready_at();
+    if (ready && now >= clock_.shown_at(*ready)) walk_->calculated(calculation_.take());
+    else walk_->run(now);
 }
 
 void WalkPlayer::received(int64_t end, const std::vector<uint8_t>& bytes, bool intact, Signal signal) {

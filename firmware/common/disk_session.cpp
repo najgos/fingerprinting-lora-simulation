@@ -29,6 +29,13 @@ void DiskSession::run(uint32_t now) {
     }
 }
 
+std::optional<uint32_t> DiskSession::wake_at() const {
+    if (!visible_ || (!asleep_ && !save_waits_)) return {};
+    const uint32_t save_at = last_write_ + SAVE_AFTER_MS;
+    if (!asleep_) return save_at;
+    return save_waits_ && is_due(save_at, leave_at_) ? save_at : leave_at_;
+}
+
 void DiskSession::connected(uint32_t now) {
     run(now);
     wanted_ = true;

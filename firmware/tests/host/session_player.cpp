@@ -1,55 +1,41 @@
 #include "session_player.h"
 
 #include <algorithm>
-#include <cstdio>
-#include <cstdlib>
 #include <fstream>
 #include <iostream>
 #include <sstream>
 
-#include "disk_session.h"
+#include "fake_usb.h"
 #include "serial_files.h"
 #include "text.h"
 
 namespace {
 
-class PrintingDriver : public DiskDriver {
+class PrintingDriver : public FakeUsb {
 public:
     uint32_t now = 0;
     bool new_writes = false;
-    bool is_visible() const { return visible_; }
     void say(const char* word) const { std::cout << now << " " << word << std::endl; }
 
     void show_disk() override {
-        visible_ = true;
+        FakeUsb::show_disk();
         say("disk-on");
     }
     void hide_disk() override {
-        visible_ = false;
+        FakeUsb::hide_disk();
         say("disk-off");
     }
-    void hold_writes(bool held) override { held_ = held; }
     bool has_new_writes() override { return new_writes; }
     void leave_bus() override { say("leave-bus"); }
     void join_bus() override { say("join-bus"); }
-    void saved(const std::vector<std::string>&) override {
-        check_image_is_safe();
+    void saved(const std::vector<std::string>& kept) override {
+        FakeUsb::saved(kept);
         say("saved");
     }
-    void failed(Status) override {
-        check_image_is_safe();
+    void failed(Status status) override {
+        FakeUsb::failed(status);
         say("failed");
     }
-
-private:
-    void check_image_is_safe() const {
-        if (!visible_ || held_) return;
-        std::fprintf(stderr, "the computer could write to the disk while it was taken over\n");
-        std::abort();
-    }
-
-    bool visible_ = false;
-    bool held_ = false;
 };
 
 // Prints the kind of each answer.

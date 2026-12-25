@@ -3,11 +3,12 @@
 
 #include <optional>
 
+#include "fake_calculation.h"
 #include "receiver_player.h"
 #include "walk.h"
 
 // The command `walk`, see "Interface" in .autopilot/DECISIONS.md.
-class WalkPlayer : public ReceiverPlayer, public WalkView, public PositionTask {
+class WalkPlayer : public ReceiverPlayer, public WalkView {
 public:
     explicit WalkPlayer(SimulatedFlash& flash) : ReceiverPlayer(flash, "walk") {}
 
@@ -15,7 +16,6 @@ public:
 
     void before(FlashOperation operation) override;
     void show(const WalkNews& news) override;
-    void calculate(const UpdateRequest& request) override;
 
 private:
     bool read_option(const std::string& name, const std::string& value) override;
@@ -27,11 +27,6 @@ private:
 
     WalkNames names_;
     uint32_t seed_ = 0;
-    int64_t calculate_us_ = 0;
-
-    // While it is played.
-    std::optional<Walk> walk_;
-    std::optional<WalkPositions> positions_;
-    std::optional<Position> calculated_;  // the walk is told at `calculated_at_`
-    int64_t calculated_at_ = 0;
+    FakeCalculation calculation_{now_};
+    std::optional<Walk> walk_;  // while it is played
 };

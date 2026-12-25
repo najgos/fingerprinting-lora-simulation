@@ -1,0 +1,134 @@
+#include "usb_disk_by_hand.h"
+
+namespace {
+
+constexpr size_t NAMED_KEPT = 3;  // files that were not taken over
+
+uint32_t milliseconds(int64_t time) {
+    return static_cast<uint32_t>(time / 1000);
+}
+
+const char* reason_of(Status status) {
+    switch (status) {
+        case Status::interrupted: return "the copying was interrupted, copy again";
+        case Status::damaged_disk: return "the disk is damaged, copy again";
+        case Status::no_space: return "there is not enough room";
+        default: return "the memory has failed";
+    }
+}
+
+std::vector<Text> with_reason(const char* headline, const char* reason) {
+    Screen screen;
+    screen.add(headline, Tone::bad, Form::large);
+    screen.add_long(reason);
+    return std::move(screen.texts);
+}
+
+}  // namespace
+
+// --- events ----------------------------------------------------------------------------------------------------------
+
+void UsbDiskByHand::happened(UsbEvent::Kind kind, int64_t time) {
+    now_ = time;
+    const uint32_t now = milliseconds(time);
+    switch (kind) {
+        case UsbEvent::connected: return session_.connected(now);
+        case UsbEvent::suspended: return session_.suspended(now);
+        case UsbEvent::resumed: return session_.resumed(now);
+        case UsbEvent::ejected: return session_.ejected(now);
+        case UsbEvent::written:
+            result_.clear();
+            return session_.written(now);
+    }
+}
+
+int64_t UsbDiskByHand::wake_at() const {
+    const std::optional<uint32_t> wake = session_.wake_at();
+    if (!wake) return NEVER;
+    return (now_ / 1000 + static_cast<int32_t>(*wake - milliseconds(now_))) * 1000;  // the 32 bits may overflow
+}
+
+void UsbDiskByHand::run(int64_t now) {
+    now_ = now;
+    session_.run(milliseconds(now));
+}
+
+bool UsbDiskByHand::keep_away(int64_t now) {
+    now_ = now;
+    return session_.start_measurement(milliseconds(now));
+}
+
+void UsbDiskByHand::let_come(int64_t now) {
+    now_ = now;
+    session_.finish_measurement(milliseconds(now));
+}
+
+// --- what the session does -------------------------------------------------------------------------------------------
+
+void UsbDiskByHand::making_disk() {
+    state_ = State::making;
+    keeper_.show_now();
+    usb_.making_disk();
+}
+
+void UsbDiskByHand::show_disk() {
+    state_ = State::there;
+    result_.clear();
+    usb_.show_disk();
+}
+
+void UsbDiskByHand::hide_disk() {
+    usb_.hide_disk();
+    state_ = State::leaving;
+    keeper_.show_now();
+}
+
+void UsbDiskByHand::hold_writes(bool held) {
+    usb_.hold_writes(held);
+    is_saving_ = held;
+    if (held) keeper_.show_now();
+}
+
+void UsbDiskByHand::saved(const std::vector<std::string>& kept) {
+    usb_.saved(kept);
+    Screen screen;
+    screen.add("SAVED", Tone::good, Form::large);
+    for (size_t i = 0; i < kept.size() && i < NAMED_KEPT; i++) {
+        screen.add_long("kept " + shown_name(kept[i]), Tone::attention);
+    }
+    if (kept.size() > NAMED_KEPT) screen.add("and " + std::to_string(kept.size() - NAMED_KEPT) + " more");
+    show_result(std::move(screen.texts));
+}
+
+void UsbDiskByHand::failed(Status status) {
+    usb_.failed(status);
+    if (state_ != State::making) return show_result(with_reason("NOT SAVED", reason_of(status)));
+    state_ = State::gone;
+    if (status != Status::no_space) return keeper_.tell(memory_failed("NO DISK"));
+    keeper_.tell({"USB", with_reason("NO DISK", "too many small files")});
+}
+
+void UsbDiskByHand::show_result(std::vector<Text> result) {
+    result_ = std::move(result);
+    if (state_ == State::there) return;
+    state_ = State::gone;
+    keeper_.tell({"DISK REMOVED", result_});
+}
+
+// --- the screen ------------------------------------------------------------------------------------------------------
+
+View UsbDiskByHand::view() const {
+    View view;
+    Screen& screen = view.screen;
+    screen.title = state_ == State::making ? "READING" : state_ == State::there ? "USB DISK" : "DISK REMOVED";
+    if (state_ == State::leaving || is_saving_) {
+        screen.add("SAVING", Tone::attention, Form::large);
+    } else if (state_ == State::there && !result_.empty()) {
+        screen.texts = result_;
+    } else if (state_ == State::there) {
+        screen.add("copy your files", Tone::attention);
+        screen.add("then eject the disk", Tone::quiet);
+    }
+    for (const Button button : {Button::up, Button::middle, Button::down}) view.no_button(button);
+    return view;
+}

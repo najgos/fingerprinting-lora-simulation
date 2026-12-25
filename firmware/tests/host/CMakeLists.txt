@@ -51,6 +51,7 @@ add_executable(fwhost
     ${FIRMWARE}/common/receiver/scan_by_hand.cpp
     ${FIRMWARE}/common/receiver/screen.cpp
     ${FIRMWARE}/common/receiver/site_files.cpp
+    ${FIRMWARE}/common/receiver/usb_disk_by_hand.cpp
     ${FIRMWARE}/common/receiver/walk_by_hand.cpp
     ${FIRMWARE}/common/recording.cpp
     ${FIRMWARE}/common/route.cpp

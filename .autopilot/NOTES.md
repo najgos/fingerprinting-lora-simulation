@@ -58,7 +58,10 @@
 - stage 2, stage review | for stage 4: `WalkFiles` drops the plan's radio settings, which a walk without a map needs
 - stage 2, stage review | for the old data of stage 3: a corrected map in use as `map.bin`
 - stage 3, review 1 | receiver/page.h:54 `List::chosen()` is never called
-- stage 3, review 1 | walk.h `seconds()` and `file_name()` had no caller in iteration 1: remove them if the walks by hand do not use them
-- stage 3, review 1 | receiver.cpp:264: when the flash cannot be read the main menu shows `free 0.0 MB`, which looks like a full one; `free ?` would be honest
 - stage 3, review 1 | scan.cpp:271: when no number is left for a new recording, the message tells to switch off and on, which cannot help (very rare)
 - stage 3, iteration 1 | E3.K6 needs glcdfont.c of Adafruit GFX 1.13.0 in firmware/.deps; `setup.sh` does not fetch it yet
+- stage 3, review 2 | usb_disk_by_hand.cpp:92: kept files are named with `shown_name` alone, so two of them can look the same; a kept name above 14 characters takes two rows, three of them with `SAVED` and `and N more` take 8
+- stage 3, review 2 | a file really named `Back`, `no map` or `no route` cannot be told from the line of the menu (very unlikely)
+- stage 3, review 2 | walk_by_hand.cpp:70 and 125: the choice of the title `REFRESH WALK` or `WALK` stands twice
+- stage 3, review 2 | walk_by_hand.cpp:25: `millimetres()` of a map wider than about 2,147 km does not fit into 32 bits; `Walk` limits it with `LARGEST_METRES`
+- stage 3, review 2 | the check E3.K5 does not try a disk that comes back while the message of the earlier one still waits

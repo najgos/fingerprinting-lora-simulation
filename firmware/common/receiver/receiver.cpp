@@ -27,9 +27,10 @@ uint8_t index_of(FileKind kind) {
 
 }  // namespace
 
-Receiver::Receiver(Store& store, Display& display, PositionTask& task, void* map_memory, uint32_t map_bytes,
+Receiver::Receiver(Store& store, Display& display, PositionTask& task, DiskDriver& usb, const ReceiverMemory& memory,
                    uint32_t seed)
-    : store_(store), display_(display), task_(task), map_memory_(map_memory), map_bytes_(map_bytes), seed_(seed) {
+    : store_(store), display_(display), task_(task), memory_(memory), seed_(seed),
+      disk_(store, usb, static_cast<uint8_t*>(memory.bytes), memory.disk_bytes, *this) {
     open_main_menu();
 }
 
@@ -72,15 +73,28 @@ void Receiver::changed(Button button, bool is_low, int64_t time) {
     update();
 }
 
+void Receiver::happened(UsbEvent::Kind kind, int64_t time) {
+    forget_before(time);
+    with_disk([&] { disk_.happened(kind, time); });
+    update();
+}
+
+void Receiver::calculated(const Position& position, int64_t now) {
+    forget_before(now);
+    if (walk_) walk_->calculated(position, now);
+    update();
+}
+
 int64_t Receiver::wake_at() const {
     if (shown_.empty()) return NOW;
-    const int64_t wake = std::min(buttons_.wake_at(), activity_wake_at());
+    const int64_t wake = std::min({buttons_.wake_at(), activity_wake_at(), disk_.wake_at()});
     return has_activity() ? std::min(wake, stations_.wake_at()) : wake;
 }
 
 void Receiver::run(int64_t now) {
     forget_before(now);
     if (activity_wake_at() <= now) run_activity(now);
+    if (disk_.wake_at() <= now) with_disk([&] { disk_.run(now); });
     stations_.run(now);
     const uint32_t steps = buttons_.run(now);
     if (steps > 0) {
@@ -101,6 +115,21 @@ void Receiver::run_activity(int64_t now) {
     leave_when_over();
 }
 
+// --- the USB disk ----------------------------------------------------------------------------------------------------
+
+// Something that can make the disk go. Then the free room is another one.
+template <typename Work>
+void Receiver::with_disk(const Work& work) {
+    const bool was_there = disk_.is_on_screen();
+    work();
+    if (was_there && !disk_.is_on_screen()) open_main_menu();
+}
+
+// It comes in place of the main menu, after the messages that would come before that.
+bool Receiver::is_free_for_disk() const {
+    return !has_activity() && page_ == Page::main_menu && messages_.empty() && !shows_battery();
+}
+
 // --- the screen ------------------------------------------------------------------------------------------------------
 
 // All later calls are about this time or a later one.
@@ -113,7 +142,19 @@ void Receiver::forget_before(int64_t time) {
 
 void Receiver::update() {
     leave_when_over();
+    if (disk_.is_kept_away() && is_free_for_disk()) disk_.let_come(now_);
     show_now();
+}
+
+// The same message does not wait twice: a computer that falls asleep every night would fill the memory with `SAVED`.
+void Receiver::tell(const Message& message) {
+    const auto is_same = [&](const WaitingMessage& waiting) {
+        const std::vector<Text>&a = waiting.message.texts, &b = message.texts;
+        return waiting.message.title == message.title &&
+               std::equal(a.begin(), a.end(), b.begin(), b.end(),
+                          [](const Text& one, const Text& other) { return one.text == other.text; });
+    };
+    if (std::none_of(messages_.begin(), messages_.end(), is_same)) messages_.push_back({new_page(), message});
 }
 
 void Receiver::show_now() {
@@ -130,10 +171,13 @@ void Receiver::show_now() {
     std::copy(std::begin(view.actions), std::end(view.actions), std::begin(shown_.back().actions));
 }
 
-// A message, or what is under it. The battery comes after all other messages, and never covers a measurement or walk.
+// The disk, or a message, or what is under it. The battery comes after all other messages, and never covers a measurement
+// or walk.
 View Receiver::view() const {
     View view;
-    if (!messages_.empty()) {
+    if (disk_.is_on_screen()) {
+        view = disk_.view();
+    } else if (!messages_.empty()) {
         const WaitingMessage& first = messages_.front();
         view = message_view(first.message.title, first.message.texts, first.number);
     } else if (is_reading_ || (has_activity() && !is_activity_ready())) {
@@ -164,7 +208,7 @@ bool Receiver::shows_battery() const {
     for (uint8_t device = 0; device < DEVICES; device++) {
         is_waiting = is_waiting || (is_weak(device) && (reported_ >> device & 1) == 0);
     }
-    if (!is_waiting || !messages_.empty() || is_reading_) return false;
+    if (!is_waiting || disk_.is_on_screen() || !messages_.empty() || is_reading_) return false;
     if (has_activity()) return is_activity_ready() && (scan_ ? scan_->can_be_covered() : walk_->can_be_covered());
     return page_ == Page::main_menu;
 }
@@ -232,7 +276,7 @@ void Receiver::act(const Action& action) {
         default: break;
     }
     if (scan_) return scan_->act(action);
-    if (walk_) return walk_->act(action);
+    if (walk_) return walk_->act(action, now_);
     if (action.page != page_number_) return;
     if (action.kind == Action::leave) return open_main_menu();
     if (action.kind == Action::more) shows_batteries_ = !shows_batteries_;
@@ -243,13 +287,15 @@ void Receiver::act(const Action& action) {
 
 void Receiver::step(uint32_t page, int64_t steps) {
     if (scan_) return scan_->step(page, steps);
-    if (page == page_number_ && !has_activity()) list_.step(steps);
+    if (walk_) return walk_->step(page, steps);
+    if (page == page_number_) list_.step(steps);
 }
 
 // The person has left the scan or walk, or an error has.
 void Receiver::leave_when_over() {
     const Exit exit = scan_ ? scan_->exit() : walk_ ? walk_->exit() : Exit::none;
     if (exit == Exit::none) return;
+    if (walk_) seed_ = walk_->next_seed();
     scan_.reset();
     walk_.reset();
     if (exit == Exit::other_files) choose_files();
@@ -261,15 +307,20 @@ void Receiver::leave_when_over() {
 void Receiver::open_main_menu() {
     is_reading_ = false;
     int32_t blocks = 0;
-    if (store_.free_blocks(blocks) != Status::ok) blocks = 0;
-    const uint32_t tenths = uint64_t{BLOCK_BYTES} * std::max<int32_t>(blocks, 0) / 100'000;
-    free_ = std::to_string(tenths / 10) + "." + std::to_string(tenths % 10) + " MB";
+    if (store_.free_blocks(blocks) == Status::ok) {
+        const uint32_t tenths = uint64_t{BLOCK_BYTES} * std::max<int32_t>(blocks, 0) / 100'000;
+        free_ = std::to_string(tenths / 10) + "." + std::to_string(tenths % 10) + " MB";
+    } else {
+        free_ = "?";
+    }
     page_ = Page::main_menu;
     page_number_ = new_page();
     list_ = List(MAIN_MENU, main_line_);
 }
 
+// The disk stays away from here on: opening a recording writes to the flash, and the map needs the memory of the disk.
 void Receiver::choose_in_main_menu(uint32_t line) {
+    if (!disk_.keep_away(now_)) return;
     main_line_ = line;
     if (line == INFORMATION_LINE) return open_information();
     activity_ = static_cast<Activity>(line);
@@ -368,10 +419,9 @@ void Receiver::open_files(FileKind kind) {
     const std::optional<std::string>& latest = latest_[index_of(kind)];
     const std::vector<std::string>& names = files_.of(kind);
     uint32_t chosen = 0;
-    std::vector<std::string> lines;
-    for (const std::string& name : names) {
-        if (latest == name) chosen = lines.size();
-        lines.push_back(shown_name(name));
+    std::vector<std::string> lines = shown_names(names);
+    for (uint32_t i = 0; i < names.size(); i++) {
+        if (latest == names[i]) chosen = i;
     }
     if (kind != FileKind::plan) {
         if (latest == "") chosen = lines.size();
@@ -409,7 +459,7 @@ bool Receiver::take(FileKind kind, const std::string& name) {
             case FileKind::map: {
                 Map map;
                 const auto site = has_plan_ ? std::optional(plan_.site) : std::nullopt;
-                problem = read_map(*file, site, map_memory_, map_bytes_, map);
+                problem = read_map(*file, site, memory_.bytes, memory_.map_bytes, map);
                 if (problem.empty()) walk_files_.take_from(map);
                 break;
             }
@@ -422,7 +472,9 @@ bool Receiver::take(FileKind kind, const std::string& name) {
     if (problem.empty()) return true;
     Screen screen;
     screen.add(WORDS[index_of(kind)].refused, Tone::bad, Form::large);
-    screen.add(shown_name(name), Tone::attention);
+    const std::vector<std::string>& names = files_.of(kind);
+    const auto place = std::find(names.begin(), names.end(), name) - names.begin();
+    screen.add(shown_names(names)[place], Tone::attention);  // as in the list
     screen.add_long(problem);
     tell({activity_title(), std::move(screen.texts)});
     if (is_choice(kind)) open_files(kind);
@@ -449,6 +501,6 @@ void Receiver::open_activity() {
     } else {
         const bool has_other_period = walk_files_.map && has_plan_ && plan_.period_ms != period;
         const WalkByHand::Choice choice = {activity_ == Activity::refresh_walk, has_other_period, has_others};
-        walk_.emplace(store_, walk_files_, choice, *clock_, task_, seed_, keeper);
+        walk_.emplace(store_, walk_files_, choice, *clock_, stations_, task_, seed_, keeper);
     }
 }

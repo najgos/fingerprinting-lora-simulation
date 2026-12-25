@@ -18,6 +18,7 @@ enum class Form : uint8_t {
     line,     // of a list
     chosen,   // the line of the list on which the person stands
     station,  // its number, drawn in a square, and its signal: `1 -71`
+    time,     // of a walk, in the top line
 };
 
 struct Text {
@@ -31,8 +32,8 @@ struct Text {
 struct SitePicture {
     Point area;  // width and height
     Point stations[STATIONS];
-    Point dot;       // the node
-    uint8_t facing;  // the direction in which the person has to face, 1 to 4
+    Point dot;       // the node, or the position
+    uint8_t facing;  // the direction in which the person has to face, 1 to 4, or 0 for no arrow
 };
 
 // Every colour and everything in the picture follows from the texts: two screens with the same text form are the same.
@@ -51,6 +52,7 @@ struct Screen {
     void add_beside(std::string text, Tone tone = Tone::plain, Form form = Form::normal) {
         texts.push_back({std::move(text), tone, form, true});
     }
+    void add_place(const Point& place);  // `x 20.0` and `y 10.1`, to 0.1 m
     void add_long(const std::string& text, Tone tone = Tone::plain);  // in as many rows as it needs
 };
 
@@ -62,3 +64,7 @@ std::string voltage(uint32_t millivolts);  // `3.90V`, rounded down: a weak batt
 // The name of a file for the screen: at most 18 characters, a longer one shortened in the middle, and `?` for
 // characters that are not ASCII.
 std::string shown_name(const std::string& name);
+
+// The same for the files of one list, so that no two of them look the same: names that would are cut where they begin
+// to differ, and numbered when that does not tell them apart.
+std::vector<std::string> shown_names(const std::vector<std::string>& names);

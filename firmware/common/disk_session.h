@@ -13,6 +13,8 @@
 //    not replace a whole one.
 #pragma once
 
+#include <optional>
+
 #include "store.h"
 
 // What the session needs from the USB driver and the display.
@@ -54,6 +56,7 @@ public:
         : store_(store), driver_(driver), image_(image), size_(size) {}
 
     void run(uint32_t now);  // to be called often, after the events that happened before `now`
+    std::optional<uint32_t> wake_at() const;  // or when this time comes; none while nothing is due by itself
 
     void connected(uint32_t now);  // the computer has set the device up
     void written(uint32_t now);    // the computer has changed the image

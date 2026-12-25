@@ -203,8 +203,7 @@ void ScanByHand::show_scan(View& view) const {
 void ScanByHand::show_ready(Screen& screen) const {
     screen.add("node " + number(measurement_.node), Tone::plain, Form::value);
     screen.add("direction " + number(measurement_.direction), Tone::attention, Form::value);
-    screen.add("x " + metres(place_.x));
-    screen.add_beside("y " + metres(place_.y));
+    screen.add_place(place_);
     stations_.show(screen);
     screen.picture = SitePicture{plan_.area, {}, place_, measurement_.direction};
     std::copy(std::begin(plan_.stations), std::end(plan_.stations), std::begin(screen.picture->stations));

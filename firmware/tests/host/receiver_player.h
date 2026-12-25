@@ -44,6 +44,7 @@ protected:
     // event of a live player the power goes off.
     void play_events(bool to_the_end = false);
     bool is_off() const { return is_off_; }
+    void stop(const std::string& problem);                   // no more events are played
     const std::string& problem() const { return problem_; }  // with an event of a live player
 
     int64_t own_time() const { return clock_.shown_at(now_); }
@@ -73,6 +74,7 @@ private:
     std::istream* input_ = nullptr;
     int64_t latest_ = 0;  // the time of the last event read
     std::string problem_;
+    bool is_stopped_ = false;
     bool is_off_ = false;  // the last event of a live player was read, and the time has come to it
     std::vector<Event> events_;
     size_t next_ = 0;     // the first event the receiver has not been told

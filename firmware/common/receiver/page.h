@@ -19,7 +19,9 @@ struct Action {
         begin,        // the scan or walk
         more,
         measure,      // `measurement`; counts on every page
-        open_menu,    // for `measurement`, node 0 for none
+        checkpoint,   // `number` is reached; counts on every page
+        leaving,      // checkpoint `number`; counts on every page
+        open_menu,    // of a scan: for `measurement`, node 0 for none
         show_again,   // `measurement`, to repeat it
         go_on,
         finish

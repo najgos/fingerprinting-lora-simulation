@@ -1,11 +1,13 @@
 // The whole receiver but its hardware: what the person sees and what the three buttons do, from power-up on. The main
-// menu, the choice of the files, information and messages are here; the scan and the walks have classes of their own.
+// menu, the choice of the files, information and messages are here; the scan, the walks and the USB disk have classes of
+// their own.
 #pragma once
 
 #include "heard_stations.h"
 #include "page.h"
 #include "scan_by_hand.h"
 #include "site_files.h"
+#include "usb_disk_by_hand.h"
 #include "walk_by_hand.h"
 
 class Display {
@@ -16,18 +18,26 @@ public:
     virtual int64_t show(const Screen& screen) = 0;
 };
 
+// One block, placed for floats. It holds the map, and at other times the image of the USB disk.
+struct ReceiverMemory {
+    void* bytes;
+    uint32_t map_bytes;   // so much of it for a map, see `read_map`
+    uint32_t disk_bytes;  // and so much for the disk
+};
+
 // Never waits and never reads a clock. Every time is in microseconds of the receiver's own clock, since power-up. The
 // flash is used within these calls, and one of them may take seconds then.
 //
-// What the board does, in a loop: it passes on everything that has happened in the meantime, in its order, frames and
-// contacts of the buttons with the time at which they happened, then calls `run` when `wake_at()` has come. The radio
-// goes on receiving during all calls.
+// What the board does, in a loop: it passes on everything that has happened in the meantime, in its order, with the
+// time at which it happened: frames, contacts of the buttons, the USB, positions. Then it calls `run` when `wake_at()`
+// has come. The radio goes on receiving during all calls.
 //
 // A press counts for what the screen showed at its first contact, however late the receiver comes to it.
 class Receiver : private ScreenKeeper {
 public:
-    // `map_memory`: see `read_map`. Walk number n since power-up has the random numbers of `seed` + n - 1.
-    Receiver(Store& store, Display& display, PositionTask& task, void* map_memory, uint32_t map_bytes, uint32_t seed);
+    // Walk number n since power-up has the random numbers of `seed` + n - 1.
+    Receiver(Store& store, Display& display, PositionTask& task, DiskDriver& usb, const ReceiverMemory& memory,
+             uint32_t seed);
     Receiver(const Receiver&) = delete;
     Receiver& operator=(const Receiver&) = delete;
 
@@ -35,6 +45,8 @@ public:
     void received(int64_t end, const uint8_t* bytes, uint32_t size, bool intact, Signal signal);
     void changed(Button button, bool is_low, int64_t time);   // the pin of a button, also while it bounces
     void measured_battery(uint16_t millivolts, int64_t now);  // of the receiver
+    void happened(UsbEvent::Kind kind, int64_t time);         // what the board must report: see `DiskSession`
+    void calculated(const Position& position, int64_t now);   // what `task` was asked for last
 
     int64_t wake_at() const;  // may be another moment after every call
     void run(int64_t now);
@@ -56,7 +68,7 @@ private:
 
     uint32_t new_page() override { return ++last_page_; }
     void show_now() override;
-    void tell(const Message& message) override { messages_.push_back({new_page(), message}); }
+    void tell(const Message& message) override;
 
     void forget_before(int64_t time);
     void update();
@@ -69,6 +81,10 @@ private:
     int64_t activity_wake_at() const;
     void run_activity(int64_t now);
     void leave_when_over();
+
+    template <typename Work>
+    void with_disk(const Work& work);
+    bool is_free_for_disk() const;
 
     void open_main_menu();
     void choose_in_main_menu(uint32_t line);
@@ -95,9 +111,9 @@ private:
     Store& store_;
     Display& display_;
     PositionTask& task_;
-    void* const map_memory_;
-    const uint32_t map_bytes_;
-    const uint32_t seed_;
+    const ReceiverMemory memory_;
+    uint32_t seed_;  // of the next walk
+    UsbDiskByHand disk_;
 
     int64_t now_ = 0;  // of the latest call
     Buttons buttons_;

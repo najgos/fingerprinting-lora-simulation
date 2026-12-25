@@ -53,7 +53,7 @@ Position WalkPositions::calculate(const UpdateRequest& request) {
     if (request.is_first) {
         live_.reset();
         random_.emplace(request.seed);
-        live_.emplace(map_, *random_);
+        live_.emplace(*request.map, *random_);
     }
     return live_->update(request.rssi);
 }
@@ -123,6 +123,12 @@ uint32_t Walk::time_at(int64_t now) const {
     return static_cast<uint32_t>(std::min<int64_t>(cycle() * period + part, DAY));
 }
 
+// When it is so many ms since cycle 0 by the clock of the receiver, as it is now.
+int64_t Walk::moment_of(uint64_t time) const {
+    return clock_.begin_of(first_ + static_cast<uint32_t>(time / files_.period_ms)) +
+           static_cast<int64_t>(time % files_.period_ms) * 1000;
+}
+
 int64_t Walk::wake_at() const {
     switch (state_) {
         case State::opening:
@@ -133,12 +139,9 @@ int64_t Walk::wake_at() const {
                 return *foreign_since_ + FOREIGN_CYCLES * 1000 * files_.period_ms;
             }
             return NEVER;
-        case State::walking: {
+        case State::walking:
             if (store_now_ || pending_.size() >= PENDING_BYTES) return NOW;
-            const uint64_t next = std::min<uint64_t>(update_end(updates_ + 1), DAY);
-            return clock_.begin_of(first_ + static_cast<uint32_t>(next / files_.period_ms)) +
-                   static_cast<int64_t>(next % files_.period_ms) * 1000;
-        }
+            return moment_of(std::min<uint64_t>(update_end(updates_ + 1), DAY));
         case State::ending: return store_now_ || calculated_ == updates_ ? NOW : NEVER;
         case State::none: break;
     }
@@ -308,7 +311,7 @@ void Walk::end_update() {
 
 void Walk::calculate_next() {
     if (is_calculating_ || uncalculated_.empty()) return;
-    const UpdateRequest request{calculated_ == 0, seed_, uncalculated_.front()};
+    const UpdateRequest request{&*files_.map, calculated_ == 0, seed_, uncalculated_.front()};
     uncalculated_.erase(uncalculated_.begin());
     is_calculating_ = true;
     task_.calculate(request);
