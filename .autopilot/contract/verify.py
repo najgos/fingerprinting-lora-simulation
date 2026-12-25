@@ -3,7 +3,9 @@
 verify.py [--stage N | --only E0.K1]   exit code 0: everything that ran has passed
 """
 import argparse
+import collections
 import concurrent.futures
+import contextlib
 import dataclasses
 import hashlib
 import io
@@ -13,6 +15,7 @@ import math
 import multiprocessing
 import os
 import pathlib
+import queue
 import random
 import re
 import shlex
@@ -21,6 +24,7 @@ import struct
 import subprocess
 import sys
 import tempfile
+import threading
 import time
 import traceback
 import zipfile
@@ -2248,7 +2252,8 @@ def same_places(got, want, limit, what):
         need(a is not None and math.dist(a, b) <= limit, f"{what}: position {i + 1} is {a} instead of {b}")
 
 
-@criterion("E2.K1", "map and routes are read as the program writes them, and refused with the reason of the document")
+@criterion("E2.K1", "map and routes are read as the program writes them, and refused with the reason of the document",
+           slow=True)
 def maps_and_routes():
     from lorasim.device_map import parse_device_map
     with tempfile.TemporaryDirectory(dir=TEMP) as folder:
@@ -3001,7 +3006,8 @@ def walk_power_cuts():
         parallel(cut, cuts(total, 160))
 
 
-@criterion("E2.K7", "every walk ends regularly: by the button, when the flash is full, after 24 hours, also too early")
+@criterion("E2.K7", "every walk ends regularly: by the button, when the flash is full, after 24 hours, also too early",
+           slow=True)
 def walk_ends():
     with tempfile.TemporaryDirectory(dir=TEMP) as folder:
         folder = pathlib.Path(folder)
@@ -3151,6 +3157,1635 @@ def older_flashes():
         for plan, following in (("plan.csv", "next 4 1"), ("plan-yard.csv", "next 2 4")):
             shown, _ = scan(flash, [], plan=plan)
             need(following in [w for _, w in shown], f"the scan of {plan} goes on with {shown} instead of {following}")
+
+
+# --- stage 3 --------------------------------------------------------------------------------------------------------
+# A person holds the receiver: looks at the screen, decides, and presses a button. The recordings are compared with those
+# of `fwhost scan` and `fwhost walk`, which the stages 1 and 2 have judged, with the same frames at the same times.
+
+MENU = ["Scan", "Refresh walk", "Walk", "Information"]
+UNPRESSED = 10 ** 15
+
+
+class Screen:
+    """What the receiver shows, from a line of fwhost."""
+
+    def __init__(self, line):
+        self.line, items = line, line.split("|")
+        need(len(items) >= 5, f"a screen with too few texts: {line!r}")
+        self.title, self.volt, *self.texts = items[:-3]
+        self.keys = tuple(items[-3:])  # what up, middle and down do
+        need(re.fullmatch(r"\d\.\d\dV", self.volt), f"the second text is no voltage: {line!r}")
+
+    def has(self, *texts):
+        return all(t in self.texts for t in texts)
+
+    def get(self, pattern):
+        """The groups of the only text of this form, or None."""
+        found = [m.groups() for t in self.texts if (m := re.fullmatch(pattern, t))]
+        need(len(found) <= 1, f"{len(found)} texts like {pattern!r}: {self.line!r}")
+        return found[0] if found else None
+
+    def number(self, name):
+        found = self.get(re.escape(name) + r" (\d+)")
+        need(found, f"no '{name} N' on the screen {self.line!r}")
+        return int(found[0])
+
+    @property
+    def measurement(self):
+        return self.number("node"), self.number("direction")
+
+    @property
+    def chosen(self):
+        found = [t[1:-1] for t in self.texts if t.startswith("[") and t.endswith("]")]
+        need(len(found) == 1, f"{len(found)} chosen lines: {self.line!r}")
+        return found[0]
+
+    @property
+    def list(self):
+        return [t.strip("[]") for t in self.texts]
+
+    @property
+    def is_ready(self):
+        return self.title == "SCAN" and self.keys == ("-", "START measuring", "menu")
+
+    @property
+    def is_message(self):
+        return self.keys == ("-", "ok", "-")
+
+    def says(self, words):
+        """A long text, perhaps broken into lines."""
+        return words in " ".join(self.texts)
+
+
+class Receiver:
+    """The receiver in the hand of a person. `air`: the stations around; `now`: us since power-up."""
+
+    def __init__(self, flash, *options, air=None, rng=None, bounce=True):
+        self.process = subprocess.Popen([str(a) for a in (host(), "receiver", flash, *options)], cwd=ROOT,
+                                        stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+        self.lines, self.rng, self.bounce = queue.Queue(), rng or random.Random(1), bounce
+        threading.Thread(target=self._read, daemon=True).start()
+        self.now, self.log, self.shown = 0, [], []
+        self.air, self.k, self.coming, self.silent, self.more = air, 0, [], (), []
+
+    def _read(self):
+        for line in self.process.stdout:
+            self.lines.put(line.decode())
+        self.lines.put(None)
+
+    def _write(self, t, text):
+        self.now = max(t, self.now + 1)
+        self.log.append((self.now, text))
+        try:
+            self.process.stdin.write(f"{self.now} {text}\n".encode())
+        except OSError:
+            self._crashed()
+
+    def _crashed(self):
+        self.process.kill()
+        with contextlib.suppress(OSError):
+            self.process.stdin.close()
+        said = self.process.stderr.read().decode(errors="replace")[-300:]
+        raise AssertionError(f"the receiver has stopped after {self.log[-3:]}: {said}")
+
+    def _world(self, until):
+        while self.air and self.air.begin(self.k) <= until:
+            self.coming += self.air.frames([self.k], self.silent)
+            self.k += 1
+        self.coming = sorted(self.coming + self.more)
+        self.more = []
+        while self.coming and self.coming[0][0] <= until:
+            self._write(*self.coming.pop(0))
+
+    def send(self, t, text):
+        self._world(t)
+        self._write(t, text)
+
+    def look(self, after=0):
+        """What the screen shows `after` us from now."""
+        self.send(self.now + after, "look")
+        try:
+            self.process.stdin.flush()
+        except OSError:
+            self._crashed()
+        while True:
+            try:
+                line = self.lines.get(timeout=60)
+            except queue.Empty:
+                raise AssertionError(f"no answer for 60 s after {self.log[-3:]}") from None
+            if line is None:
+                self._crashed()
+            t, what, screen = line.rstrip("\n").split(" ", 2)
+            if what == "look":
+                need(int(t) == self.now, f"the answer to 'look' is of {t} instead of {self.now}")
+                if self.shown:
+                    need(self.shown[-1][1].line == screen, f"'look' shows {screen!r}, but the last change was "
+                                                           f"{self.shown[-1][1].line!r}")
+                return Screen(screen)
+            need(what == "screen", f"a line that is no screen: {line!r}")
+            need(not self.shown or self.shown[-1][1].line != screen, f"the same screen is printed twice: {line!r}")
+            self.shown.append((int(t), Screen(screen)))
+
+    def before(self, t):
+        """What the screen showed at that time."""
+        return next((s for at, s in reversed(self.shown) if at <= t), None)
+
+    def until(self, condition, within, step=50_000):
+        """Looks again and again until the screen is as expected."""
+        end = self.now + within
+        while True:
+            screen = self.look(step)
+            if condition(screen):
+                return screen
+            need(self.now < end, f"after {within / 1e6} s the screen still shows {screen.line!r}")
+
+    def press(self, key, hold=80_000, pause=150_000):
+        """Presses a button, whose contact may bounce. The time of the first contact."""
+        first = self.now + pause + self.rng.randrange(997)
+        self._contact(first, "low", key)
+        self._contact(max(self.now + 1, first + hold), "high", key)
+        return self.touched
+
+    def _contact(self, t, level, key):
+        other = "high" if level == "low" else "low"
+        self.send(t, f"{level} {key}")
+        if level == "low":
+            self.touched = self.now
+        for _ in range(self.rng.randrange(4) if self.bounce else 0):
+            self.send(self.now + self.rng.randrange(50, 1500), f"{other} {key}")
+            self.send(self.now + self.rng.randrange(50, 1500), f"{level} {key}")
+
+    def tap(self, key, answer=100_000):
+        """Presses a button; the time of the first contact, and the screen at most 100 ms later (`answer`)."""
+        first = self.press(key, hold=min(70_000, answer - 20_000))
+        return first, self.look(max(1, first + answer - self.now))
+
+    def pick(self, line):
+        """Chooses a line of a list. Returns as `tap`."""
+        way = "down"
+        for _ in range(80):
+            screen = self.look()
+            if screen.chosen == line:
+                return self.tap("middle")
+            if line in screen.list:
+                way = "down" if screen.list.index(line) > screen.list.index(screen.chosen) else "up"
+            self.tap(way)
+            if self.look().chosen == screen.chosen:
+                need(line not in screen.list, f"'{way}' does not move in {screen.line!r}")
+                way = "up" if way == "down" else "down"
+        raise AssertionError(f"no line {line!r} in the list {self.look().line!r}")
+
+    def open(self, line, **files):
+        """From the main menu to the screen before a scan or walk. `files`: what to choose, by the word after WHICH."""
+        self.since, screen = self.pick(line)
+        for _ in range(4):
+            if screen.title == "READING" or "READING" in screen.texts:
+                screen = self.until(lambda s: "READING" not in (s.title, *s.texts), 20_000_000)
+            found = re.fullmatch(r"WHICH (\w+)\?", screen.title)
+            if not found:
+                return screen
+            self.since, screen = self.pick(files[found[1].lower()])
+        raise AssertionError(f"the receiver asks again and again: {screen.line!r}")
+
+    def ok(self):
+        """Closes a message, after the second in which it ignores every press."""
+        self.look(1_100_000)
+        return self.tap("middle")[1]
+
+    def off(self):
+        self.send(self.now + 10_000, "off")
+        return self.close(3)
+
+    def close(self, code=0):
+        try:
+            self.process.stdin.close()
+        except OSError:
+            pass
+        need(self.process.wait(60) == code, f"exit {self.process.returncode} instead of {code}: "
+                                            f"{self.process.stderr.read().decode(errors='replace')[-300:]}")
+
+    def frames(self, since, until=UNPRESSED):
+        return [e for e in self.log if since <= e[0] <= until and e[1].split(" ")[0] in ("frame", "damaged")]
+
+
+def same_files(real, model, what):
+    """The recordings of both flashes are the same, apart from the order of the rows of a walk."""
+    a, b = files(real), files(model)
+    need(sorted(a) == sorted(b), f"{what}: the files are {sorted(a)} instead of {sorted(b)}")
+    for name in a:
+        if name.startswith("walk-") and a[name] != b[name]:
+            x, y = (sorted(c[name].split(b"\n")) for c in (a, b))
+            other = sorted(set(x) ^ set(y))
+            need(x == y, f"{what}: {name} has other rows than with 'fwhost walk': {other[:4]}")
+            need(a[name].split(b"\n")[:6] == b[name].split(b"\n")[:6], f"{what}: the header of {name}")
+        else:
+            need(a[name] == b[name], f"{what}: {name} is not that of 'fwhost': {a[name][-90:]!r}, {b[name][-90:]!r}")
+
+
+def signals(rx, site, now):
+    """What stands beside every station at that time: a text, or None when it is too close to a change."""
+    said = {}
+    for s in range(1, 5):
+        own = [(t, e.split(" ")) for t, e in rx.frames(rx.since, now)
+               if e.startswith(f"frame {site.id.upper()}{s:02X}")]
+        if not own:
+            said[s] = f"{s} silent"
+        elif now - own[-1][0] < 110_000 or abs(now - own[-1][0] - 3 * site.period_ms * 1000) < 110_000:
+            said[s] = None
+        elif now - own[-1][0] > 3 * site.period_ms * 1000:
+            said[s] = f"{s} silent"
+        else:
+            weak = " !" if int(own[-1][1][1][18:20], 16) * 20 < 3500 else ""
+            said[s] = f"{s} {math.floor(int(own[-1][1][2]) / -2)}{weak}"
+    return said
+
+
+def need_signals(rx, site, screen):
+    for text in signals(rx, site, rx.now).values():
+        need(text is None or text in screen.texts, f"no '{text}' on the screen {screen.line!r}")
+
+
+@criterion("E3.K1", "one press acts once, at its first contact, on what the screen showed; holding runs through lists")
+def buttons():
+    with tempfile.TemporaryDirectory(dir=TEMP) as folder:
+        folder = pathlib.Path(folder)
+        site, plan = make_site(width=20.0, height=10.0, frames=3, **FAST)
+        flash = new_flash(folder, 256 * 1024, {"plan.csv": plan})
+
+        # The main menu with a contact that bounces
+        rng = random.Random(1)
+        rx, at = Receiver(flash, rng=rng), 0
+        need(rx.look(1000).title == "RECEIVER" and rx.look().chosen == "Scan", f"after power-up: {rx.look().line!r}")
+        need(rx.look().list[:4] == MENU and rx.look().keys == ("up", "choose", "down"), f"menu: {rx.look().line!r}")
+        for _ in range(60):
+            key = rng.choice(["up", "down"])
+            at = min(at + 1, 3) if key == "down" else max(at - 1, 0)
+            rx.press(key, hold=rng.choice([5000, 30_000, 80_000, 300_000]), pause=rng.choice([25_000, 60_000, 200_000]))
+            screen = rx.look(max(1, rx.touched + 100_000 - rx.now))
+            need(screen.chosen == MENU[at], f"after a press on {key}: {screen.chosen} instead of {MENU[at]}")
+        rx.pick("Information")
+        rx.press("middle", hold=3_000_000)  # held: no repetition, or the main menu would not stay
+        need(rx.look().title == "RECEIVER", f"the middle button held: {rx.look().line!r}")
+        rx.off()
+
+        # A button that is held at power-up
+        rx = Receiver(flash, bounce=False)
+        rx.send(0, "low middle")
+        need(rx.look(2_000_000).title == "RECEIVER", "a button held at power-up acts")
+        rx.send(rx.now + 1000, "high middle")
+        need(rx.look(200_000).title == "RECEIVER", "letting go of a button acts")
+        need(rx.tap("middle")[1].title == "SCAN", "after that the button does not act")
+        rx.off()
+
+        # A message ignores every press in its first second.
+        rx = Receiver(flash)
+        rx.look(500_000)
+        rx.send(rx.now + 1000, "battery 3400")
+        shown = rx.until(lambda s: s.is_message, 2_000_000, 10_000)
+        since = rx.shown[-1][0]
+        need(shown.has("BATTERY WEAK"), f"a weak battery: {shown.line!r}")
+        while rx.now < since + 800_000:
+            need(rx.tap("middle")[1].is_message, f"a message is gone after {rx.now - since} us")
+        rx.look(max(1, since + 1_050_000 - rx.now))
+        need(rx.tap("middle")[1].title == "RECEIVER", "a message cannot be closed after its first second")
+        rx.off()
+
+        # Pressed while the flash holds everything up: what counts is what the screen showed at that moment.
+        def stale(i):
+            mine = folder / f"stale{i}"
+            mine.mkdir()
+            flash = new_flash(mine, 256 * 1024, {"plan.csv": plan})
+            rng = random.Random(i)
+            rx = Receiver(flash, "--erase", 400, "--program", 20, air=Air(site, rng, loss=0), rng=rng)
+            rx.open("Scan")
+            rx.look(3 * rx.air.period)
+            rx.tap("middle")
+            rx.until(lambda s: s.is_ready, 5_000_000)
+            rx.press("middle")
+            rx.until(lambda s: s.has("STAND STILL"), 5_000_000, 10_000)
+            over = rx.shown[-1][0] + site.frames_per_direction * rx.air.period
+            t = rx.press("middle", pause=max(1000, over - 150_000 + i * 20_000 - rx.now))
+            rx.look(1_500_000)
+            showed = rx.before(t)
+            begun = [s for at, s in rx.shown if at > t and ("GET READY" in s.texts or "STAND STILL" in s.texts)
+                     and s.measurement != (1, 1)]
+            need(showed.is_ready or not begun, f"pressed at {t}, when the screen showed {showed.line!r}, and still "
+                                               f"{begun and begun[0].line!r} began")
+            need(not showed.is_ready or begun, f"pressed at {t} on START, and nothing began")
+            rx.off()
+        parallel(stale, range(24))
+
+        # 40,000 nodes: the plan opens fast, and holding a button reaches the end.
+        big = make_site("big", width=1990.0, height=1990.0, **FAST)[1]
+        flash = new_flash(folder, 2 << 20, {"plan.csv": big})
+        begun = time.monotonic()
+        rx = Receiver(flash)
+        screen = rx.open("Scan")
+        need(screen.has("nodes 40000", "left 160000"), f"a plan of 40,000 nodes: {screen.line!r}")
+        need(time.monotonic() - begun < 20, "opening a plan of 40,000 nodes takes too long")
+        rx.tap("middle")
+        rx.tap("down")
+        screen = rx.pick("Repeat")[1]
+        need(screen.title == "REPEAT" and screen.measurement == (1, 1), f"'Repeat' at first shows {screen.line!r}")
+
+        def index(screen):
+            node, direction = screen.measurement
+            return 4 * (node - 1) + direction - 1
+        for expected in (1, 2, 3, 4):
+            need(index(rx.tap("down")[1]) == expected, f"one forward: {rx.look().line!r}")
+        rx.press("down", hold=450_000)
+        need(index(rx.look()) == 5, "a button held for 450 ms repeats already")
+        rx.press("down", hold=1_500_000)
+        need(8 <= index(rx.look()) <= 60, f"held for 1.5 s: {index(rx.look()) - 5} steps")
+        last = index(rx.look())
+        need(index(rx.look(1_000_000)) == last, "after letting go the list still moves")
+        rx.press("down", hold=40_000_000)
+        need(rx.look().measurement == (40_000, 4), f"held for 40 s: only at {rx.look().line!r}")
+        need(rx.tap("down")[1].measurement == (40_000, 4), "the plan does not end")
+        need(rx.tap("up")[1].measurement == (40_000, 3), "one back from the end")
+        rx.close()
+
+
+@criterion("E3.K2", "files are taken or chosen as they should, refused with the reason, and can be compared")
+def choosing():
+    with tempfile.TemporaryDirectory(dir=TEMP) as folder:
+        folder = pathlib.Path(folder)
+        site, plan = make_site("garden 2", width=20.0, height=10.0, frames=2)
+        yard, yard_plan = make_site("yard", width=30.0, height=10.0, frames=2)
+        raw_map = map_with(map_of(folder, site), particles=100)
+        route = route_of(site, [(0, 0), (20, 0), (20, 10)])[0]
+        lines = route_of(site, [(0, 0), (20, 0), (20, 5), (0, 5), (0, 10), (20, 10)])[0]
+        far = route_of(yard, [(0, 0), (30, 0)])[0]
+        new_id = f"{map_id(raw_map)}"
+
+        def hold(name, content, size=512 * 1024):
+            (folder / name).mkdir()
+            return Receiver(new_flash(folder / name, size, content))
+
+        def keys(screen, *want):
+            need(screen.keys == want, f"the buttons are {screen.keys} instead of {want}: {screen.line!r}")
+
+        # Nothing there
+        rx = hold("empty", {"notes.txt": b"hello\n"})
+        for line in MENU[:3]:
+            screen = rx.open(line)
+            need(screen.is_message and screen.has("NO PLAN"), f"{line} without a plan: {screen.line!r}")
+            need(rx.ok().title == "RECEIVER", "after 'NO PLAN' the main menu does not come")
+        rx.close()
+
+        # One of each, under other names
+        rx = hold("one", {"My plan.txt": plan, "A": raw_map, "B": route, "scan-001.csv": SCAN})
+        screen = rx.open("Scan")
+        need(screen.title == "SCAN" and screen.has("garden 2", f"site {site.id}", f"nodes {len(site.nodes)}",
+                                                   f"left {4 * len(site.nodes)}", "room for all"),
+             f"before a scan: {screen.line!r}")
+        keys(screen, "back", "start", "-")
+        need(rx.tap("up")[1].title == "RECEIVER", "'back' does not lead to the main menu")
+        screen = rx.open("Walk")
+        need(screen.title == "WALK" and screen.has(f"site {site.id}", f"map {new_id}", "route 3 points")
+             and not screen.says("OTHER PERIOD"), f"before a walk: {screen.line!r}")
+        keys(screen, "back", "start", "-")
+        rx.tap("up")
+        screen = rx.open("Refresh walk")
+        need(screen.title == "REFRESH WALK" and screen.has(f"site {site.id}", "route 3 points")
+             and "map" not in screen.line.lower(), f"before a refresh walk: {screen.line!r}")
+        keys(screen, "back", "start", "-")
+        rx.tap("up")
+        seen, screen = "", rx.pick("Information")[1]
+        for _ in range(8):
+            need(screen.title == "INFORMATION", f"information: {screen.line!r}")
+            keys(screen, "-", "back", "more")
+            seen += "|" + "|".join(screen.texts) + "|"
+            screen = rx.tap("down")[1]
+        for text in (f"nodes {len(site.nodes)}", "recordings 1", *(f"{s} unknown" for s in range(1, 5))):
+            need(f"|{text}|" in seen, f"the pages of 'Information' do not show {text!r}: {seen}")
+        need(re.search(r"\|free 0\.\d MB\|", seen), f"the pages of 'Information' do not show the free memory: {seen}")
+        need(rx.tap("middle")[1].title == "RECEIVER", "'back' from 'Information'")
+        rx.close()
+
+        # Several
+        content = {"plan.csv": plan, "plan-b.csv": yard_plan, "map.bin": raw_map, "route.csv": route,
+                   "refresh.csv": lines, "a very long name of a route.csv": far}
+        rx = hold("several", content)
+        screen = rx.pick("Scan")[1]
+        need(screen.title == "WHICH PLAN?" and sorted(screen.list) == ["Back", "plan-b.csv", "plan.csv"]
+             and screen.list[-1] == "Back", f"two plans: {screen.line!r}")
+        keys(screen, "up", "choose", "down")
+        need(rx.pick("Back")[1].title == "RECEIVER", "'Back' in a list of files")
+        screen = rx.open("Scan", plan="plan-b.csv")
+        need(screen.has(f"site {yard.id}"), f"the second plan was chosen: {screen.line!r}")
+        keys(screen, "back", "start", "other plan")
+        screen = rx.tap("down")[1]
+        need(screen.title == "WHICH PLAN?" and screen.chosen == "plan-b.csv", f"'other plan': {screen.line!r}")
+        screen = rx.pick("plan.csv")[1]
+        need(screen.has(f"site {site.id}"), f"the other plan was chosen: {screen.line!r}")
+        rx.tap("up")
+        need(rx.pick("Scan")[1].chosen == "plan.csv", "the last choice is not offered first")
+        rx.pick("Back")
+        screen = rx.pick("Walk")[1]
+        while screen.title == "WHICH PLAN?" or screen.title == "WHICH MAP?":
+            screen = rx.pick("plan.csv" if screen.title == "WHICH PLAN?" else "map.bin")[1]
+        need(screen.title == "WHICH ROUTE?" and screen.list[-2:] == ["no route", "Back"]
+             and {"route.csv", "refresh.csv"} < set(screen.list) and len(screen.list) == 5,
+             f"three routes: {screen.line!r}")
+        short_name = next(t for t in screen.list[:-2] if t not in content)
+        need(len(short_name) <= 18 and short_name.startswith("a ver") and short_name.endswith(".csv"),
+             f"a long name stands there as {short_name!r}")
+        screen = rx.pick(short_name)[1]
+        need(screen.is_message and screen.has("ROUTE REFUSED"), f"a route of another site: {screen.line!r}")
+        screen = rx.ok()
+        need(screen.title == "WHICH ROUTE?", f"after a refused route: {screen.line!r}")
+        screen = rx.pick("refresh.csv")[1]
+        need(screen.has(f"map {new_id}", "route 6 points"), f"map and route chosen: {screen.line!r}")
+        keys(screen, "back", "start", "other files")
+        rx.close()
+
+        # Refused: with the reason, and nothing else takes the place
+        damaged = raw_map[:200] + bytes([raw_map[200] ^ 1]) + raw_map[201:]
+        yard_map = map_with(raw_map, site=int(yard.id, 16))
+        for name, one, reason in (("cut", raw_map[:-5], CUT), ("flipped", damaged, DAMAGED),
+                                  ("newer", map_with(raw_map, version=99), NEWER),
+                                  ("numbers", map_with(raw_map, noise=-1.0), NUMBERS),
+                                  ("other site", yard_map, OTHER_SITE)):
+            rx = hold(name, {"plan.csv": plan, "map.bin": one, "route.csv": route})
+            screen = rx.open("Walk", map="map.bin")
+            need(screen.is_message and screen.has("MAP REFUSED") and screen.says(reason) and screen.says("map.bin"),
+                 f"{name}: {screen.line!r} instead of {reason!r}")
+            screen = rx.ok()
+            need(screen.title == "WHICH MAP?" and "no map" in screen.list, f"{name}: then comes {screen.line!r}")
+            screen = rx.pick("no map")[1]
+            need(screen.has("NO MAP", "route 3 points"), f"{name}: without a map: {screen.line!r}")
+            keys(screen, "back", "walk anyway", "other files")
+            rx.close()
+        rx = hold("two maps", {"map-old.bin": raw_map, "map.bin": damaged, "route.csv": route})
+        screen = rx.open("Walk", map="map.bin")
+        need(screen.is_message and screen.has("MAP REFUSED"), f"the damaged one of two maps: {screen.line!r}")
+        need(rx.ok().title == "WHICH MAP?", "after the damaged one of two maps the list does not come")
+        rx.close()
+        for name, one in (("cut plan", plan[:-4]), ("plan with a gap", plan.replace(b"\n3,", b"\n4,", 1))):
+            rx = hold(name, {"plan.csv": one, "route.csv": route})
+            for line in MENU[:3]:
+                screen = rx.open(line)
+                need(screen.is_message and screen.has("PLAN REFUSED") and screen.says("plan.csv"),
+                     f"{name}, {line}: {screen.line!r}")
+                need(rx.ok().title == "RECEIVER", f"{name}: the main menu does not come")
+            rx.close()
+
+        # Without a route, with another period
+        rx = hold("no route", {"plan.csv": plan, "map.bin": raw_map})
+        screen = rx.open("Walk")
+        need(screen.has("NO ROUTE", f"map {new_id}"), f"without a route: {screen.line!r}")
+        keys(screen, "back", "walk anyway", "-")
+        rx.tap("up")
+        screen = rx.open("Refresh walk")
+        need(screen.has("NO ROUTE"), f"refresh walk without a route: {screen.line!r}")
+        keys(screen, "back", "walk anyway", "-")
+        rx.close()
+        other = re.sub(rb"#period,\d+", b"#period,5000", plan)
+        rx = hold("period", {"plan.csv": other, "map.bin": raw_map, "route.csv": route})
+        screen = rx.open("Walk")
+        need(screen.has("OTHER PERIOD"), f"a map with another period than the plan: {screen.line!r}")
+        keys(screen, "back", "walk anyway", "-")
+        rx.close()
+
+        # What fits is what scan and walk say.
+        many, many_plan = make_site("many", width=200.0, height=200.0, **FAST)
+        content = {"plan.csv": many_plan, "route.csv": route_of(many, [(0, 0), (200, 0)])[0]}
+        (folder / "room").mkdir()
+        flash = new_flash(folder / "room", 512 * 1024, content)
+        copy = folder / "room/copy.bin"
+        shutil.copy(flash, copy)
+        fits, left = map(int, re.fullmatch(r"fits (\d+) of (\d+)", scan(copy, [])[0][0][1]).groups())
+        seconds = int(play_walk(copy, [], "--plan", "plan.csv", "--route", "route.csv")[0][0][1].split(" ")[1])
+        need(fits < left and seconds >= 7200, "the check has another example")
+        rx = Receiver(flash)
+        screen = rx.open("Scan")
+        need(screen.has(f"left {left}", f"ROOM FOR {fits}"), f"a plan too large: {screen.line!r}, not {fits} of {left}")
+        rx.tap("up")
+        screen = rx.open("Refresh walk")
+        need(screen.has(f"room for {seconds // 3600} h"), f"room for a walk of {seconds} s: {screen.line!r}")
+        rx.close()
+
+
+def map_id(raw):
+    from lorasim.device_map import parse_device_map
+    return parse_device_map(raw).id
+
+
+# A scan by hand
+
+class Scanner:
+    """Does a scan by what the screen says, and knows from the document what it has to say."""
+
+    def __init__(self, folder, seed, site, plan, ppm=0):
+        self.site, self.rng, self.ppm = site, random.Random(f"by hand {seed}"), ppm
+        self.what = f"scan {seed}"
+        self.flash = new_flash(folder, 512 * 1024, {"plan.csv": plan})
+        self.model = folder / "model.bin"
+        shutil.copy(self.flash, self.model)
+        self.complete, self.marks, self.latest = set(), set(), None
+        self.target = first_open(site, set())
+        self.order = every(site)
+
+    def power(self):
+        """Switches on, opens the scan."""
+        self.rx = Receiver(self.flash, "--ppm", self.ppm, air=Air(self.site, self.rng, loss=0.05), rng=self.rng)
+        self.rx.look(self.rng.randrange(10_000, 900_000))
+        self.enter()
+
+    def enter(self):
+        rx = self.rx
+        left = len(set(self.order) - self.complete - self.marks)
+        screen = rx.open("Scan")
+        need(screen.has(f"left {left}"), f"{self.what}: {left} are left, not {screen.line!r}")
+        self.commands = []
+        rx.look(3 * rx.air.period)
+        rx.tap("middle")
+        self.target = what_next(files(self.model), self.site, self.marks)
+        self.see(rx.look(rx.air.period))
+
+    def leave(self, t, last):
+        """The scan is over by `finish` or `off`: `fwhost scan` records the same."""
+        scan(self.model, [*self.rx.frames(self.rx.since, t), *self.commands, (t, last)], "--ppm", self.ppm, ok=False)
+
+    def see(self, screen):
+        """The screen that waits for the person shows the right measurement."""
+        if self.target is None:
+            need(screen.has("ALL MEASURED") and screen.keys == ("-", "-", "menu"),
+                 f"{self.what}: nothing is left, but {screen.line!r}")
+            skipped = [m for m in self.order if m in self.marks - self.complete]
+            need(not skipped or screen.number("skipped") == len(skipped), f"{self.what}: skipped {screen.line!r}")
+            named = [tuple(map(int, m.groups())) for t in screen.texts
+                     if (m := re.fullmatch(r"node (\d+) direction (\d)", t))]
+            need(named == skipped[:3], f"{self.what}: names {named} as skipped instead of {skipped[:3]}")
+            need(len(skipped) <= 3 or screen.has(f"and {len(skipped) - 3} more"), f"{self.what}: {screen.line!r}")
+            return
+        need(screen.is_ready, f"{self.what}: {screen.line!r} instead of node {self.target}")
+        need(screen.measurement == self.target, f"{self.what}: shows {screen.measurement} instead of {self.target}")
+        x, y = self.site.nodes[self.target[0] - 1]
+        need(screen.has(f"x {x:.1f}", f"y {y:.1f}"), f"{self.what}: node at {x}, {y}: {screen.line!r}")
+        need_signals(self.rx, self.site, screen)
+
+    def menu(self, line, running=False):
+        """Opens the menu, judges it, and chooses the line. The time of the press."""
+        rx = self.rx
+        screen = rx.tap("down")[1]
+        need(screen.title == "SCAN MENU", f"{self.what}: the menu is {screen.line!r}")
+        ahead = first_open(self.site, self.complete | self.marks)
+        want = ["Repeat", "Finish scan", "Back"]
+        if self.target:
+            need(screen.has(f"{self.target[0]} direction {self.target[1]}"), f"{self.what}: menu {screen.line!r}")
+            want = ["Skip direction", "Skip whole node", "Repeat", "Finish scan", "Back"]
+            if self.target != ahead and not running:
+                want.insert(3, "Go to next")
+        got = [t for t in screen.list if t in (*want, "Go to next", "Skip direction", "Skip whole node")]
+        need(got == want, f"{self.what}: the menu has {got} instead of {want}")
+        left = len(set(self.order) - self.complete - self.marks)
+        need(running or screen.has(f"left {left}"), f"{self.what}: {left} are left, menu {screen.line!r}")
+        return rx.pick(line)
+
+    def measure(self, then):
+        """Starts the measurement shown. `then`: what else the person does while it runs. True: the power is off."""
+        rx, p = self.rx, self.rx.air.period
+        t, screen = rx.tap("middle")
+        self.commands.append((t, "start"))
+        self.marks.discard(self.target)
+        need(screen.measurement == self.target and screen.keys == ("-", "-", "menu")
+             and (screen.has("GET READY") or screen.has("STAND STILL")), f"{self.what}: started, {screen.line!r}")
+        rx.until(lambda s: s.has("STAND STILL"), 4 * p)
+        begun = next(at for at, s in rx.shown if at > t and s.has("STAND STILL"))
+        count = self.site.frames_per_direction
+        over = begun + count * p
+        screen = rx.look(p + p // 2)
+        cycle = screen.get(r"(\d+) of (\d+)")
+        need(cycle and int(cycle[1]) == count and abs(int(cycle[0]) - 1 - (rx.now - begun) / p) <= 1.1,
+             f"{self.what}: after {(rx.now - begun) / p:.1f} cycles the screen says {screen.line!r}")
+        k = rx.air.next_cycle(begun - p // 2)
+        heard = {s for (c, s) in rx.air.heard if k <= c and rx.air.begin(c) + (2 * s - 1) * p // 8 < rx.now}
+        fresh = {s for (c, s) in rx.air.heard if abs(rx.air.begin(c) + (2 * s - 1) * p // 8 - rx.now) < 20_000}
+        silent = screen.get(r"silent((?: \d)+)")
+        if not fresh:
+            said = set(map(int, silent[0].split())) if silent else set()
+            need(said == {1, 2, 3, 4} - heard and (said or screen.has("all heard")),
+                 f"{self.what}: heard {heard}, the screen says {screen.line!r}")
+        if then == "middle":
+            for key in ("middle", "up", "middle"):
+                rx.tap(key)
+        elif then == "off":
+            rx.look(self.rng.randrange(1, max(2, over - rx.now)))
+            rx.off()
+            self.leave(rx.now, "off")
+            same_files(self.flash, self.model, self.what)
+            self.settle()
+            return True
+        elif then:
+            t, after = self.menu(then, running=True)
+            need(t < over - p, "the check needs longer measurements")
+            if then == "Finish scan":
+                self.finish(after)
+                return False
+            if then.startswith("Skip"):
+                self.skip(t, then)
+                self.see(rx.look(p))
+                return False
+        done = self.target
+        self.complete.add(done)
+        self.latest = done
+        self.target = first_open(self.site, self.complete | self.marks)
+        screen = rx.until(lambda s: not s.has("STAND STILL"), over - rx.now + 2 * p)
+        need(rx.now > over - p // 2, f"{self.what}: the measurement is over too early")
+        self.see(screen)
+        return False
+
+    def skip(self, t, line):
+        n, d = self.target
+        self.commands.append((t, "skip node" if "node" in line else "skip direction"))
+        self.marks |= {(n, i) for i in range(1, 5)} if "node" in line else {(n, d)}
+        self.target = first_open(self.site, self.complete | self.marks)
+
+    def repeat(self):
+        rx = self.rx
+        screen = self.menu("Repeat")[1]
+        at = self.order.index(self.latest or self.order[0])
+        goal = max(0, min(len(self.order) - 1, at + self.rng.randrange(-5, 6)))
+        while True:
+            m = self.order[at]
+            state = "done" if m in self.complete else "skipped" if m in self.marks else "open"
+            need(screen.title == "REPEAT" and screen.keys == ("one back", "repeat this", "one forward")
+                 and screen.measurement == m, f"{self.what}: 'Repeat' shows {screen.line!r} instead of {m}")
+            need([t for t in screen.texts if t in ("done", "skipped", "open")] == [state],
+                 f"{self.what}: {m} is {state}, but {screen.line!r}")
+            if at == goal:
+                break
+            step = 1 if goal > at else -1
+            at += step
+            screen = rx.tap("down" if step > 0 else "up")[1]
+        t, screen = rx.tap("middle")
+        self.commands.append((t, "repeat {} {}".format(*m)))
+        self.target = m
+        self.see(rx.look(rx.air.period))
+
+    def finish(self, screen):
+        rx = self.rx
+        for key in self.rng.choice([(), ("middle",)]):
+            screen = rx.tap(key)[1]
+        need(screen.title == "FINISH SCAN?" and screen.keys == ("no, go on", "-", "yes, finish"),
+             f"{self.what}: 'Finish scan' shows {screen.line!r}")
+        t, screen = rx.tap("down")
+        need(rx.look(1000).title == "RECEIVER", f"{self.what}: after finishing: {screen.line!r}")
+        self.leave(t, "finish")
+
+    def settle(self):
+        """What the recordings say after the power was off."""
+        self.target = what_next(files(self.model), self.site, self.marks)
+
+    def work(self, steps, sessions):
+        """The whole scan, with everything a person may do; at the end nothing is left."""
+        self.power()
+        while True:
+            if self.target is None and steps <= 0:
+                break
+            steps -= 1
+            r = self.rng.random() if steps > 0 else 0
+            if self.target is None and r < 0.5:
+                self.repeat()
+            elif self.target is None or r > 0.96:
+                screen = self.menu("Finish scan")[1]
+                if self.rng.random() < 0.3:
+                    need(self.rx.tap("up")[1].title == "SCAN", f"{self.what}: 'no, go on' does not go on")
+                else:
+                    self.finish(screen)
+                    self.enter()
+            elif r > 0.88:
+                line = self.rng.choice(["Skip direction", "Skip direction", "Skip whole node"])
+                self.skip(self.menu(line)[0], line)
+                self.see(self.rx.look(self.rx.air.period))
+            elif r > 0.78:
+                self.repeat()
+                if self.rng.random() < 0.4 and self.target != first_open(self.site, self.complete | self.marks):
+                    ahead = first_open(self.site, self.complete | self.marks)
+                    if ahead:
+                        t, _ = self.menu("Go to next")
+                        self.commands.append((t, "repeat {} {}".format(*ahead)))
+                        self.target = ahead
+                        self.see(self.rx.look(self.rx.air.period))
+            else:
+                then = self.rng.choice(["", "", "", "middle", "Back", "Skip direction", "Skip whole node",
+                                        "Finish scan", "off"]) if steps > 0 else ""
+                was = self.rx
+                if then == "off" and sessions <= 0:
+                    then = ""
+                if self.measure(then):
+                    sessions -= 1
+                    self.power()
+                elif then == "Finish scan":
+                    self.enter()
+                need(was is self.rx or then == "off", "the check itself is wrong")
+        screen = self.menu("Finish scan")[1]
+        self.finish(screen)
+        self.rx.close()
+
+
+@criterion("E3.K3", "a whole scan by hand, by what the screen says, gives the recordings of 'scan'", slow=True)
+def scan_by_hand():
+    with tempfile.TemporaryDirectory(dir=TEMP) as folder:
+        folder = pathlib.Path(folder)
+
+        def one(seed):
+            where = folder / f"s{seed}"
+            where.mkdir()
+            site, plan = make_site(width=20.0, height=10.0, frames=20, **FAST) if seed % 4 else \
+                make_site(width=10.0, height=10.0, frames=4)
+            person = Scanner(where, seed, site, plan, ppm=[0, 60, -60][seed % 3])
+            person.work(30 if seed % 4 else 12, 3)
+            same_files(person.flash, person.model, person.what)
+            content = files(person.flash)
+            done = {tuple(m[:2]) for m in measurements(content, site) if m[2]}
+            need(done == person.complete, f"{person.what}: complete are {sorted(done ^ person.complete)[:4]} or not")
+            field_scan(where, site, content)
+
+        parallel(one, range(20))
+
+        # Stations silent, foreign ones, and one with a weak battery
+        site, plan = make_site(width=20.0, height=10.0, frames=6, **FAST)
+        rng = random.Random(3)
+        rx = Receiver(new_flash(folder, 256 * 1024, {"plan.csv": plan}), air=Air(site, rng, loss=0), rng=rng)
+        rx.silent = (2, 4)
+        rx.more = [(700_000 + i * 90_001, f"frame {'00000000' + frame_hex(site, 2, i)[8:]} 90 20") for i in range(60)]
+        rx.open("Scan")
+        rx.tap("middle")
+        screen = rx.look(4 * rx.air.period)
+        need_signals(rx, site, screen)
+        need(screen.has("2 silent", "4 silent"), f"two stations are silent: {screen.line!r}")
+        rx.tap("middle")
+        rx.until(lambda s: s.has("STAND STILL"), 4 * rx.air.period)
+        screen = rx.look(rx.air.period * 5 // 2)
+        need(screen.has("silent 2 4"), f"a measurement with two silent stations: {screen.line!r}")
+        rx.close()
+
+
+# Walks by hand
+
+class Walker:
+    """Walks by what the screen says. `fwhost walk` tells what has to stand in the file and on the screen."""
+
+    def __init__(self, folder, seed, site, content, kind, options=(), places=None):
+        self.site, self.rng, self.kind, self.options = site, random.Random(f"walk by hand {seed}"), kind, options
+        self.what, self.places = f"{kind} {seed}", places
+        self.flash = new_flash(folder, 1 << 20, content)
+        self.model = folder / "model.bin"
+        shutil.copy(self.flash, self.model)
+        self.walks, self.slow = 0, "--erase" in options
+        self.answer = 560_000 if self.slow else 100_000
+
+    def power(self, **air):
+        self.rx = Receiver(self.flash, *self.options, "--seed", 5, air=Air(self.site, self.rng, **air), rng=self.rng)
+        self.rx.look(self.rng.randrange(10_000, 900_000))
+
+    def walk(self, steps, names, files_chosen):
+        """`names`: the options of `fwhost walk` for the files."""
+        rx, p = self.rx, self.rx.air.period
+        self.walks += 1
+        title = "WALK" if self.kind == "Walk" else "REFRESH"
+        screen = rx.open(self.kind, **files_chosen)
+        since = rx.since
+        rx.look(3 * p)
+        t, screen = rx.tap("middle", self.answer)
+        commands = [(t, "start")]
+        need(screen.title == title and screen.keys[:2] != ("back", "start"), f"{self.what}: started, {screen.line!r}")
+        if screen.has("WAITING"):
+            need(screen.keys == ("-", "-", "menu"), f"{self.what}: waiting, {screen.line!r}")
+        rx.until(lambda s: re.fullmatch(r"\d+:\d\d", s.texts[0] if s.texts else ""), 4 * p + 2_000_000, p // 10)
+        total = len(self.places) if self.places else 0
+        self.next, self.counting, seen = 1, [], []
+        for _ in range(steps):
+            rx.look(self.rng.choice([1000, p // 3, p, 3 * p, p * 14 // 10]))
+            screen = rx.look()
+            self.running(screen, title, total)
+            seen.append((rx.now, screen))
+            r = self.rng.random()
+            if not self.places:
+                r = 1
+            if r < 0.5 and self.next <= total:
+                t, screen = rx.tap("middle", self.answer)
+                commands.append((t, "next"))
+                self.counting.append(self.next)
+                said, self.next = f"pressed {self.next}", self.next + 1
+            elif r < 0.6 and self.counting:
+                t, screen = rx.tap("up", self.answer)
+                commands.append((t, "same"))
+                self.counting.append(self.counting[-1])
+                said = f"pressed {self.counting[-1]}"
+            else:
+                screen = rx.tap("down", self.answer)[1]
+                want = [*([f"Skip checkpoint {self.next}"] if self.places and self.next <= total else []),
+                        *([f"Undo press {self.counting[-1]}"] if self.counting else []), "Finish walk", "Back"]
+                got = [x for x in screen.list if x.split(" ")[0] in ("Skip", "Undo", "Finish", "Back")]
+                need(screen.title == "WALK MENU" and got == want, f"{self.what}: menu {screen.line!r}, not {want}")
+                rx.look(self.rng.choice([1000, p, 2 * p]))  # the receiver goes on behind the menu
+                line = self.rng.choice([x for x in want if x != "Finish walk"])
+                t, screen = self.pick(line)
+                if line == "Back":
+                    continue
+                if line.startswith("Skip"):
+                    commands.append((t, "skip"))
+                    said, self.next = f"skipped {self.next}", self.next + 1
+                else:
+                    commands.append((t, "undo"))
+                    said = f"undone {self.counting.pop()}"
+                    self.next = self.counting[-1] + 1 if self.counting else 1
+            need(screen.has(said), f"{self.what}: no '{said}' on the screen {screen.line!r}")
+            self.running(screen, title, total)
+        rx.look(p)
+        rx.tap("down", self.answer)
+        screen = self.pick("Finish walk")[1]
+        need(screen.title == "FINISH WALK?" and screen.keys == ("no, go on", "-", "yes, finish"),
+             f"{self.what}: 'Finish walk' shows {screen.line!r}")
+        need(not total or screen.has(f"{total + 1 - self.next} checkpoints left"), f"{self.what}: {screen.line!r}")
+        need(rx.tap("up", self.answer)[1].title == title, f"{self.what}: 'no, go on' does not go on")
+        rx.tap("down", self.answer)
+        self.pick("Finish walk")
+        t = rx.press("down")
+        commands.append((t, "finish"))
+        screen = rx.until(lambda s: s.is_message, 8_000_000)
+        old = [int(m[1]) for n in files(self.model) if (m := re.fullmatch(r"walk-(\d+)\.csv", n))]
+        need(screen.has("SAVED") and screen.says(f"walk-{max(old, default=0) + 1:03d}.csv"),
+             f"{self.what}: at the end {screen.line!r}")
+        need(rx.ok().title == "RECEIVER", f"{self.what}: after the walk {rx.look().line!r}")
+        shown, _ = play_walk(self.model, [*rx.frames(since, t), *commands], *self.options, "--seed",
+                             5 + self.walks - 1, *names)
+        self.compare(shown, seen)
+
+    def pick(self, line):
+        rx = self.rx
+        for _ in range(8):
+            screen = rx.look()
+            if screen.chosen == line:
+                return rx.tap("middle", self.answer)
+            rx.tap("down" if screen.list.index(line) > screen.list.index(screen.chosen) else "up", self.answer)
+        raise AssertionError(f"{self.what}: {line!r} cannot be chosen in {rx.look().line!r}")
+
+    def running(self, screen, title, total):
+        """Next checkpoint, buttons and signals."""
+        need(screen.title == title, f"{self.what}: {screen.line!r} instead of the walk")
+        middle = f"CHECKPOINT {self.next}" if self.places and self.next <= total else "-"
+        up = f"LEAVING {self.counting[-1]} now" if self.counting else "-"
+        need(screen.keys == (up, middle, "menu"), f"{self.what}: buttons {screen.keys} instead of {(up, middle)}")
+        if self.places and self.next <= total:
+            need(screen.number("next") == self.next and screen.has(f"of {total}"), f"{self.what}: {screen.line!r}")
+            if self.kind != "Walk":
+                x, y = (float(c) for c in self.places[self.next - 1])
+                need(self.near(screen, x, y), f"{self.what}: checkpoint at {x}, {y}: {screen.line!r}")
+        else:
+            need(screen.has("ROUTE FINISHED") == bool(self.places), f"{self.what}: {screen.line!r}")
+        if not self.slow:
+            need_signals(self.rx, self.site, screen)
+
+    @staticmethod
+    def near(screen, x, y):
+        a, b = screen.get(r"x (\d+\.\d)"), screen.get(r"y (\d+\.\d)")
+        return a and b and abs(float(a[0]) - x) <= 0.051 and abs(float(b[0]) - y) <= 0.051
+
+    def compare(self, shown, seen):
+        """Time and position on the screen are those of the walk."""
+        begun = next(t for t, w in shown if w == "begin")
+        at = [(t, w.split(" ")[1:]) for t, w in shown if w.startswith("position")]
+        judged = 0
+        for t, screen in seen:
+            clock = [int(x) for x in screen.texts[0].split(":")]
+            elapsed = sum(x * 60 ** i for i, x in enumerate(reversed(clock)))
+            need(-1.15 <= elapsed - (t - begun) / 1e6 <= 0.1, f"{self.what}: after {(t - begun) / 1e6:.1f} s the time "
+                                                              f"is {screen.texts[0]}")
+            if self.kind != "Walk" or any(abs(t - x) < (700_000 if self.slow else 110_000) for x, _ in at):
+                continue
+            latest = [w for x, w in at if x < t]
+            if latest:
+                judged += 1
+                x, y, heard = latest[-1]
+                need(self.near(screen, float(x), float(y)) and screen.number("heard") == int(heard),
+                     f"{self.what}: the position is {latest[-1]}, the screen {screen.line!r}")
+            else:
+                need(not screen.get(r"heard (\d)"), f"{self.what}: a position too early, {screen.line!r}")
+        self.judged = getattr(self, "judged", 0) + judged
+
+
+@criterion("E3.K4", "both walks by hand, by what the screen says, give the recordings of 'walk'", slow=True)
+def walk_by_hand():
+    points = [(5, 5), (55, 5), (55.5, 20.25), (10, 35), (0, 0), (60, 40), (30, 20)]
+    with tempfile.TemporaryDirectory(dir=TEMP) as folder:
+        folder = pathlib.Path(folder)
+        sites = [make_site(), make_site("fast", **FAST)]
+        maps = [map_with(map_of(folder, s), particles=100) for s, _ in sites]
+
+        def one(seed):
+            where = folder / f"w{seed}"
+            where.mkdir()
+            site, plan = sites[seed % 2]
+            route, places = route_of(site, points)
+            content = {"plan.csv": plan, "map.bin": maps[seed % 2], "route.csv": route}
+            options = ["--ppm", [0, 60, -60][seed % 3]]
+            if seed % 8 == 4:
+                options += ["--erase", 45, "--calculate", 1500]
+            kind = "Refresh walk" if seed % 3 == 1 else "Walk"
+            names = ["--map", "map.bin"] if kind == "Walk" else ["--plan", "plan.csv"]
+            chosen = {}
+            if seed % 5 == 3:
+                content["other.csv"] = route_of(site, points[:2])[0]
+                chosen = {"route": "no route"}
+                places = None
+            else:
+                names += ["--route", "route.csv"]
+            person = Walker(where, seed, site, content, kind, options, places)
+            person.power(loss=[0, 0.1, 0.4][seed // 2 % 3])
+            for _ in range(1 + seed % 2):
+                person.walk(14, names, chosen)
+            person.rx.close()
+            same_files(person.flash, person.model, person.what)
+            need(kind != "Walk" or person.judged >= 3, "the check judges too few positions")
+            for name, raw in walks_of(person.flash).items():
+                need((b"#map,none" in raw) == (kind != "Walk"), f"{person.what}: {name} has the wrong map")
+                field_walk(where, raw, site)
+
+        parallel(one, range(24))
+
+        # Waiting: nobody is heard, or another site
+        site, plan = sites[1]
+        far = make_site("far", width=80.0, **FAST)[0]
+        content = {"plan.csv": plan, "map.bin": maps[1], "route.csv": route_of(site, points)[0]}
+        for name, air in (("nobody", None), ("another site", Air(far, random.Random(4), loss=0))):
+            rx = Receiver(new_flash(folder, 512 * 1024, content), air=air)
+            rx.open("Walk")
+            rx.tap("middle")
+            screen = rx.look(6_000_000)
+            need(screen.title == "WALK" and screen.has("OTHER SITE" if air else "WAITING")
+                 and screen.keys == ("-", "-", "menu"), f"{name}: {screen.line!r}")
+            need(rx.tap("middle")[1].line == screen.line, f"{name}: a press before cycle 0 changes the screen")
+            need(rx.tap("down")[1].list[-2:] == ["Finish walk", "Back"], f"{name}: menu {rx.look().line!r}")
+            rx.pick("Finish walk")
+            rx.press("down")
+            screen = rx.until(lambda s: s.is_message, 2_000_000)
+            need(screen.has("NOTHING SAVED"), f"{name}: at the end {screen.line!r}")
+            need(rx.ok().title == "RECEIVER", f"{name}: then comes {rx.look().line!r}")
+            rx.close()
+
+        # Too short; one without any frame after the beginning; more than an hour
+        site, plan = sites[0]
+        content = {"plan.csv": plan, "route.csv": route_of(site, points)[0]}
+        for text, seconds, silent in (("too short", 0.5, ()), ("no frames", 9, (1, 2, 3, 4)),
+                                      ("no frames", 3700, (1, 2, 3, 4))):
+            name = f"a walk of {seconds} s"
+            rx = Receiver(new_flash(folder, 512 * 1024, content), air=Air(site, random.Random(6), 400_000, loss=0))
+            rx.open("Refresh walk")
+            rx.look(4_200_000)
+            rx.silent = silent
+            rx.look(max(1, rx.air.begin(rx.k) - rx.now + 1000))
+            rx.tap("middle")
+            rx.until(lambda s: re.match(r"\d+:\d\d", s.texts[0]), 13_000_000)
+            screen = rx.look(int(seconds * 1e6))
+            need(seconds < 3600 or re.fullmatch(r"1:01:4\d", screen.texts[0]), f"an hour later: {screen.line!r}")
+            rx.tap("down")
+            rx.pick("Finish walk")
+            rx.press("down")
+            screen = rx.until(lambda s: s.is_message, 2_000_000)
+            need(screen.has("SAVED") and screen.has(text), f"{name}: {screen.line!r}")
+            rx.close()
+
+
+@criterion("E3.K5", "USB disk, weak batteries, a full and a broken flash: right messages at the right time")
+def messages():
+    with tempfile.TemporaryDirectory(dir=TEMP) as folder:
+        folder = pathlib.Path(folder)
+        site, plan = make_site(width=20.0, height=10.0, frames=4, **FAST)
+        yard_plan = make_site("yard", width=30.0, height=10.0)[1]
+        pc = folder / "from-the-computer.csv"
+        pc.write_bytes(yard_plan)
+        route = route_of(site, [(i % 20, 5 * (i % 2)) for i in range(400)])[0]
+
+        def hold(content, size=512 * 1024):
+            flash = new_flash(folder, size, content)
+            rx = Receiver(flash, air=Air(site, random.Random(2), loss=0))
+            rx.flash = flash
+            return rx
+
+        def usb(rx, text, after=200_000):
+            rx.send(rx.now + after, text)
+
+        # The disk
+        rx = hold({"plan.csv": plan})
+        usb(rx, "connect")
+        screen = rx.look(100_000)
+        need(screen.title == "USB DISK" and screen.has("copy your files") and screen.keys == ("-", "-", "-"),
+             f"connected: {screen.line!r}")
+        for key in ("middle", "up", "down"):
+            need(rx.tap(key)[1].title == "USB DISK", f"'{key}' leaves the disk")
+        usb(rx, f"copy new plan.csv {pc}")
+        need(not rx.look(4_500_000).has("SAVED"), "'SAVED' before the files are safe")
+        need(rx.look(700_000).has("SAVED"), f"5 s after copying: {rx.look().line!r}")
+        usb(rx, "delete plan.csv")
+        need(not rx.look(1_000_000).has("SAVED"), "'SAVED' still stands there after another change")
+        usb(rx, "eject")
+        screen = rx.look(100_000)
+        need(screen.is_message and screen.has("SAVED"), f"ejected: {screen.line!r}")
+        need(rx.ok().title == "RECEIVER", f"after ejecting: {rx.look().line!r}")
+        screen = rx.open("Scan")
+        need(screen.has("nodes 8"), f"the copied plan is not the only one: {screen.line!r}")
+        rx.off()
+        need(files(rx.flash).get("new plan.csv") == yard_plan and "plan.csv" not in files(rx.flash),
+             f"after the USB disk the files are {sorted(files(rx.flash))}")
+
+        # The cable is pulled: early, and while copying
+        for wait, text in ((2_000_000, "SAVED"), (300_000, "NOT SAVED")):
+            rx = hold({"plan.csv": plan})
+            usb(rx, "connect")
+            usb(rx, f"copy new.csv {pc}")
+            usb(rx, "suspend", wait)
+            need(rx.look(2_800_000).title == "USB DISK", "a short sleep already hides the disk")
+            screen = rx.look(400_000)
+            need(screen.is_message and screen.has(text), f"pulled {wait} us after copying: {screen.line!r}")
+            need(rx.ok().title == "RECEIVER", f"after pulling the cable: {rx.look().line!r}")
+            rx.off()
+            need(("new.csv" in files(rx.flash)) == (text == "SAVED"), f"{text}, but the files are not so")
+
+        # Connected during a measurement and a walk: nothing changes until the main menu is back.
+        rx = hold({"plan.csv": plan, "route.csv": route})
+        rx.open("Scan")
+        rx.look(800_000)
+        rx.tap("middle")
+        rx.tap("middle")
+        usb(rx, "connect")
+        need(rx.look(100_000).title == "SCAN", "the disk comes during a measurement")
+        rx.until(lambda s: s.is_ready and s.measurement == (1, 2), 3_000_000)
+        rx.tap("down")
+        rx.pick("Finish scan")
+        rx.tap("down")
+        need(rx.look(100_000).title == "USB DISK", f"after the scan the disk does not come: {rx.look().line!r}")
+        usb(rx, "eject")
+        rx.look(100_000)
+        need(rx.ok().title == "RECEIVER", "after ejecting")
+        rx.open("Refresh walk")
+        usb(rx, "connect")
+        need(rx.look(100_000).title == "REFRESH WALK", "the disk comes before a walk")
+        need(rx.tap("up")[1] and rx.look(100_000).title == "USB DISK", "after 'back' the disk does not come")
+        rx.close()
+
+        # A weak battery: the station first during a measurement, then the receiver, each once
+        rx = hold({"plan.csv": plan, "route.csv": route})
+        need(rx.look(100_000).volt == "3.90V", f"the voltage: {rx.look().line!r}")
+        rx.open("Scan")
+        rx.look(800_000)
+        rx.tap("middle")
+        rx.tap("middle")
+        rx.until(lambda s: s.has("STAND STILL"), 2_000_000)
+        rx.silent = (3,)
+        rx.more = [(rx.air.begin(rx.k + i) + 5 * rx.air.period // 8,
+                    f"frame {frame_hex(site, 3, rx.air.counter + rx.k + i, 172)} 100 20") for i in range(400)]
+        rx.send(rx.now + 50_000, "battery 3440")
+        rx.until(lambda s: not s.has("STAND STILL"), 3_000_000, 10_000)
+        need(not any(s.is_message and s.has("STAND STILL") for _, s in rx.shown), "a message in a measurement")
+        rx.until(lambda s: s.is_message and s.has("BATTERY WEAK"), 1_000_000)
+        found = ""
+        while rx.look().is_message:
+            found += " " + " ".join(rx.look().texts)
+            rx.ok()
+        need("receiver 3.44V" in found and "station 3 3.44V" in found, f"weak batteries: {found}")
+        screen = rx.look(500_000)
+        need(screen.is_ready and screen.volt == "3.44V", f"after the messages: {screen.line!r}")
+        need(any(re.fullmatch(r"3 -\d+ !", t) for t in screen.texts), f"no '!' at station 3: {screen.line!r}")
+        for _ in range(5):
+            need(not rx.look(400_000).is_message, "a weak battery is reported again")
+        rx.tap("down")
+        rx.pick("Finish scan")
+        rx.tap("down")
+        screen, seen = rx.pick("Information")[1], ""
+        for _ in range(8):
+            seen += "|" + "|".join(screen.texts) + "|"
+            screen = rx.tap("down")[1]
+        need("|1 3.70V|" in seen and "|3 3.44V|" in seen, f"the batteries of the stations: {seen}")
+        rx.tap("middle")
+        rx.close()
+        rx = hold({"plan.csv": plan, "route.csv": route})
+        rx.send(1000, "battery 3500")
+        need(not rx.look(500_000).is_message and rx.look().volt == "3.50V", "3.50 V is not weak")
+        rx.open("Refresh walk")
+        rx.look(800_000)
+        rx.tap("middle")
+        rx.until(lambda s: s.keys[1] == "CHECKPOINT 1", 3_000_000)
+        rx.send(rx.now + 1000, "battery 3300")
+        for i in range(1, 12):
+            screen = rx.tap("middle")[1]
+            need(screen.has(f"pressed {i}") and screen.volt == "3.30V", f"a weak battery on a walk: {screen.line!r}")
+        rx.tap("down")
+        rx.pick("Finish walk")
+        rx.press("down")
+        need(rx.until(lambda s: s.is_message, 3_000_000).has("SAVED"), "the end of a walk with a weak battery")
+        need(rx.ok().has("BATTERY WEAK") or rx.look(500_000).has("BATTERY WEAK"), "after the walk: no message")
+        rx.close()
+
+        # The flash is full: no measurement begins, and a walk ends with a message that no press takes away at once.
+        junk = b"x" * (256 * 1024)
+        while True:
+            flash = new_flash(folder, 256 * 1024, {"plan.csv": plan, "route.csv": route})
+            if fw("put", flash, "junk", data=junk, ok=False).returncode == 0:
+                break
+            junk = junk[:-4096]
+        for spare, line in ((0, "Scan"), (0, "Refresh walk"), (28_672, "Refresh walk")):
+            rx = hold({"plan.csv": plan, "route.csv": route, "junk": junk[spare:]}, 256 * 1024)
+            screen = rx.open(line)
+            rx.look(800_000)
+            if not spare:
+                need(line != "Scan" or screen.has("ROOM FOR 0"), f"a full flash: {screen.line!r}")
+                screen = rx.tap("middle")[1]
+                if screen.is_ready:
+                    screen = rx.tap("middle")[1]
+                screen = screen if screen.is_message else rx.until(lambda s: s.is_message, 2_000_000)
+                need(screen.has("MEMORY FULL"), f"{line} on a full flash: {screen.line!r}")
+                rx.close()
+                continue
+            rx.tap("middle")
+            rx.until(lambda s: s.keys[1] == "CHECKPOINT 1", 3_000_000)
+            for _ in range(4000):
+                if rx.tap("middle")[1].is_message:
+                    break
+            at = next(t for t, s in rx.shown if s.is_message)
+            screen = rx.before(at)
+            need(screen.has("MEMORY FULL", "SAVED") and screen.says("walk-001.csv"), f"full: {screen.line!r}")
+            while rx.now < at + 700_000:
+                need(rx.tap("middle")[1].is_message, "a press takes the message of the full flash away at once")
+            need(rx.ok().title == "RECEIVER", f"after the full flash: {rx.look().line!r}")
+            rx.close()
+            raw = files(rx.flash)["walk-001.csv"]
+            need(re.search(rb"\n\d+,end,,,,,\n$", raw), f"the walk on a full flash ends with {raw[-60:]!r}")
+
+        # The flash is broken.
+        for line in ("Scan", "Refresh walk"):
+            rx = hold({"plan.csv": plan, "route.csv": route})
+            rx.open(line)
+            rx.look(800_000)
+            rx.tap("middle")
+            if line == "Scan":
+                rx.tap("middle")
+            rx.look(800_000)
+            rx.send(rx.now + 1000, "break")
+            screen = rx.until(lambda s: s.is_message, 8_000_000)
+            need(screen.has("MEMORY FAILED") and not screen.has("SAVED"), f"{line}, broken flash: {screen.line!r}")
+            rx.close()
+
+
+# The pictures
+
+FONT_SHA = "bd6d60ecb9cc350a83f209d7c62de2fe5f6ce3402d5598cde2988b5b44e83e02"
+
+
+def font():
+    """The built-in font of Adafruit GFX 1.13.0: 5 columns for every character, the lowest bit on top."""
+    for path in sorted((ROOT / "firmware/.deps").glob("*/glcdfont.c")):
+        raw = path.read_bytes()
+        if hashlib.sha256(raw).hexdigest() == FONT_SHA:
+            text = raw.decode("latin-1")
+            return [int(x, 16) for x in re.findall(r"0x[0-9A-Fa-f]{2}", text[text.index("{"):text.rindex("}")])]
+    raise AssertionError("firmware/.deps/*/glcdfont.c of Adafruit GFX 1.13.0 is not there")
+
+
+class Picture:
+    def __init__(self, folder, name):
+        raw = (folder / f"{name}.ppm").read_bytes()
+        need(raw.startswith(b"P6\n240 240\n255\n"), f"{name}.ppm is no picture of 240 x 240: {raw[:20]!r}")
+        self.name, self.raw = name, raw[15:]
+        need(len(self.raw) == 240 * 240 * 3, f"{name}.ppm has {len(raw)} bytes")
+        self.lines = [x.split(" ") for x in (folder / f"{name}.txt").read_text().splitlines()]
+
+    def at(self, x, y):
+        i = 3 * (240 * y + x)
+        return self.raw[i:i + 3]
+
+    def line(self, word):
+        found = [x[1:] for x in self.lines if x[0] == word]
+        need(len(found) <= 1, f"{self.name}: more than one line '{word}'")
+        return found[0] if found else None
+
+    def places(self, colour, box):
+        x0, y0, x1, y1 = box
+        want = bytes.fromhex(colour)
+        found = [(x, y) for y in range(y0, y1 + 1) for x in range(x0, x1 + 1) if self.at(x, y) == want]
+        need(found, f"{self.name}: nothing in the picture has the colour {colour}")
+        return found
+
+
+def contrast(a, b):
+    def light(colour):
+        parts = [c / 255 for c in colour]
+        parts = [c / 12.92 if c <= 0.04045 else ((c + 0.055) / 1.055) ** 2.4 for c in parts]
+        return 0.2126 * parts[0] + 0.7152 * parts[1] + 0.0722 * parts[2]
+    high, low = sorted((light(a), light(b)), reverse=True)
+    return (high + 0.05) / (low + 0.05)
+
+
+def judge_picture(folder, name, screen, glyphs):
+    """Every text of the screen stands in the picture as described, whole and alone."""
+    picture = Picture(folder, name)
+    drawn = []
+    for cells in picture.lines:
+        if cells[0] != "text":
+            need(cells[0] in ("picture", "area", "dot", "arrow"), f"{name}.txt: {cells}")
+            continue
+        x, y, size, colour, text = int(cells[1]), int(cells[2]), int(cells[3]), cells[4], " ".join(cells[5:])
+        need(text and all(32 <= ord(c) < 127 for c in text), f"{name}: a text that is no ASCII: {text!r}")
+        need(size >= 2 and x >= 0 and y >= 0 and x + (6 * len(text) - 1) * size <= 240 and y + 7 * size <= 240,
+             f"{name}: {text!r} at {x}, {y} in size {size} does not fit the screen")
+        drawn.append((y, x, size, text))
+        fore = bytes.fromhex(colour)
+        for i, c in enumerate(text):
+            back = {picture.at(x + (6 * i + 4) * size, y)} if c == " " else set()
+            for column in range(5):
+                bits = glyphs[5 * ord(c) + column]
+                for row in range(8):
+                    left, top = x + (6 * i + column) * size, y + row * size
+                    if top + size > 240:
+                        continue
+                    for px, py in ((left, top), (left + size - 1, top + size - 1)):
+                        here = picture.at(px, py)
+                        if bits >> row & 1:
+                            need(here == fore, f"{name}: {text!r} is not whole at {px}, {py}")
+                        else:
+                            back.add(here)
+            need(len(back) == 1 and fore not in back, f"{name}: {c!r} of {text!r} has no clear background")
+            need(text == "-" or contrast(fore, back.pop()) >= 4.5, f"{name}: {text!r} has too little contrast")
+    letters = collections.Counter("".join(t for *_, t in drawn).replace(" ", ""))
+    shown = collections.Counter(re.sub(r"[ |\[\]]", "", screen.line))
+    need(letters == shown, f"{name}: drawn is {sorted(t for *_, t in drawn)}, but the screen is {screen.line!r}")
+    rows = sorted(drawn)[-3:]
+    need([t for *_, t in rows] == list(screen.keys), f"{name}: the lowest lines are {rows}, not {screen.keys}")
+    return picture
+
+
+def judge_site(picture, site, x, y, facing=None):
+    """The dot stands at x, y (m), the arrow points where direction `facing` looks."""
+    name = picture.name
+    need(all(picture.line(w) for w in ("picture", "area", "dot")), f"{name}: no picture of the site")
+    box, (x0, y0, x1, y1) = [int(c) for c in picture.line("picture")], [float(c) for c in picture.line("area")]
+    width, height = site.settings.width_m, site.settings.height_m
+    need(box[0] <= x0 < x1 <= box[2] and box[1] <= y0 < y1 <= box[3] and box[0] >= 0 and box[1] >= 0
+         and box[2] < 240 and box[3] < 240, f"{name}: the area {x0, y0, x1, y1} does not lie in the picture {box}")
+    need(abs((x1 - x0) / width * height - (y1 - y0)) <= 2, f"{name}: x and y have different scales")
+    need(max(x1 - x0, y1 - y0) >= 40, f"{name}: the picture of the site is too small")
+    dot = picture.places(picture.line("dot")[0], box)
+    middle = fmean(p[0] for p in dot), fmean(p[1] for p in dot)
+    want = x0 + x / width * (x1 - x0), y1 - y / height * (y1 - y0)
+    need(math.dist(middle, want) <= 2.5, f"{name}: the dot is at {middle} instead of {want}")
+    if facing:
+        arrow = picture.places(picture.line("arrow")[0], box)
+        way = fmean(p[0] for p in arrow) - middle[0], fmean(p[1] for p in arrow) - middle[1]
+        ahead, side = ((way[0], way[1]), (-way[1], way[0]), (-way[0], way[1]), (way[1], way[0]))[facing - 1]
+        need(ahead >= 4 and abs(side) <= 2.5, f"{name}: in direction {facing} the arrow points to {way}")
+
+
+@criterion("E3.K6", "every screen as a picture: texts whole, clear and in their place, arrow and position right")
+def pictures():
+    glyphs = font()
+    with tempfile.TemporaryDirectory(dir=TEMP) as folder:
+        folder = pathlib.Path(folder)
+        seen = {}
+
+        def shoot(rx, name):
+            """The picture of the present screen. More than one second may pass before the next press."""
+            screen = rx.look(30_000)
+            rx.send(rx.now + 1, f"shot {name}")
+            rx.look()
+            seen.setdefault((screen.title, screen.keys[1]), name)
+            return judge_picture(rx.shots, name, screen, glyphs), screen
+
+        def hold(name, content, size=1 << 20, site=None, **air):
+            where = folder / name
+            (where / "shots").mkdir(parents=True)
+            around = site and Air(site, random.Random(4), **{"loss": 0, **air})
+            rx = Receiver(new_flash(where, size, content), "--shots", where / "shots", air=around)
+            rx.shots, rx.flash = where / "shots", where / "flash.bin"
+            rx.look(1000)
+            return rx
+
+        # Arrows and positions
+        small, plan = make_site("small", width=30.0, height=20.0, frames=3, **FAST)
+        raw_map = map_with(map_of(folder, small), particles=100)
+        route, places = route_of(small, [(0, 0), (30, 0), (30, 20), (0, 20)])
+        rx = hold("small", {"plan.csv": plan, "map.bin": raw_map, "route.csv": route}, site=small)
+        shoot(rx, "menu")
+        rx.open("Scan")
+        shoot(rx, "before scan")
+        rx.look(900_000)
+        rx.tap("middle")
+        for i, (n, d) in enumerate(every(small)):
+            if n in (1, 4, 6, 7, 9, 12):
+                picture, screen = shoot(rx, f"ready{n}{d}")
+                need(screen.measurement == (n, d), f"the scan does not go on: {screen.line!r}")
+                judge_site(picture, small, *small.nodes[n - 1], d)
+            if i == 0:
+                rx.tap("middle")
+                shoot(rx, "started")
+                rx.until(lambda s: s.has("STAND STILL"), 2_000_000)
+                shoot(rx, "measuring")
+                rx.look(400_000)
+                shoot(rx, "measuring2")
+                rx.until(lambda s: s.is_ready, 3_000_000)
+            else:
+                rx.tap("down")
+                if i == 5:
+                    shoot(rx, "scan menu")
+                    rx.pick("Repeat")
+                    shoot(rx, "repeat")
+                    rx.tap("up")
+                    rx.tap("middle")
+                    rx.tap("down")
+                    shoot(rx, "scan menu 2")
+                    rx.pick("Go to next")
+                    rx.tap("down")
+                rx.pick("Skip direction")
+                rx.look(100_000)
+        shoot(rx, "all measured")
+        rx.tap("down")
+        shoot(rx, "scan menu 3")
+        rx.pick("Finish scan")
+        shoot(rx, "finish scan")
+        rx.tap("down")
+        rx.open("Walk")
+        shoot(rx, "before walk")
+        rx.look(900_000)
+        rx.tap("middle")
+        shoot(rx, "waiting")
+        rx.until(lambda s: s.get(r"heard (\d)"), 6_000_000)
+        for i in range(12):
+            rx.look(700_000)
+            picture, screen = shoot(rx, f"walk{i}")
+            where = [float(screen.get(rf"{c} (\d+\.\d)")[0]) for c in "xy"]
+            judge_site(picture, small, *where)
+            if i in (2, 4, 5, 7):
+                rx.tap("middle")
+                shoot(rx, f"pressed{i}")
+            if i == 8:
+                need(screen.has("ROUTE FINISHED"), f"four checkpoints are pressed: {screen.line!r}")
+        rx.tap("down")
+        shoot(rx, "walk menu")
+        rx.pick("Finish walk")
+        shoot(rx, "finish walk")
+        rx.press("down")
+        rx.until(lambda s: s.is_message, 3_000_000)
+        shoot(rx, "saved")
+        rx.ok()
+        screen = rx.pick("Information")[1]
+        for i in range(5):
+            shoot(rx, f"information{i}")
+            rx.tap("down")
+        rx.tap("middle")
+        rx.send(rx.now + 1000, "battery 3123")
+        rx.look(200_000)
+        need(shoot(rx, "weak")[1].is_message, "no message of a weak battery")
+        rx.ok()
+        rx.send(rx.now + 1000, "connect")
+        rx.look(200_000)
+        shoot(rx, "disk")
+        pc = folder / "copied"
+        pc.write_bytes(plan)
+        rx.send(rx.now + 1000, f"copy a file with a really long name for a small screen.csv {pc}")
+        rx.look(5_500_000)
+        need(shoot(rx, "disk saved")[1].has("SAVED"), "the disk is not saved")
+        rx.send(rx.now + 1000, "eject")
+        rx.look(200_000)
+        shoot(rx, "ejected")
+        rx.close()
+
+        # The largest numbers and the longest names
+        big, plan = make_site("Forty letters are the longest name there", width=1990.0, height=1990.0, frames=1000,
+                              **FAST)
+        large_map = map_with(raw_map, site=int(big.id, 16), width=1990.0, height=1990.0)
+        points = [(i % 2 * 1990, i * 1.99) for i in range(999)]
+        long_name = "the route through the whole wood and back to the car, second try.csv"
+        rx = hold("big", {"plan.csv": plan, "map with a long name of its own.bin": large_map,
+                          long_name: route_of(big, points)[0], "short.csv": route_of(big, points[:3])[0]}, 4 << 20, big)
+        rx.open("Scan")
+        need(shoot(rx, "big scan")[1].has("nodes 40000"), "the largest plan")
+        rx.look(900_000)
+        rx.tap("middle")
+        rx.tap("down")
+        rx.pick("Repeat")
+        rx.press("down", hold=40_000_000)
+        shoot(rx, "big repeat")
+        rx.tap("middle")
+        picture, screen = shoot(rx, "big ready")
+        need(screen.measurement == (40_000, 4), f"the last node: {screen.line!r}")
+        judge_site(picture, big, *big.nodes[-1], 4)
+        rx.tap("down")
+        shoot(rx, "big menu")
+        rx.pick("Back")
+        rx.tap("middle")
+        rx.until(lambda s: s.has("STAND STILL"), 2_000_000)
+        rx.look(150 * rx.air.period)
+        shoot(rx, "big measuring")
+        rx.tap("down")
+        rx.pick("Finish scan")
+        rx.tap("down")
+        screen = rx.pick("Walk")[1]
+        need(screen.title == "WHICH ROUTE?", f"two routes: {screen.line!r}")
+        shoot(rx, "big routes")
+        rx.pick(next(t for t in screen.list if t.startswith("the r")))
+        need(shoot(rx, "big before walk")[1].has("route 999 points"), "the longest route")
+        rx.look(900_000)
+        rx.tap("middle")
+        rx.until(lambda s: s.get(r"heard (\d)"), 6_000_000)
+        for _ in range(130):
+            rx.press("middle", hold=20_000, pause=25_000)
+        picture, screen = shoot(rx, "big walk")
+        need(screen.has("next 131", "of 999"), f"130 presses: {screen.line!r}")
+        judge_site(picture, big, *(float(screen.get(rf"{c} (\d+\.\d)")[0]) for c in "xy"))
+        rx.silent = (1, 2, 3, 4)
+        rx.look(36_000 * 10 ** 6)
+        need(re.fullmatch(r"10:0\d:\d\d", shoot(rx, "big walk later")[1].texts[0]), "ten hours later")
+        rx.tap("down")
+        shoot(rx, "big walk menu")
+        rx.pick("Finish walk")
+        shoot(rx, "big finish walk")
+        rx.close()
+
+        # Refusals, warnings, a refresh walk
+        damaged = raw_map[:200] + bytes([raw_map[200] ^ 1]) + raw_map[201:]
+        plan = make_site("small", width=30.0, height=20.0, frames=3, **FAST)[1]
+        for i, one in enumerate((damaged, raw_map[:-3], map_with(raw_map, version=9), map_with(raw_map, noise=-1.0))):
+            rx = hold(f"refused{i}", {"plan.csv": plan, "map with a long name of its own.bin": one, "route.csv": route})
+            need(rx.open("Walk").has("MAP REFUSED"), "a damaged map is not refused")
+            shoot(rx, "refused")
+            rx.ok()
+            shoot(rx, "which map")
+            rx.pick("no map")
+            shoot(rx, "no map")
+            rx.close()
+        rx = hold("nothing", {})
+        rx.open("Scan")
+        shoot(rx, "no plan")
+        rx.close()
+        rx = hold("refresh", {"plan.csv": plan, "route.csv": route}, site=small)
+        rx.open("Refresh walk")
+        shoot(rx, "before refresh")
+        rx.look(900_000)
+        rx.tap("middle")
+        rx.until(lambda s: s.keys[1] == "CHECKPOINT 1", 3_000_000)
+        rx.tap("middle")
+        shoot(rx, "refresh")
+        rx.close()
+        titles = {t for t, _ in seen}
+        want = {"RECEIVER", "SCAN", "SCAN MENU", "REPEAT", "FINISH SCAN?", "WALK", "WALK MENU", "FINISH WALK?",
+                "REFRESH WALK", "REFRESH", "INFORMATION", "USB DISK", "WHICH MAP?", "WHICH ROUTE?"}
+        need(want <= titles, f"these screens were not seen: {want - titles}")
+
+
+@criterion("E3.K7", "after a power cut at any moment of a day the receiver goes on, and no file is lost", slow=True)
+def cut_by_hand():
+    with tempfile.TemporaryDirectory(dir=TEMP) as folder:
+        folder = pathlib.Path(folder)
+        site, plan = make_site(width=10.0, height=10.0, frames=2, **FAST)
+        raw_map = map_with(map_of(folder, site), particles=100)
+        route = route_of(site, [(0, 0), (10, 0), (10, 10)])[0]
+        lines = route_of(site, [(0, 0), (10, 0), (10, 5), (0, 5)])[0]
+        content = {"plan.csv": plan, "map.bin": raw_map, "route.csv": route, "scan-007.csv": SCAN}
+        flash = new_flash(folder, 512 * 1024, content)
+        start = flash.read_bytes()
+        pc = folder / "lines.csv"
+        pc.write_bytes(lines)
+
+        # The day: a scan with a skip and a repeat, a walk, two files over USB, a refresh walk, the scan again
+        rx = Receiver(flash, air=Air(site, random.Random(7), loss=0.05))
+        marks = [set()]
+        rx.open("Scan")
+        rx.look(800_000)
+        rx.tap("middle")
+        for i in range(5):
+            screen = rx.until(lambda s: s.is_ready, 3_000_000)
+            if i == 2:
+                rx.tap("down")
+                marks.append(marks[-1] | {screen.measurement})
+                rx.pick("Skip direction")
+            else:
+                rx.tap("middle")
+                rx.look(900_000)
+        rx.until(lambda s: s.is_ready, 3_000_000)
+        rx.tap("down")
+        rx.pick("Finish scan")
+        rx.tap("down")
+
+        def walk(rx, line, **chosen):
+            need(rx.open(line, **chosen).keys[1] == "start", f"{line}: {rx.look().line!r}")
+            rx.look(800_000)
+            rx.tap("middle")
+            for i in range(1, 4):
+                rx.until(lambda s, i=i: s.keys[1] == f"CHECKPOINT {i}", 3_000_000)
+                rx.tap("middle")
+                rx.look(2_100_000)
+            rx.tap("down")
+            rx.pick("Finish walk")
+            rx.press("down")
+            screen = rx.until(lambda s: s.is_message, 3_000_000)
+            need(screen.has("SAVED"), f"{line}: at the end {screen.line!r}")
+            rx.ok()
+            return screen
+        walk(rx, "Walk")
+        rx.send(rx.now + 1000, "connect")
+        rx.send(rx.now + 300_000, f"copy lines.csv {pc}")
+        rx.look(6_000_000)
+        rx.send(rx.now + 1000, "eject")
+        rx.look(200_000)
+        rx.ok()
+        walk(rx, "Refresh walk", route="lines.csv")
+        rx.open("Scan")
+        rx.tap("middle")
+        rx.until(lambda s: s.is_ready, 3_000_000)
+        rx.tap("middle")
+        rx.look(900_000)
+        rx.close()
+        final = files(flash)
+        need({"walk-001.csv", "walk-002.csv", "scan-008.csv", "lines.csv"} <= set(final), f"files: {sorted(final)}")
+        day = "".join(f"{t} {e}\n" for t, e in rx.log).encode()
+        flash.write_bytes(start)
+        total = operations("receiver", flash, data=day)
+        need(files(flash) == final, "the same events give other files")
+        need(total >= 60, f"the whole day has only {total} operations of the flash")
+
+        def cut(n):
+            what = f"cut at operation {n} of {total}"
+            mine = folder / f"cut{n}"
+            mine.mkdir()
+            flash = mine / "flash.bin"
+            flash.write_bytes(start)
+            r = fw("--cut", n, "receiver", flash, data=day, ok=False)
+            need(r.returncode == 3, f"{what}: exit {r.returncode}")
+            after = files(flash)
+            need(set(content) <= set(after) <= set(final), f"{what}: the files are {sorted(after)}")
+            for name, raw in after.items():
+                whole = name in content or name == "lines.csv"
+                need(raw == final[name] if whole else final[name].startswith(raw), f"{what}: {name} has changed")
+            rng = random.Random(n)
+            rx = Receiver(flash, air=Air(site, rng, loss=0), rng=rng)
+            need(rx.look(100_000).title == "RECEIVER" and rx.look().chosen == "Scan", f"{what}: {rx.look().line!r}")
+            rx.open("Scan")
+            rx.look(800_000)
+            rx.tap("middle")
+            screen = rx.until(lambda s: s.is_ready, 3_000_000)
+            possible = [what_next(after, site, m) for m in marks]
+            need(screen.measurement in possible, f"{what}: goes on with {screen.measurement}, not {possible}")
+            rx.tap("middle")
+            next_one = rx.until(lambda s, m=screen.measurement: s.is_ready and s.measurement != m, 4_000_000)
+            need(next_one.measurement > (1, 1), f"{what}: then comes {next_one.line!r}")
+            rx.tap("down")
+            rx.pick("Finish scan")
+            rx.tap("down")
+            number = sum(x.startswith("walk-") for x in after) + 1
+            screen = walk(rx, "Walk", route="route.csv")
+            need(screen.says(f"walk-{number:03d}.csv"), f"{what}: the next walk is {screen.line!r}")
+            rx.close()
+            later = files(flash)
+            need(all(later[x] == raw or x.startswith("scan-") and later[x].startswith(raw)
+                     for x, raw in after.items()), f"{what}: another file has changed afterwards")
+        parallel(cut, cuts(total, 60))
+
+
+@criterion("E3.K8", "flashes of the stages 0 to 2 open with every file, and scan and walk go on by the buttons")
+def older_by_hand():
+    folder = ROOT / "firmware/tests/old-data"
+    with tempfile.TemporaryDirectory(dir=TEMP) as temporary:
+        for stage, plans in (("stage-0", {}), ("stage-1", {"plan.csv": (4, 1), "plan-yard.csv": (2, 4)}),
+                             ("stage-2", {"plan.csv": None, "plan-yard.csv": (5, 1)})):
+            flash = pathlib.Path(temporary) / f"{stage}.bin"
+            flash.write_bytes(lzma.decompress((folder / stage / "flash.bin.xz").read_bytes()))
+            head, *rows = (folder / stage / "expected.txt").read_text().splitlines()
+            want = {n: (int(size), digest) for size, digest, n in (r.split(" ", 2) for r in rows)
+                    if not n.startswith(".")}
+            rx = Receiver(flash)
+            need(rx.look(100_000).title == "RECEIVER", f"{stage}: {rx.look().line!r}")
+            for plan, following in plans.items():
+                rx.open("Scan", plan=plan)
+                rx.tap("middle")
+                screen = rx.look(500_000)
+                need(screen.has("ALL MEASURED") if following is None else screen.measurement == following,
+                     f"{stage}: the scan of {plan} goes on with {screen.line!r} instead of {following}")
+                rx.tap("down")
+                rx.pick("Finish scan")
+                need(rx.tap("down")[1].title == "RECEIVER", f"{stage}: after finishing {rx.look().line!r}")
+            if stage == "stage-0":
+                screen = rx.open("Scan")
+                need(screen.is_message, f"{stage}: a plan of nonsense gives {screen.line!r}")
+                need(rx.ok().title in ("RECEIVER", "WHICH PLAN?"), f"{stage}: then comes {rx.look().line!r}")
+            rx.close()
+            found = {n: (len(c), hashlib.sha256(c).hexdigest()) for n, c in files(flash).items()}
+            need(found == want, f"{stage}: files {sorted(found)}")
+        rx = Receiver(flash)
+        screen = rx.pick("Walk")[1]
+        for _ in range(4):
+            choice = {"WHICH PLAN?": "plan.csv", "WHICH MAP?": "map.bin"}.get(screen.title)
+            if screen.title == "WHICH ROUTE?":
+                choice = next(t for t in screen.list if t not in ("Back", "no route", "refresh.csv"))
+            if not choice:
+                break
+            screen = rx.pick(choice)[1]
+        need(screen.keys[1] == "start" and screen.has(f"map {map_id(files(flash)['map.bin'])}"),
+             f"a walk with the map of stage 2: {screen.line!r}")
+        rx.close()
 
 
 def main():

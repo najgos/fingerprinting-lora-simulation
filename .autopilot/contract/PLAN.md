@@ -42,7 +42,18 @@ Everything the receiver does on a refresh walk and on a walk with the live posit
 For the user to check: nothing on a board yet. How the calculation, the radio and the flash share the chip in real time shows only there.
 
 ## Stage 3: buttons, menus and screen
-The whole receiver as the person uses it, on the computer: debounced buttons, main menu, scan, both walks, information, USB and battery messages, drawn into pictures of the real size. The user sees the pictures before the stage closes.
+The whole receiver as the person holds it, on the computer: three buttons that bounce, main menu, choice of files, scan, refresh walk, walk, information, USB disk, messages, drawn into pictures of the real size, 240 x 240. It uses the scan, the walks and the disk of the stages 0 to 2. Real radio, real pins and the real screen come in stage 4.
+
+- **E3.K1** One press of a button acts once, however much the contact bounces, and at the moment of the first contact. It acts on what the screen showed then. Holding up or down runs through lists, faster and faster. A message that comes by itself cannot be pressed away by accident.
+- **E3.K2** Menu and files: one plan, map or route is taken by itself, of several the person chooses. The screen shows what the person has to compare (number of nodes and checkpoints, site id, map id). A file that is refused is named with the reason, and no other one takes its place by itself. A walk without a map or route needs a clear "walk anyway".
+- **E3.K3** A whole scan with the three buttons, by someone who does only what the screen says: measuring, skipping, repeating, finishing, switching off and on. The recordings are those of the scan of stage 1, and the program accepts them.
+- **E3.K4** Refresh walk and walk with the three buttons: the presses stand in the file with the right number and time, also while a menu is open or a position is calculated. Position, next checkpoint and time on the screen are right. A refresh walk never uses a map.
+- **E3.K5** USB disk, battery, full and broken flash: the disk appears only in the main menu, "SAVED" comes only when everything is safe, a weak battery of the receiver or a station is reported once and never covers a walk or a measurement, a full flash ends a walk with a clear message.
+- **E3.K6** The pictures: every text lies whole on the screen, none over another, with enough contrast, also with 40,000 nodes, 999 checkpoints and long names. The arrow points the right way, the dot of the position is at the right place. The lowest three lines always say what each button does.
+- **E3.K7** After a power cut at any flash operation of a whole day (scan, walk, copying) the receiver starts again, no file is lost, and scan and walks go on by the buttons as they should.
+- **E3.K8** Flashes of the stages 0, 1 and 2 open with every file, and by the buttons the scan goes on at the right measurement and a walk begins with the map of then.
+
+For the user to check: the pictures of all screens, made by the finished code. Whether they can be read outdoors and whether the buttons feel right shows only on a device.
 
 ## Stage 4: code for the real devices
 Transmitter and receiver images: radio, screen, buttons, battery, LED, USB, tasks and memory on the ESP32-S3. They compile in GitHub Actions, with ready images as artifacts. Logic is the tested one; only the thin hardware layer is new.
@@ -53,5 +64,4 @@ Short trial programs for the first start: radio alone, screen alone, buttons alo
 ## Open questions
 - Which TCXO voltage and which antenna switch levels does the maker state (1.8 V and "GPIO38 high to receive, DIO2 to send" come from Meshtastic only)? | before stage 4 | the user attaches the module data sheet, whose site is blocked here
 - RadioLib 7.8.1 or 8.0.0 (new interface)? | before stage 4 | read its release notes and compile both in GitHub Actions
-- What exactly do the screens show? | before stage 3 | the user chooses from sketches in the contract of stage 3
 - May the root README and docs/device-files.md, which say that no firmware exists, be updated? | before stage 5 | ask the user with the exact new text

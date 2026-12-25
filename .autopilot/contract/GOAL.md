@@ -32,6 +32,10 @@ Finished when: the recordings written by this code on a computer with a fake rad
 - The bottom of the screen always shows what each button does now.
 - A walk without a map or without a route is allowed after a warning. A refresh walk never uses a map.
 - Texts on the screen: English.
+- The look, chosen by the user on 2026-12-25 from sketches: plain and large, black background, dark blue bars at the top and bottom, yellow signs for the buttons, the simple pixel font. Every station has its number in a coloured square with its signal beside it, or "silent" in red. Before a measurement a small picture of the site shows with an arrow which way to face.
+- "Same checkpoint, I walk on" is called "LEAVING 2 now" on the screen, with the number of the checkpoint.
+- "Finish" is chosen with the middle button and confirmed with the lower one, so a double press ends nothing.
+- After power-up the main menu comes, with "Scan" chosen. A battery below 3.50 V counts as weak, in the receiver and in the stations.
 
 ## Files and USB
 - In the field all five devices work alone, on their batteries, without a computer. The cable is only for files and charging: before the scan (plan, routes, station numbers), after it (recordings out, map in) and after a walk.
