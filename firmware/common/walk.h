@@ -28,8 +28,8 @@ struct WalkNews {
         too_short,        // the walk ends before the first update is over: the program refuses its file
         saved,            // the whole walk is safe in the flash, and it is over
         closed,           // it was ended before cycle 0 had begun, and it is over
-        failed,           // the flash could not be read or written, or no number is left for a new recording. A walk
-                          // under way is over
+        failed,           // the flash could not be read or written: a walk under way is over
+        no_number,        // is left for a new recording: the walk is not started
         refused           // the command makes no sense now
     };
     Kind kind;

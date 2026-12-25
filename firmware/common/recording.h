@@ -16,6 +16,8 @@ std::string signal_text(const Signal& signal);  // `-61.5,9.25`, as in a row
 // `start` is `scan-` or `walk-`.
 std::optional<uint32_t> number_of(const std::string& name, const std::string& start);  // 12 of `scan-012.csv`
 
+constexpr uint32_t HIGHEST_NUMBER = 999'999'999;  // that a recording can have
+
 // Of a new recording: one above the highest number among the files. Empty when no number is left.
 std::string next_name(const std::vector<FileInfo>& files, const std::string& start);
 

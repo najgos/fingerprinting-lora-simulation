@@ -90,6 +90,7 @@ private:
     void open_main_menu();
     void choose_in_main_menu(uint32_t line);
     void open_information();
+    void describe_plan(Screen& screen);
 
     // The files of the activity: each kind it needs is taken or chosen, in the order plan, map, route.
     void choose_files();
@@ -98,6 +99,8 @@ private:
     std::vector<std::string> lines_of(FileKind kind) const;
     void choose_file(uint32_t line);
     bool take(FileKind kind, const std::string& name);
+    std::string read(FileKind kind, OpenFile& file);
+    void refuse(FileKind kind, const std::string& name, const std::string& reason);
     void open_activity();
     bool needs(FileKind kind) const;
     bool is_choice(FileKind kind) const { return files_.of(kind).size() > 1 || kind != FileKind::plan; }

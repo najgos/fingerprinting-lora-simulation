@@ -110,13 +110,11 @@ void HandPlayer::before(FlashOperation operation) {
 }
 
 int64_t HandPlayer::wake_at() const {
-    const std::optional<int64_t> ready = calculation_.ready_at();
-    return ready ? std::min(receiver_->wake_at(), clock_.shown_at(*ready)) : receiver_->wake_at();
+    return std::min(receiver_->wake_at(), calculation_.wake_at());
 }
 
 void HandPlayer::run(int64_t now) {
-    const std::optional<int64_t> ready = calculation_.ready_at();
-    if (ready && now >= clock_.shown_at(*ready)) receiver_->calculated(calculation_.take(), now);
+    if (calculation_.wake_at() <= now) receiver_->calculated(calculation_.take(), now);
     else receiver_->run(now);
 }
 

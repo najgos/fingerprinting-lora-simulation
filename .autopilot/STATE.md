@@ -4,17 +4,17 @@ Program folder: repository root
 Branch: claude/eager-rubin-72mxgf
 Push: yes
 Conversation language: Polish
-Phase: loop
+Phase: closing
 Stage: 3 / 5, contract 8 approved by the user on 2026-12-25
 Iteration: 4 / 12
 No progress: 0 / 2
 Passing: all of E0; all of E1; all of E2; all of E3
-Running: builder, iteration 4
+Running: builder, closing
 Lock: cse_01YBX8EeGLkXehdB18gRbnXh, since 2026-12-25 18:19
 Waiting for: none
 
 ## Now
-Iteration 3 is done (review OK). Iteration 4: small repairs, then the cleanup. Check with `--stage 3` (`--only` for the slow E1.K3, K4, K6, K7, E2.K1, K3, K7 when their code is touched), then the reviewer; then close the stage (old-data/stage-3 with a corrected map in use).
+Iteration 4 is done (review OK). Closing the stage: builder makes three small repairs of review 4 and old-data/stage-3; then full verify.py (split into parts), stage review, the sheet of all screens into firmware/docs/receiver-screens.png (docs/ outside firmware may not change, E0.K1), commit "Stage 3 closed"; then the contract of stage 4.
 - At the end of the stage show the user the pictures of all screens made by the finished code.
 - The look for the builder of the pictures: scratchpad sketch/receiver-screens-draft-3.png.
 - The user has no devices yet: trials on a board are postponed, not a condition for going on (NOTES.md).
@@ -32,7 +32,7 @@ Iteration 3 is done (review OK). Iteration 4: small repairs, then the cleanup. C
 - [x] USB disk, batteries, full and broken flash (E3.K5)
 - [x] the pictures with Adafruit GFX (E3.K6)
 - [x] power cuts over a whole day and old flashes (E3.K7, K8)
-- [ ] small repairs from the notes of the reviews 1 to 3 of this stage
-- [ ] cleanup
+- [x] small repairs from the notes of the reviews 1 to 3 of this stage
+- [x] cleanup
 
 ## What failed

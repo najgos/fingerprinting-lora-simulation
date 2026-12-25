@@ -69,7 +69,6 @@ void WalkByHand::run(int64_t now) {
 // --- news of the walk ------------------------------------------------------------------------------------------------
 
 void WalkByHand::show(const WalkNews& news) {
-    const std::string title = choice_.is_refresh ? "REFRESH WALK" : "WALK";
     const auto note = [&](const char* word) {
         note_ = word + number(news.number);
         note_until_ = now_ + NOTE_US;
@@ -91,8 +90,7 @@ void WalkByHand::show(const WalkNews& news) {
         case WalkNews::position: position_ = news; break;
         case WalkNews::full:
             if (walk_.is_over()) {
-                keeper_.tell({title, {{"MEMORY FULL", Tone::bad, Form::large}, {"make room on the"},
-                                      {"computer: delete"}, {"files not needed"}}});
+                keeper_.tell(memory_full(title()));
                 leave(Exit::main_menu);
             } else {
                 remarks_.push_back({"MEMORY FULL", Tone::bad, Form::large});
@@ -103,12 +101,16 @@ void WalkByHand::show(const WalkNews& news) {
         case WalkNews::too_short: remarks_.push_back({"too short", Tone::attention}); break;
         case WalkNews::saved: tell_saved(); break;
         case WalkNews::closed:
-            keeper_.tell({title, {{"NOTHING SAVED", Tone::attention, Form::large}, {"the walk had not"},
-                                  {"begun yet"}}});
+            keeper_.tell({title(), {{"NOTHING SAVED", Tone::attention, Form::large}, {"the walk had not"},
+                                    {"begun yet"}}});
             leave(Exit::main_menu);
             break;
         case WalkNews::failed:
-            keeper_.tell(memory_failed(title));
+            keeper_.tell(memory_failed(title()));
+            leave(Exit::main_menu);
+            break;
+        case WalkNews::no_number:
+            keeper_.tell(no_new_file(title(), "walk-"));
             leave(Exit::main_menu);
             break;
         case WalkNews::checkpoint:  // the screen asks the walk
@@ -124,7 +126,7 @@ void WalkByHand::tell_saved() {
         texts.push_back({"no frames", Tone::bad, Form::large});
         texts.push_back({"check the stations"});
     }
-    keeper_.tell({choice_.is_refresh ? "REFRESH WALK" : "WALK", std::move(texts)});
+    keeper_.tell({title(), std::move(texts)});
     leave(Exit::main_menu);
 }
 
@@ -195,7 +197,7 @@ View WalkByHand::view() const {
     if (walk_.is_ending() || exit_ != Exit::none) {
         view.screen.is_centred = true;
         view.screen.add(exit_ == Exit::none ? "SAVING" : "PLEASE WAIT", Tone::attention, Form::large);
-        for (const Button button : {Button::up, Button::middle, Button::down}) view.no_button(button);
+        view.no_buttons();
         return view;
     }
     switch (page_) {
@@ -212,7 +214,7 @@ View WalkByHand::view() const {
 
 void WalkByHand::show_before(View& view) const {
     Screen& screen = view.screen;
-    if (choice_.is_refresh) screen.title = "REFRESH WALK";
+    screen.title = title();
     const bool has_no_map = !choice_.is_refresh && !files_.map;
     if (has_no_map) screen.add("NO MAP", Tone::bad, Form::large);
     if (!files_.route) screen.add("NO ROUTE", Tone::bad, Form::large);

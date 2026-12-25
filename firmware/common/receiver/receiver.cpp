@@ -189,7 +189,7 @@ View Receiver::view() const {
         view.screen.title = "READING";
         view.screen.is_centred = true;
         view.screen.add("reading the files", Tone::quiet);
-        for (const Button button : {Button::up, Button::middle, Button::down}) view.no_button(button);
+        view.no_buttons();
     } else if (shows_battery()) {
         view = battery_view();
     } else {
@@ -343,25 +343,8 @@ void Receiver::open_information() {
         tell(memory_failed("INFORMATION"));
         return open_main_menu();
     }
-    information_.clear();
     Screen screen;
-    const std::vector<std::string>& plans = files_.of(FileKind::plan);
-    const std::optional<std::string>& latest = latest_[index_of(FileKind::plan)];
-    const bool is_chosen = latest && std::find(plans.begin(), plans.end(), *latest) != plans.end();
-    if (plans.size() == 1 || is_chosen) {
-        std::unique_ptr<OpenFile> file;
-        std::string problem = open_to_read(store_, is_chosen ? *latest : plans[0], file);
-        if (problem.empty()) problem = read_plan(*file, plan_);
-        if (problem.empty()) {
-            screen.add_long(plan_.name);
-            screen.add("site " + hex(plan_.site));
-            screen.add("nodes " + std::to_string(plan_.nodes));
-        } else {
-            screen.add("the plan is bad", Tone::bad);
-        }
-    } else {
-        screen.add(plans.empty() ? "there is no plan" : "no plan chosen yet", Tone::attention);
-    }
+    describe_plan(screen);
     screen.add("recordings " + std::to_string(files_.recordings));
     screen.add("free " + free_);
     information_ = std::move(screen.texts);
@@ -369,6 +352,22 @@ void Receiver::open_information() {
     is_reading_ = false;
     page_ = Page::information;
     page_number_ = new_page();
+}
+
+// The plan in use, for the information.
+void Receiver::describe_plan(Screen& screen) {
+    const std::vector<std::string>& plans = files_.of(FileKind::plan);
+    const std::optional<std::string>& latest = latest_[index_of(FileKind::plan)];
+    const bool is_chosen = latest && std::find(plans.begin(), plans.end(), *latest) != plans.end();
+    if (plans.empty()) return screen.add("there is no plan", Tone::attention);
+    if (plans.size() > 1 && !is_chosen) return screen.add("no plan chosen yet", Tone::attention);
+    std::unique_ptr<OpenFile> file;
+    std::string problem = open_to_read(store_, is_chosen ? *latest : plans[0], file);
+    if (problem.empty()) problem = read_plan(*file, plan_);
+    if (!problem.empty()) return screen.add("the plan is bad", Tone::bad);
+    screen.add_long(plan_.name);
+    screen.add("site " + hex(plan_.site));
+    screen.add("nodes " + std::to_string(plan_.nodes));
 }
 
 // --- the files -------------------------------------------------------------------------------------------------------
@@ -459,40 +458,51 @@ void Receiver::choose_file(uint32_t line) {
 bool Receiver::take(FileKind kind, const std::string& name) {
     std::unique_ptr<OpenFile> file;
     std::string problem = open_to_read(store_, name, file);
-    if (problem.empty()) {
-        switch (kind) {
-            case FileKind::plan:
-                problem = read_plan(*file, plan_);
-                has_plan_ = problem.empty();
-                if (has_plan_) walk_files_.take_from(plan_);
-                plan_name_ = name;
-                break;
-            case FileKind::map: {
-                Map map;
-                const auto site = has_plan_ ? std::optional(plan_.site) : std::nullopt;
-                problem = read_map(*file, site, memory_.bytes, memory_.map_bytes, map);
-                if (problem.empty()) walk_files_.take_from(map);
-                break;
-            }
-            case FileKind::route:
-                problem = walk_files_.route.emplace().read(*file, walk_files_.site);
-                if (!problem.empty()) walk_files_.route.reset();
-                break;
-        }
+    if (problem.empty()) problem = read(kind, *file);
+    if (!problem.empty()) {
+        refuse(kind, name, problem);
+        return false;
     }
-    if (problem.empty()) return true;
+    if (kind == FileKind::plan) plan_name_ = name;
+    return true;
+}
+
+// The result is why the file is refused, or empty.
+std::string Receiver::read(FileKind kind, OpenFile& file) {
+    std::string problem;
+    switch (kind) {
+        case FileKind::plan:
+            problem = read_plan(file, plan_);
+            has_plan_ = problem.empty();
+            if (has_plan_) walk_files_.take_from(plan_);
+            break;
+        case FileKind::map: {
+            Map map;
+            const auto site = has_plan_ ? std::optional(plan_.site) : std::nullopt;
+            problem = read_map(file, site, memory_.bytes, memory_.map_bytes, map);
+            if (problem.empty()) walk_files_.take_from(map);
+            break;
+        }
+        case FileKind::route:
+            problem = walk_files_.route.emplace().read(file, walk_files_.site);
+            if (!problem.empty()) walk_files_.route.reset();
+            break;
+    }
+    return problem;
+}
+
+void Receiver::refuse(FileKind kind, const std::string& name, const std::string& reason) {
     Screen screen;
     screen.add(WORDS[index_of(kind)].refused, Tone::bad, Form::large);
     const std::vector<std::string>& names = files_.of(kind);
     const auto place = std::find(names.begin(), names.end(), name) - names.begin();
     screen.add(lines_of(kind)[place], Tone::attention);
-    screen.add_long(problem);
+    screen.add_long(reason);
     Message message = {activity_title(), std::move(screen.texts)};
     message.is_centred = false;  // the reason can be long
     tell(message);
     if (is_choice(kind)) open_files(kind);
     else open_main_menu();
-    return false;
 }
 
 // From here on the receiver hears the stations of the site.

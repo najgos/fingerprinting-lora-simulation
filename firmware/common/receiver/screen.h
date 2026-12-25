@@ -86,7 +86,7 @@ std::string voltage(uint32_t millivolts);  // `3.90V`, rounded down: a weak batt
 std::string shown_name(const std::string& name);
 
 // The same for the files of one list, so that no two of its lines look the same, whatever the names are. `others`: the
-// lines of the list that are no files. Names that would look the same are cut where they begin to differ, and numbered
-// when that does not tell them apart. A name that can be shown whole stays as it is.
+// lines of the list that are no files. Names that would look the same are cut where they begin to differ, if need be
+// in two places, and numbered when that does not tell them apart. A name that can be shown whole stays as it is.
 std::vector<std::string> shown_names(const std::vector<std::string>& names,
                                      const std::vector<std::string>& others = {});

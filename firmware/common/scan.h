@@ -18,11 +18,11 @@ struct ScanNews {
         done,      // it is complete, and safe in the flash
         finished,  // nothing is left; then `skipped` for every measurement skipped and not complete
         skipped,
-        full,     // the flash has no room for this measurement or mark. The measurement shown stays the same
-        failed,   // the flash could not be read or written, or no number is left for a new recording. The measurement
-                  // shown stays the same
-        refused,  // the command makes no sense now
-        closed    // the scan was left
+        full,       // the flash has no room for this measurement or mark. The measurement shown stays the same
+        failed,     // the flash could not be read or written. The measurement shown stays the same
+        no_number,  // is left for a new recording. The measurement shown stays the same
+        refused,    // the command makes no sense now
+        closed      // the scan was left
     };
     Kind kind;
     Measurement measurement{};  // of `next` to `done`, and `skipped`

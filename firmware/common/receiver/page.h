@@ -42,6 +42,9 @@ struct View {
         actions[static_cast<uint8_t>(button)] = action;
     }
     void no_button(Button button) { this->button(button, "-", {}); }
+    void no_buttons() {
+        for (const Button button : {Button::up, Button::middle, Button::down}) no_button(button);
+    }
 };
 
 // A list from which the person chooses.
@@ -53,7 +56,6 @@ public:
     explicit List(std::vector<std::string> lines, uint32_t chosen = 0) : lines_(std::move(lines)), chosen_(chosen) {}
 
     void step(int64_t lines);  // stops at the ends
-    uint32_t chosen() const { return chosen_; }
     uint32_t size() const { return lines_.size(); }
 
     void show(View& view, uint32_t page) const;  // with its three buttons
@@ -72,6 +74,9 @@ struct Message {
 };
 
 Message memory_failed(const std::string& title);  // the flash could not be read or written
+Message memory_full(const std::string& title);    // no room for a measurement or walk
+// No number is left for a new recording. `start` of its name: `scan-` or `walk-`.
+Message no_new_file(const std::string& title, const std::string& start);
 
 // What a part of the receiver needs from the whole.
 class ScreenKeeper {

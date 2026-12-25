@@ -139,18 +139,14 @@ def test_the_last_choice_is_offered_first(host):
 
 
 def shown_as(host, names):
-    fill(host, {name: PLAN for name in names})
-    return [text.strip("[]") for text in last(host, tap(S, "middle")).split("|")[2:-4]]
-
-
-def all_lines(host, names):
-    """Of the list of these plans, also those that it shows only after some steps."""
+    """The lines of these plans in their list, also those that it shows only after some steps."""
     fill(host, {name: PLAN for name in names})
     events = [*tap(S, "middle"), *tap(2 * S, *["down"] * len(names))]
-    lists = [screen.split("|")[2:-3] for screen in screens(host, events)]
+    lists = [[line.strip("[]") for line in screen.split("|")[2:-3]] for screen in screens(host, events)]
     lines = lists[0]
     for shown in lists[1:]:
-        lines += [shown[-1]] if shown[-1].strip("[]") != lines[-1].strip("[]") else []
+        lines += [shown[-1]] if shown[-1] != lines[-1] else []
+    assert lines.pop() == "Back"
     return lines
 
 
@@ -160,27 +156,35 @@ def test_long_names_do_not_look_the_same(host):
         "sit...new-plan.csv", "sit...old-plan.csv", "the-garde...an.csv"]
 
 
+def test_long_names_that_differ_in_two_places(host):
+    """Both places are shown, or only the first one when the rest behind the second one is long."""
+    names = [f"garden-{year}-plan-{side}.csv" for year in (2025, 2026) for side in ("north", "south")]
+    assert shown_as(host, names) == ["g...5-...north.csv", "g...5-...south.csv", "g...6-...north.csv",
+                                     "g...6-...south.csv"]
+    host.ok("format", str(128 * 1024))
+    names = [f"the-first-measurements-{one}-in-the-garden.csv" for one in "ab"]
+    assert shown_as(host, names) == ["t...a-in-...en.csv", "t...b-in-...en.csv"]
+
+
 def test_names_that_no_cut_tells_apart_are_numbered(host):
-    names = ["plán.csv", "plàn.csv", "the-first-measurements-a-in-the-garden.csv",
-             "the-first-measurements-b-in-the-garden.csv"]
+    names = ["plán.csv", "plàn.csv", *(f"the-first-measurements-{one}-in-the-garden.csv" for one in "áà")]
     assert sorted(shown_as(host, names)) == ["pl?n.csv 1", "pl?n.csv 2", "the-fir...en.csv 1", "the-fir...en.csv 2"]
 
 
 @pytest.mark.parametrize("names", [
-    [f"garden-{year}-plan-{side}.csv" for year in (2025, 2026) for side in ("north", "south")],
     ["plán.csv", "plàn.csv", "plän.csv 1", "plan.csv 1"],
     ["plán.csv 1", "plàn.csv 1", "plán.csv", "plàn.csv", "plán.csv 1 1", "plán.csv 2"],
     # Real names like the shortened and the numbered ones, and like the other lines of the list.
     ["sit...new-plan.csv", "site-north-new-plan.csv", "site-north-old-plan.csv", "site-nort...an.csv"],
-    ["the-fir...en.csv 1", "the-first-measurements-a-in-the-garden.csv", "the-first-measurements-b-in-the-garden.csv"],
+    ["t...a-in-...en.csv", "the-first-measurements-a-in-the-garden.csv", "the-first-measurements-b-in-the-garden.csv"],
     ["Back", "Back 1"],
     [f"{a}{b}{'-' * 20}.csv" for a in "xy" for b in "áàä"],
 ])
 def test_no_two_lines_look_the_same(host, names):
-    lines = [line.strip("[]") for line in all_lines(host, names)]
-    assert len(set(lines)) == len(lines) == len(names) + 1, lines
+    lines = shown_as(host, names)
+    assert len({*lines, "Back"}) == len(lines) + 1 == len(names) + 1, lines
     assert all(len(line) <= 18 for line in lines)
-    whole = {name for name in names if len(name) <= 18 and name.isascii()}
+    whole = {name for name in names if len(name) <= 18 and name.isascii() and name != "Back"}
     assert whole <= set(lines)  # what the screen can show whole stays as it is
 
 
@@ -190,8 +194,8 @@ def test_random_names_never_look_the_same(host, seed):
     parts = ["a", "á", "à", "...", " 1", " 2", "north", "south", "garden", ".csv", "Back"]
     names = {"".join(rng.choices(parts, k=rng.randint(1, 7))).strip(" .") for _ in range(14)}
     names.discard("")
-    lines = [line.strip("[]") for line in all_lines(host, names)]
-    assert len(set(lines)) == len(lines) == len({name.lower() for name in names}) + 1, lines
+    lines = shown_as(host, names)
+    assert len({*lines, "Back"}) == len(lines) + 1 == len({name.lower() for name in names}) + 1, lines
     assert all(len(line) <= 18 for line in lines)
 
 
@@ -218,6 +222,14 @@ def test_a_refused_route_leaves_a_choice(scan):
     assert shown[2] == "WHICH ROUTE?|3.90V|[route.csv]|no route|Back|up|choose|down"
     assert re.fullmatch(r"REFRESH WALK\|3.90V\|NO ROUTE\|site 32a93ba7\|room for \d+ (h|min)"
                         r"\|back\|walk anyway\|other files", shown[4])
+
+
+def test_files_named_like_the_other_lines(scan):
+    fill(scan, {name: ROUTE for name in ("Back", "no route")})
+    opened = tap(S, "down", "middle")
+    assert last(scan, opened) == "WHICH ROUTE?|3.90V|[Back 1]|no route 1|no route|Back|up|choose|down"
+    assert "|route 3 points|" in last(scan, [*opened, *tap(3 * S, "down", "middle")])
+    assert "|NO ROUTE|" in last(scan, [*opened, *tap(3 * S, "down", "down", "middle")])
 
 
 def test_warnings_before_a_walk(scan):
@@ -324,6 +336,19 @@ def test_a_full_flash(scan):
     assert last(scan, events).startswith(message)
     assert last(scan, [*events, *tap(4 * S, "middle")]) == FIRST
     assert {name: scan.files()[name] for name in before} == before
+
+
+def test_without_a_number_for_a_new_recording(scan):
+    """There are recordings of another site with the highest numbers."""
+    fill(scan, {"route.csv": ROUTE, "scan-999999999.csv": SCAN.replace(b"32a93ba7", b"11111111"),
+                "walk-999999999.csv": b"#lorasim-walk,1\n"})
+    before = scan.files()
+    message = "{}|3.90V|NO NEW FILE|rename the file|{}-999999999.csv|on the computer|-|ok|-"
+    events = tap(S, "middle", "middle", "middle")
+    assert last(scan, events) == message.format("SCAN", "scan")
+    assert last(scan, [*events, *tap(4 * S, "middle")]) == MAIN
+    assert last(scan, tap(S, "down", "middle", "middle")) == message.format("REFRESH WALK", "walk")
+    assert scan.files() == before
 
 
 def test_a_broken_flash(scan):

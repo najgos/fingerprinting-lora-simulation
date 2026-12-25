@@ -356,7 +356,9 @@ void Walk::fail(Status status) {
     pending_.clear();
     uncalculated_.clear();
     is_forgotten_ = is_calculating_;
-    show(status == Status::no_space ? WalkNews::full : WalkNews::failed);
+    show(status == Status::no_space   ? WalkNews::full
+         : status == Status::bad_name ? WalkNews::no_number  // see `create_recording`
+                                      : WalkNews::failed);
 }
 
 // --- the recording ---------------------------------------------------------------------------------------------------

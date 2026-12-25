@@ -134,7 +134,7 @@ Everything has a fixed version.
 
 | Part | Version | Licence |
 |---|---|---|
-| [pioarduino platform](https://github.com/pioarduino/platform-espressif32), which brings the compiler and the parts below except littlefs | 55.03.313 | Apache-2.0 |
+| [pioarduino platform](https://github.com/pioarduino/platform-espressif32), which brings the compiler, the Arduino core, ESP-IDF, TinyUSB and FatFs | 55.03.313 | Apache-2.0 |
 | [Arduino core for ESP32](https://github.com/espressif/arduino-esp32) | 3.3.13 | LGPL-2.1-or-later |
 | [ESP-IDF](https://github.com/espressif/esp-idf) | 5.5.6 (`a45de8ccca1`) | Apache-2.0 |
 | [TinyUSB](https://github.com/hathach/tinyusb) | `ad7c83db8` | MIT |
@@ -152,6 +152,7 @@ Only used as tools, not part of the image: [PlatformIO Core](https://github.com/
 - `common/`: what all programs share; `common/board/` needs the board, the rest also runs in the tests. `common/receiver/` is what the person sees on the receiver and what its buttons do, without the hardware: `layout.*` puts a screen in its place, `draw.*` paints it with Adafruit GFX. `common/littlefs/` is littlefs with a change that keeps files from being overwritten: do not replace it without reading its README
 - `PYTHONPATH=. .venv/bin/python firmware/tests/draw_screens.py --out DIR` draws all kinds of screens of the receiver into `DIR/sheet.png`
 - `bringup/`: the trial program and the serial tool
+- `tests/`: the tests, in Python. `tests/build_host.py --out DIR` compiles `tests/host/` together with `common/` for the computer, with a simulated flash, radio, display and USB. `tests/old-data/` holds the flash of older versions, which newer ones must be able to read
 - `partitions.csv`: 1.25 MB for the program, 6.7 MB for files. All programs must keep it, so that the files survive a change of the program
 - The disk is announced when the program starts, in the constructor of `UsbDriver`. The class `USBMSC` of the Arduino core must not be used beside it
 - GPIO21, the yellow light of the XIAO, must never be an output: a button of the radio board connects it to ground

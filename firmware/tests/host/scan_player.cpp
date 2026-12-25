@@ -59,7 +59,7 @@ void ScanPlayer::press(int64_t, const std::string& command) {
 void ScanPlayer::show(const ScanNews& news) {
     if (silent_ && news.kind != ScanNews::failed) return;
     const char* const words[] = {"fits",     "next",    "waiting", "begin",  "again",   "done",
-                                 "finished", "skipped", "full",    "failed", "refused", "closed"};
+                                 "finished", "skipped", "full",    "failed", "failed",  "refused", "closed"};
     std::cout << now_ << " " << words[news.kind];
     if (news.kind == ScanNews::fits) {
         std::cout << " " << news.fitting << " of " << news.left;

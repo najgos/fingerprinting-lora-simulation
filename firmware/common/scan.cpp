@@ -7,6 +7,14 @@ namespace {
 // A long measurement writes its rows in pieces of this size, each right after a frame: then the next one is still far.
 constexpr uint32_t ROWS_AT_ONCE = 64;
 
+ScanNews::Kind news_of(Status error) {
+    switch (error) {
+        case Status::no_space: return ScanNews::full;
+        case Status::bad_name: return ScanNews::no_number;  // see `create_recording`
+        default: return ScanNews::failed;
+    }
+}
+
 }  // namespace
 
 Scan::Scan(Store& store, const Plan& plan, CycleClock& clock, ScanView& view)
@@ -101,7 +109,7 @@ void Scan::skip(Measurement seen, uint8_t first, uint8_t last) {
     if (status == Status::ok) {
         status = break_off();
     } else if (state_ != State::shown && recording_.is_open()) {
-        return show(status == Status::no_space ? ScanNews::full : ScanNews::failed);  // the measurement goes on
+        return show(news_of(status));  // the measurement goes on
     }
     if (status != Status::ok) return report(status);
     go_on(first_open());
@@ -203,7 +211,7 @@ std::optional<Measurement> Scan::first_open() const {
 // After an error: the measurement stays the same, and does not run any more.
 void Scan::report(Status status) {
     state_ = State::shown;
-    show(status == Status::no_space ? ScanNews::full : ScanNews::failed);
+    show(news_of(status));
 }
 
 Status Scan::set_marks(uint8_t first, uint8_t last, bool skipped) {

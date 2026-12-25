@@ -2,6 +2,8 @@
 
 #include <algorithm>
 
+#include "recording.h"
+
 void List::step(int64_t lines) {
     chosen_ = std::clamp<int64_t>(chosen_ + lines, 0, lines_.size() - 1);
 }
@@ -19,4 +21,14 @@ void List::show(View& view, uint32_t page) const {
 
 Message memory_failed(const std::string& title) {
     return {title, {{"MEMORY FAILED", Tone::bad, Form::large}, {"switch the receiver"}, {"off and on again"}}};
+}
+
+Message memory_full(const std::string& title) {
+    return {title, {{"MEMORY FULL", Tone::bad, Form::large}, {"make room on the"}, {"computer: delete"},
+                    {"files not needed"}}};
+}
+
+Message no_new_file(const std::string& title, const std::string& start) {
+    return {title, {{"NO NEW FILE", Tone::bad, Form::large}, {"rename the file"},
+                    {start + std::to_string(HIGHEST_NUMBER) + ".csv", Tone::attention}, {"on the computer"}}};
 }

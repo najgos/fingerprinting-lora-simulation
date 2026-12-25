@@ -8,8 +8,7 @@
 namespace {
 
 const std::string ENDING = ".csv";
-constexpr size_t MOST_DIGITS = 9;  // of the number in a name
-constexpr uint32_t HIGHEST_NUMBER = 999'999'999;
+constexpr size_t MOST_DIGITS = 9;  // of the number in a name: those of `HIGHEST_NUMBER`
 
 // The largest file that fits into so many blocks. Every block of a file but the first begins with links to earlier
 // ones: block i with one more than the zeros at the end of i in binary, 4 bytes each (DESIGN.md of littlefs, "CTZ

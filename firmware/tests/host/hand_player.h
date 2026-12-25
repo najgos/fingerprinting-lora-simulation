@@ -33,7 +33,7 @@ private:
     void change_disk(int64_t now, const std::string& command);
 
     uint32_t seed_ = 0;
-    FakeCalculation calculation_{now_};
+    FakeCalculation calculation_{now_, clock_};
     FakeUsb usb_;
     uint8_t* disk_ = nullptr;  // its image
     uint32_t disk_bytes_ = 0;

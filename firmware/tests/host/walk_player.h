@@ -27,6 +27,6 @@ private:
 
     WalkNames names_;
     uint32_t seed_ = 0;
-    FakeCalculation calculation_{now_};
+    FakeCalculation calculation_{now_, clock_};
     std::optional<Walk> walk_;  // while it is played
 };

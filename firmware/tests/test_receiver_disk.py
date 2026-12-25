@@ -70,6 +70,18 @@ def test_a_sleeping_bus(host, copy):
     assert list(host.files()) == ["a.txt"]
 
 
+def test_an_interrupted_copy_is_not_forgotten(host, copy):
+    """The computer sleeps in the middle of a copy and wakes. Nobody has seen the message in between. The new disk says
+    it until something is saved, and what it says at its own end is about itself."""
+    lost = EMPTY.replace("copy your files", "an earlier copy|was not saved|copy your files")
+    night = [(S, "connect"), copy(2 * S, "a.txt", b"a"), (2 * S + 400_000, "suspend"), (9 * S, "resume"),
+             (9 * S + 1, "connect")]
+    assert last(host, night) == lost
+    assert steps(host, [*night, copy(12 * S, "b.txt", b"b"), copy(20 * S, "c.txt", b"c"), (28 * S, "eject")])[3:] == [
+        (9 * S + 1, lost), (17 * S, SAVED), (20 * S, EMPTY), (25 * S, SAVED), (28 * S, GONE)]
+    assert set(host.files()) == {"b.txt", "c.txt"}
+
+
 def test_the_disk_waits_for_the_main_menu(host):
     """Behind every page and behind the message at the end, but not behind the message of an earlier disk."""
     fill(host, {"plan.csv": PLAN})
@@ -92,14 +104,16 @@ def test_the_same_message_comes_once(host):
 
 
 def test_the_message_is_the_result_of_the_disk_that_has_just_gone(host, copy):
-    """Nobody has confirmed the message of the first disk when the second one goes. A weak battery is not forgotten."""
+    """Nobody has confirmed the message of the first disk when the second one goes. A weak battery is not forgotten.
+    What is too much: the disk is larger than the flash."""
     full = "DISK REMOVED|3.90V|NOT SAVED|there is not enough|room|-|ok|-"
     good, too_much = b"g", bytes(200_000)
-    for first, second, message in ((good, too_much, full), (too_much, good, GONE)):
+    for first, second, message, saved in ((good, too_much, full, "a.txt"), (too_much, good, GONE, "b.txt")):
         events = [(S, "connect"), copy(2 * S, "a.txt", first), (2 * S + 1, "battery 3400"), (2 * S + 2, "battery 3900"),
                   (3 * S, "eject"), (11 * S, "connect"), copy(12 * S, "b.txt", second), (13 * S, "eject")]
         assert last(host, events) == message
         assert last(host, [*events, *tap(15 * S, "middle")]).startswith("BATTERY|")
+        assert host.files() == {saved: good}
         host.ok("format", str(128 * 1024))
 
 
@@ -145,13 +159,6 @@ def test_kept_files_do_not_look_the_same(host, copy):
     title, _, saved, *kept, _, _, _ = last(host, events).split("|")
     assert (title, saved, kept[-1]) == ("DISK REMOVED", "SAVED", "and 2 more")
     assert kept[0] == kept[2] == "kept" and kept[1] != kept[3] and all(len(text) <= 18 for text in kept)
-
-
-def test_a_disk_with_too_much_on_it(host, copy):
-    """The disk is larger than the flash."""
-    events = [(S, "connect"), copy(2 * S, "large.txt", bytes(200_000)), (3 * S, "eject")]
-    assert last(host, events) == "DISK REMOVED|3.90V|NOT SAVED|there is not enough|room|-|ok|-"
-    assert host.files() == {}
 
 
 @pytest.mark.parametrize("events", [[(2 * S, "delete a")], [(S, "connect"), (2 * S, "delete a")],

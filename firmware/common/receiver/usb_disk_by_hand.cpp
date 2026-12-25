@@ -2,7 +2,7 @@
 
 namespace {
 
-constexpr size_t KEPT_ROWS = 4;  // for the names of files that were not taken over
+constexpr uint32_t KEPT_ROWS = 4;  // for the names of files that were not taken over
 
 uint32_t milliseconds(int64_t time) {
     return static_cast<uint32_t>(time / 1000);
@@ -22,6 +22,22 @@ std::vector<Text> with_reason(const char* headline, const char* reason) {
     screen.add(headline, Tone::bad, Form::large);
     screen.add_long(reason);
     return std::move(screen.texts);
+}
+
+// As many of these files as there is room for.
+void add_kept(Screen& screen, const std::vector<std::string>& kept) {
+    const std::vector<std::string> names = shown_names(kept);
+    uint32_t rows = 0;
+    size_t named = 0;
+    for (; named < names.size(); named++) {
+        const std::string line = "kept " + names[named];
+        const bool is_long = line.size() > Screen::CHARACTERS;
+        rows += is_long ? 2 : 1;
+        if (rows > KEPT_ROWS) break;
+        if (is_long) screen.add("kept", Tone::attention);
+        screen.add(is_long ? names[named] : line, Tone::attention);
+    }
+    if (named < names.size()) screen.add("and " + std::to_string(names.size() - named) + " more");
 }
 
 }  // namespace
@@ -92,24 +108,19 @@ void UsbDiskByHand::hold_writes(bool held) {
 
 void UsbDiskByHand::saved(const std::vector<std::string>& kept) {
     usb_.saved(kept);
+    has_lost_copy_ = false;
     Screen screen;
     screen.add("SAVED", Tone::good, Form::large);
-    const std::vector<std::string> names = shown_names(kept);
-    size_t named = 0;
-    for (; named < names.size(); named++) {
-        const std::string line = "kept " + names[named];
-        const bool is_long = line.size() > Screen::CHARACTERS;
-        if (screen.texts.size() + (is_long ? 2 : 1) > 1 + KEPT_ROWS) break;
-        if (is_long) screen.add("kept", Tone::attention);
-        screen.add(is_long ? names[named] : line, Tone::attention);
-    }
-    if (named < names.size()) screen.add("and " + std::to_string(names.size() - named) + " more");
+    add_kept(screen, kept);
     show_result(std::move(screen.texts));
 }
 
 void UsbDiskByHand::failed(Status status) {
     usb_.failed(status);
-    if (state_ != State::making) return show_result(with_reason("NOT SAVED", reason_of(status)));
+    if (state_ != State::making) {
+        has_lost_copy_ = has_lost_copy_ || state_ == State::leaving;
+        return show_result(with_reason("NOT SAVED", reason_of(status)));
+    }
     state_ = State::gone;
     if (status != Status::no_space) return tell(memory_failed("NO DISK"));
     tell({"USB", with_reason("NO DISK", "too many small files")});
@@ -142,9 +153,13 @@ View UsbDiskByHand::view() const {
         screen.texts = result_;
         if (result_.front().tone == Tone::good) screen.add("eject, then unplug", Tone::quiet);
     } else if (state_ == State::there) {
+        if (has_lost_copy_) {  // a computer that slept makes a new disk by itself, before anybody has seen the message
+            screen.add("an earlier copy", Tone::bad);
+            screen.add("was not saved", Tone::bad);
+        }
         screen.add("copy your files", Tone::attention);
         screen.add("then eject the disk", Tone::quiet);
     }
-    for (const Button button : {Button::up, Button::middle, Button::down}) view.no_button(button);
+    view.no_buttons();
     return view;
 }

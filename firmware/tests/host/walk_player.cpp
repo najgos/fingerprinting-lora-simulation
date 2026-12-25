@@ -53,13 +53,11 @@ void WalkPlayer::before(FlashOperation operation) {
 }
 
 int64_t WalkPlayer::wake_at() const {
-    const std::optional<int64_t> ready = calculation_.ready_at();
-    return ready ? std::min(walk_->wake_at(), clock_.shown_at(*ready)) : walk_->wake_at();
+    return std::min(walk_->wake_at(), calculation_.wake_at());
 }
 
 void WalkPlayer::run(int64_t now) {
-    const std::optional<int64_t> ready = calculation_.ready_at();
-    if (ready && now >= clock_.shown_at(*ready)) walk_->calculated(calculation_.take());
+    if (calculation_.wake_at() <= now) walk_->calculated(calculation_.take());
     else walk_->run(now);
 }
 
@@ -80,7 +78,7 @@ void WalkPlayer::show(const WalkNews& news) {
     if (silent_ && news.kind != WalkNews::failed) return;
     const char* const words[] = {"fits",    "waiting",  "other site",     "begin",     "checkpoint", "route finished",
                                  "pressed", "skipped",  "undone",         "position",  "full",       "time over",
-                                 "falling behind", "too short", "saved",  "closed",    "failed",     "refused"};
+                                 "falling behind", "too short", "saved",  "closed",    "failed",     "failed", "refused"};
     std::cout << now_ << " " << words[news.kind];
     switch (news.kind) {
         case WalkNews::position: std::cout << " " << metres(news.x) << " " << metres(news.y); [[fallthrough]];

@@ -214,7 +214,9 @@ private:
         for (size_t i = part.first + 1; i < part.end; i++) {
             const Text& next = screen_.texts[i];
             const int next_width = width_of(next.text.size(), NORMAL);
-            int next_x = std::min(MIDDLE, SCREEN_WIDTH - next_width);
+            const int end_before = LEFT + width_of(screen_.texts[i - 1].text.size(), NORMAL);
+            // In the second column, or a little behind the text before it when that is longer.
+            int next_x = std::max(std::min(MIDDLE, SCREEN_WIDTH - next_width), end_before + 5);
             if (!has_room_beside(i)) {
                 next_x = LEFT;
                 y += ROW + NARROW_GAP;
@@ -295,7 +297,8 @@ private:
     void place_site(const SitePicture& picture, const Box& frame) {
         const int margin = picture.facing != 0 ? ARROW_MARGIN : DOT_MARGIN;
         const int most_x = frame.x1 - frame.x0 - 2 * margin, most_y = frame.y1 - frame.y0 - 2 * margin;
-        const int64_t width = picture.area.x, height = picture.area.y;
+        // A side of the area of a map may be shorter than 1 mm.
+        const int64_t width = std::max<int32_t>(picture.area.x, 1), height = std::max<int32_t>(picture.area.y, 1);
         int x = most_x, y = most_y;  // the size of the area, as large as it fits, in the same scale in both directions
         if (most_x * height <= most_y * width) y = (most_x * height + width / 2) / width;
         else x = (most_y * width + height / 2) / height;

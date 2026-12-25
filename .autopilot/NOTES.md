@@ -1,7 +1,4 @@
 # Notes
-- plan | assumption: two walks or a walk and a refresh walk share one numbering, walk-001.csv, walk-002.csv, ...
-- plan | assumption: a battery below 3.5 V counts as weak, for stations and receiver
-- plan | show the user in the contracts of stages 2 and 3: one numbering for all walks, 3.5 V as weak battery
 - plan | stage 0: outputs of the desktop program are not recorded as a baseline; instead a criterion shows that none of its files changed
 - plan | the drawings: the divider 330+330 ohm takes 5.6 mA all the time (told to the user, with a remedy)
 - plan | only real devices can show: does Windows accept the disk, does pulling the cable and sleeping of the computer work as decided, the time of one live update on the chip, the radio range. For the user to check.
@@ -26,45 +23,27 @@
 - stage 1, review 2 | for stage 4: at 207 ms a station pulled forward by more than 186 us skips its turn: noise of +-50 us in the measured times costs 0.25 % of the turns, +-100 us 4.8 %, +-200 us 15 % (412 ms: 0, 0.24, 4.8 %; 4122 ms: none). The time of a frame must be good to about 50 us, or the station smooths what it follows
 - stage 1, iteration 3 | only on the board: how long reading 6 MB of recordings at power-up takes; it is done in pieces, so progress can be shown (stages 3 and 4)
 - stage 1, iteration 2 | run Firmware of 269d09929 failed only in download-artifact, 0.3 s after the upload ("Artifact not found for name: firmware-images"); tests and build were fine and the next run passed: a hiccup of GitHub. If it comes back, run the failed job again; a pause between the two steps would need a change of E0.K7
-- stage 1, review 3 | scan.cpp `skip`, `start`, `skip_node`: pressed while the end row is being stored (50 to 110 ms) they hit the next measurement, although the old one is still on the screen; stage 3: the command carries the measurement the person saw
 - stage 1, review 3 | marks of sites no longer used stay in the flash, up to 20 kB each, invisible to the user; since iteration 5 every scanned site has such a file (stage 3)
 - stage 1, review 4 | the damage by a rename could be reported in littlefs issue 1227; that is for the user to decide
 - stage 1, iteration 5 | `fits` can still be about 2 blocks (6 to 10 measurements) too high on an almost full 256 kB flash with many small files and several skips: 6 of about 3,800 random cases aimed at it
 - stage 1, review 5 | scan.cpp `drop_writer`: that `size_` is right after a failed commit has no test; the fake flash cannot make a commit fail while the program goes on
 - stage 1, review 5 | absurd plans (5000 km wide, 1e200, a gap of 2e9 ms) are refused with a misleading reason; accepted
 - stage 1, stage review | for stage 4: with 5.7 MB of recordings and 40,000 nodes one `start` makes about 800 reads of 128 bytes, a skip 2,600, a power-up 33,000 (9 MB): measure on the board; a flash of a station joins old-data/stage-4
-- contract 7 | E2.K1 (11 s), K3 (23 s) and K7 (18 s) are slow: mark K1 and K7 so from stage 3 on
 - contract 7 | not noticed by the checks, tried with a reference program: an `end` earlier than a late frame, and `fits` that forgets the 100 presses, and a live position not limited to the area once more after rounding: the reviewer of the walk looks at them in the code
-- contract 7 | for stage 3: a walk shows site id, map id and the number of checkpoints; after a refused map no older one is taken without asking
 - stage 2, iteration 1 | for stage 4: the document's checks do not cover the radio numbers of a map; a bandwidth below 125000 would divide by zero in `low_data_rate_optimisation`, so check them before the radio is set
 - stage 2, iteration 1 | the points of a route are not compared with the area (no duty of the document); for the review of the walk or stage 3
 - stage 2, review 1 | for stage 4: if a single flash operation fails and later ones work again, littlefs can stop the program with an assertion (lfs.c:263), so on the board a restart instead of `failed` (10 of 87 operations of a scripted scan); the same before this stage
 - stage 2, iteration 2 | with the same seed, board and computer can drift apart by decimetres (0.36 m in 12 updates, seen in the emulator): one rounding difference at a threshold shifts all later draws. So positions of the board are compared by their mean error, not digit by digit
 - stage 2, iteration 2 | for stage 4: measure the real time of one update, and run it in a task of lower priority than radio and storage
-- stage 2, iteration 3 | tell the user at the end of the stage: a walk whose calculation falls more than 32 updates behind is ended regularly (`falling behind`)
 - stage 2, review 3 | for stage 4: the littlefs assertion after a single failed flash operation (lfs.c:263) hits walks too, 86 of 1338
 - stage 2, review 4 | recording.cpp:81: no test notices the loop over `spared` (2 more blocks held back when many are free): the real rows are shorter than the longest ones
 - stage 2, review 4 | recording.cpp:26: on a flash of up to 1 MB with about 36 or fewer blocks free littlefs may take 2 blocks that `fits` does not hold back; seen once with wear made 64 times more frequent, nothing lost; the board has 7 MB
 - stage 2, review 4 | for stage 4: a random `Store::rename` stopped with `Assertion 'pdir' failed` (littlefs, lfs.c:2267), only with block_cycles 8 instead of 512; probably a rename that empties a pair of blocks just when the other is moved for wear. Beside lfs.c:263
-- contract of stage 3 | the user asked what "same, I walk on" means; proposed to them: "LEAVING 2 now", with the number of the latest press that counts, and a dash while none does
-- stage 2, stage review | stage 3 first: read-only getters on `Scan` and `Walk` (latest measurement, whether a measurement is complete or skipped, how many are left, progress of reading, number of the latest press that counts), and commands that carry the measurement the person saw
-- stage 2, stage review | the clock of the cycles may go on across scan and walks only while site id AND period are the same; with a new site or period a new `CycleClock`
-- stage 2, stage review | the site id does not cover the period: an old map can have another period than the stations; the document demands no check, a warning before the walk is cheap
-- stage 2, stage review | a press must be reported at its first contact, in the order of the frames: no debouncing that waits for a stable level
-- stage 2, stage review | `DiskSession::start_measurement` must succeed before `Scan` or `Walk` is opened, because opening already writes to the flash
 - stage 2, stage review | PSRAM: image 7,274,496, largest map 820,000, screen 115,200 of 8,388,608 bytes, about 179 kB are left: reserve once at power-up. If the map shares the memory of the image, `finish_measurement` only after `needs_map()` is false
-- stage 2, stage review | no shared function tells which files are plans, maps or routes; the menus need one
-- stage 2, stage review | a walk without a single frame shows only `saved`, but the program refuses it: the screen must make silent stations obvious
 - stage 2, stage review | for stage 4: `WalkFiles` drops the plan's radio settings, which a walk without a map needs
 - stage 2, stage review | for the old data of stage 3: a corrected map in use as `map.bin`
-- stage 3, review 1 | receiver/page.h:54 `List::chosen()` is never called
-- stage 3, review 1 | scan.cpp:271: when no number is left for a new recording, the message tells to switch off and on, which cannot help (very rare)
-- stage 3, review 2 | a file really named `Back`, `no map` or `no route` cannot be told from the line of the menu (very unlikely)
-- stage 3, review 2 | walk_by_hand.cpp:70 and 125: the choice of the title `REFRESH WALK` or `WALK` stands twice
 - stage 3, review 2 | the check E3.K5 does not try a disk that comes back while the message of the earlier one still waits
 - stage 3, iteration 2 | the same hiccup of GitHub as in stage 1 (runs Firmware of 7ed433ea6 and 96866bcf9, 3 of 56 in all: "Artifact not found for name: firmware-images" 0.3 s after the upload); the next run with the same code passed. For the contract of stage 4: allow a second try of the download in the workflow and in E0.K7
-- stage 3, iteration 3 | for the user: 58 screens drawn by firmware/tests/draw_screens.py; show them at the end of the stage
-- stage 3, review 3 | layout.cpp:306 `place_site`: a map narrower or lower than 0.5 mm divides by zero (a hand-made file only; the program's areas are 1 mm or more)
-- stage 3, review 3 | layout.cpp:217 `place_row`: from x 1000000.0 on the text of x reaches 7 pixels under a short y
-- stage 3, review 3 | screen.cpp `shown_names`: `garden-...th.csv 1` to `4` differ but do not say which file is which; a cut that keeps the telling parts before the number would help
-- stage 3, review 3 | usb_disk_by_hand.cpp:75: the computer sleeps in the middle of a copy and wakes: `NOT SAVED` gives way to `copy your files`, a later eject says `SAVED`, though the first file never arrived: a hint on the screen or a line in the instructions of stage 5
+- stage 3, iteration 3 | for the user: 60 screens drawn by firmware/tests/draw_screens.py; show them at the end of the stage
+- stage 3, iteration 4 | for the instructions of stage 5: after an interrupted copy, ejecting the fresh disk without copying says `SAVED` (nothing was to be saved); the files must be copied again
+- stage 3, review 4 | names with a long part behind the second difference are still only numbered; accepted

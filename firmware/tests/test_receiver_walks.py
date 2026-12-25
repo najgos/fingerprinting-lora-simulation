@@ -59,7 +59,7 @@ def test_two_walks_give_the_recordings_of_the_command(walk):
     walk.play("walk", "--map", "map.bin", "--plan", "plan.csv", "--route", "route.csv", *options,
               events=[*heard, *commands])
     assert by_hand == [sorted(rows(walk, n)) for n in (1, 2)]
-    assert [row for row in rows(walk, 1, "point")] == [
+    assert rows(walk, 1, "point") == [
         f"{(at(cycle) - BEGIN) // 1000},point,{place},," for cycle, place in
         ((2, "1,0.0,0.0"), (3, "1,0.0,0.0"), (6, "3,20.0,10.0"))]
 

@@ -139,7 +139,7 @@ def test_every_kind_of_screen(host, tmp_path):
     assert texts >= {"ALL MEASURED", "GET READY", "STAND STILL", "WAITING", "OTHER SITE", "NOTHING SAVED", "SAVING",
                      "PLEASE WAIT", "NO PLAN", "PLAN REFUSED", "MAP REFUSED", "NO MAP", "NO ROUTE", "OTHER PERIOD",
                      "ROUTE FINISHED", "SAVED", "NOT SAVED", "no frames", "BATTERY WEAK", "MEMORY FAILED",
-                     "MEMORY FULL", "there is not enough", "and 2 more",
+                     "MEMORY FULL", "NO NEW FILE", "there is not enough", "an earlier copy", "and 2 more",
                      "10:04:32", "node 40000", "next 999", "of 999", "y 1990.0", "1 -71 !"}
 
 
@@ -185,6 +185,22 @@ def test_the_signs_of_the_buttons(host, tmp_path):
     assert signs[1] == signs[1][::-1] and max(signs[1]) == 11
     ready = take(host, tmp_path, FILES, OPENED, at(0))
     assert not (ready.pixels[184:202, :19] == ready.pixels[204 + 7, 9]).all(axis=2).any()  # `-`: no yellow
+
+
+def test_a_map_thinner_than_a_millimetre(host, tmp_path):
+    """Made by hand: the program has no such area. The dot stands in its middle."""
+    for width, height in ((0.0001, 20.0), (20.0, 0.0001), (0.0001, 0.0001)):
+        shot = take(host, tmp_path, {"map.bin": map_file(width, height)}, [*WALK, *STARTED, *hears(range(6))], at(5))
+        x0, y0, x1, y1 = shot.boxes["area"]
+        assert (x1 - x0 < 2, y1 - y0 < 2) == (width < height, height < width)
+
+
+def test_a_place_1000_km_away(host, tmp_path):
+    """Its x is wider than a column, and the y beside it is short."""
+    plan = plan_file(width=1.5e6, height=20.0, nodes=[(1e6, 5.0)])
+    shot = take(host, tmp_path, {"plan.csv": plan}, OPENED, S)
+    (x, x_row), (y, y_row) = shot.text("x 1000000.0"), shot.text("y 5.0")
+    assert x_row == y_row and y >= x + 11 * 12 + 5
 
 
 @pytest.mark.parametrize("place", [(0, 0), (390, 0), (0, 25), (390, 25), (97.5, 12.5), (292.5, 25)])

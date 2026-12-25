@@ -8,7 +8,8 @@
 
 class FakeCalculation : public PositionTask {
 public:
-    explicit FakeCalculation(const int64_t& now) : now_(now) {}
+    // `now`: in the time of the events. `clock`: that of the receiver.
+    FakeCalculation(const int64_t& now, const DeviceClock& clock) : now_(now), clock_(clock) {}
 
     bool read_option(const std::string& name, const std::string& value) {
         return name == "--calculate" && read_milliseconds(value, takes_us_);
@@ -24,7 +25,7 @@ public:
         if (result_ && ready_at_ > start) ready_at_ += now_ - start;
     }
 
-    std::optional<int64_t> ready_at() const { return result_ ? std::optional(ready_at_) : std::nullopt; }
+    int64_t wake_at() const { return result_ ? clock_.shown_at(ready_at_) : NEVER; }  // when `take` has a result
 
     Position take() {
         const Position position = *result_;
@@ -34,6 +35,7 @@ public:
 
 private:
     const int64_t& now_;
+    const DeviceClock& clock_;
     int64_t takes_us_ = 0;
     WalkPositions positions_;
     std::optional<Position> result_;

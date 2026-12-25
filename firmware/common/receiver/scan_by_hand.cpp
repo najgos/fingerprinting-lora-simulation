@@ -71,8 +71,11 @@ void ScanByHand::show(const ScanNews& news) {
             break;
         case ScanNews::full:
             if (scan_.shown() && !scan_.is_running()) phase_ = Phase::ready;
-            keeper_.tell({"SCAN", {{"MEMORY FULL", Tone::bad, Form::large},
-                                   {"make room on the"}, {"computer: delete"}, {"files not needed"}}});
+            keeper_.tell(memory_full("SCAN"));
+            break;
+        case ScanNews::no_number:
+            keeper_.tell(no_new_file("SCAN", "scan-"));
+            exit_ = Exit::main_menu;
             break;
         case ScanNews::done:     // the next measurement follows, or the end of the scan
         case ScanNews::refused:  // what the person saw is over
@@ -98,7 +101,8 @@ void ScanByHand::act(const Action& action) {
     if (action.kind == Action::measure) return scan_.start(action.measurement);
     if (action.page != page_number_) return;
     switch (action.kind) {
-        case Action::leave: return leave(Exit::main_menu);
+        case Action::leave:
+        case Action::finish: return leave(Exit::main_menu);
         case Action::other_files: return leave(Exit::other_files);
         case Action::begin:
         case Action::go_on: return go_to(Page::scan);
@@ -107,7 +111,6 @@ void ScanByHand::act(const Action& action) {
         case Action::show_again:
             go_to(Page::scan);
             return scan_.repeat(action.measurement);
-        case Action::finish: return leave(Exit::main_menu);
         default: return;
     }
 }

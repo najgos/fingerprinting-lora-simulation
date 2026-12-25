@@ -45,6 +45,7 @@ private:
     State state_ = State::gone;
     bool is_saving_ = false;     // while the disk stays
     std::vector<Text> result_;   // of the latest take-over, until the computer writes again
+    bool has_lost_copy_ = false;  // a disk has gone without being saved, and none was saved since
     int64_t now_ = 0;            // of the latest call
     DiskSession session_;
 };
