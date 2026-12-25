@@ -3178,7 +3178,7 @@ class Screen:
         need(re.fullmatch(r"\d\.\d\dV", self.volt), f"the second text is no voltage: {line!r}")
 
     def has(self, *texts):
-        return all(t in self.texts for t in texts)
+        return all(t in (self.title, *self.texts) for t in texts)
 
     def get(self, pattern):
         """The groups of the only text of this form, or None."""
@@ -3215,7 +3215,7 @@ class Screen:
 
     def says(self, words):
         """A long text, perhaps broken into lines."""
-        return words in " ".join(self.texts)
+        return words in " ".join((self.title, *self.texts))
 
 
 class Receiver:
@@ -3431,6 +3431,7 @@ def buttons():
 
         # A button that is held at power-up
         rx = Receiver(flash, bounce=False)
+        rx.now = -1  # so that the event is at 0
         rx.send(0, "low middle")
         need(rx.look(2_000_000).title == "RECEIVER", "a button held at power-up acts")
         rx.send(rx.now + 1000, "high middle")
@@ -3449,6 +3450,8 @@ def buttons():
             need(rx.tap("middle")[1].is_message, f"a message is gone after {rx.now - since} us")
         rx.look(max(1, since + 1_050_000 - rx.now))
         need(rx.tap("middle")[1].title == "RECEIVER", "a message cannot be closed after its first second")
+        rx.press("down", hold=1_500_000)
+        need(rx.look().chosen == "Information", f"a button held in the main menu: {rx.look().line!r}")
         rx.off()
 
         # Pressed while the flash holds everything up: what counts is what the screen showed at that moment.
@@ -3459,6 +3462,7 @@ def buttons():
             rng = random.Random(i)
             rx = Receiver(flash, "--erase", 400, "--program", 20, air=Air(site, rng, loss=0), rng=rng)
             rx.open("Scan")
+            rx.until(lambda s: s.keys[1] == "start", 20_000_000)
             rx.look(3 * rx.air.period)
             rx.tap("middle")
             rx.until(lambda s: s.is_ready, 5_000_000)
@@ -3558,7 +3562,7 @@ def choosing():
             keys(screen, "-", "back", "more")
             seen += "|" + "|".join(screen.texts) + "|"
             screen = rx.tap("down")[1]
-        for text in (f"nodes {len(site.nodes)}", "recordings 1", *(f"{s} unknown" for s in range(1, 5))):
+        for text in (f"nodes {len(site.nodes)}", "recordings 2", *(f"{s} unknown" for s in range(1, 5))):
             need(f"|{text}|" in seen, f"the pages of 'Information' do not show {text!r}: {seen}")
         need(re.search(r"\|free 0\.\d MB\|", seen), f"the pages of 'Information' do not show the free memory: {seen}")
         need(rx.tap("middle")[1].title == "RECEIVER", "'back' from 'Information'")
@@ -3650,22 +3654,24 @@ def choosing():
         rx.close()
 
         # What fits is what scan and walk say.
-        many, many_plan = make_site("many", width=200.0, height=200.0, **FAST)
-        content = {"plan.csv": many_plan, "route.csv": route_of(many, [(0, 0), (200, 0)])[0]}
-        (folder / "room").mkdir()
-        flash = new_flash(folder / "room", 512 * 1024, content)
-        copy = folder / "room/copy.bin"
-        shutil.copy(flash, copy)
-        fits, left = map(int, re.fullmatch(r"fits (\d+) of (\d+)", scan(copy, [])[0][0][1]).groups())
-        seconds = int(play_walk(copy, [], "--plan", "plan.csv", "--route", "route.csv")[0][0][1].split(" ")[1])
-        need(fits < left and seconds >= 7200, "the check has another example")
-        rx = Receiver(flash)
-        screen = rx.open("Scan")
-        need(screen.has(f"left {left}", f"ROOM FOR {fits}"), f"a plan too large: {screen.line!r}, not {fits} of {left}")
-        rx.tap("up")
-        screen = rx.open("Refresh walk")
-        need(screen.has(f"room for {seconds // 3600} h"), f"room for a walk of {seconds} s: {screen.line!r}")
-        rx.close()
+        for name, radio in (("room", {}), ("room fast", FAST)):
+            many, many_plan = make_site("many", width=200.0, height=200.0, **radio)
+            content = {"plan.csv": many_plan, "route.csv": route_of(many, [(0, 0), (200, 0)])[0]}
+            (folder / name).mkdir()
+            flash = new_flash(folder / name, 512 * 1024, content)
+            copy = folder / name / "copy.bin"
+            shutil.copy(flash, copy)
+            fits, left = map(int, re.fullmatch(r"fits (\d+) of (\d+)", scan(copy, [])[0][0][1]).groups())
+            seconds = int(play_walk(copy, [], "--plan", "plan.csv", "--route", "route.csv")[0][0][1].split(" ")[1])
+            need(fits < left and (seconds < 7200) == bool(radio), "the check has another example")
+            rx = Receiver(flash)
+            screen = rx.open("Scan")
+            need(screen.has(f"left {left}", f"ROOM FOR {fits}"), f"a plan too large: {screen.line!r}, not {fits}")
+            rx.tap("up")
+            screen = rx.open("Refresh walk")
+            text = f"room for {seconds // 60} min" if radio else f"room for {seconds // 3600} h"
+            need(screen.has(text), f"{text!r} for a walk of {seconds} s: {screen.line!r}")
+            rx.close()
 
 
 def map_id(raw):
@@ -3717,7 +3723,7 @@ class Scanner:
             skipped = [m for m in self.order if m in self.marks - self.complete]
             need(not skipped or screen.number("skipped") == len(skipped), f"{self.what}: skipped {screen.line!r}")
             named = [tuple(map(int, m.groups())) for t in screen.texts
-                     if (m := re.fullmatch(r"node (\d+) direction (\d)", t))]
+                     if (m := re.fullmatch(r"(\d+) direction (\d)", t))]
             need(named == skipped[:3], f"{self.what}: names {named} as skipped instead of {skipped[:3]}")
             need(len(skipped) <= 3 or screen.has(f"and {len(skipped) - 3} more"), f"{self.what}: {screen.line!r}")
             return
@@ -3759,7 +3765,7 @@ class Scanner:
         over = begun + count * p
         screen = rx.look(p + p // 2)
         cycle = screen.get(r"(\d+) of (\d+)")
-        need(cycle and int(cycle[1]) == count and abs(int(cycle[0]) - 1 - (rx.now - begun) / p) <= 1.1,
+        need(cycle and int(cycle[1]) == count and int(cycle[0]) == (rx.now - begun) // p + 1,
              f"{self.what}: after {(rx.now - begun) / p:.1f} cycles the screen says {screen.line!r}")
         k = rx.air.next_cycle(begun - p // 2)
         heard = {s for (c, s) in rx.air.heard if k <= c and rx.air.begin(c) + (2 * s - 1) * p // 8 < rx.now}
@@ -3773,7 +3779,7 @@ class Scanner:
             for key in ("middle", "up", "middle"):
                 rx.tap(key)
         elif then == "off":
-            rx.look(self.rng.randrange(1, max(2, over - rx.now)))
+            rx.look(self.rng.randrange(1, max(2, over - rx.now - 20_000)))
             rx.off()
             self.leave(rx.now, "off")
             same_files(self.flash, self.model, self.what)
@@ -3783,7 +3789,9 @@ class Scanner:
             t, after = self.menu(then, running=True)
             need(t < over - p, "the check needs longer measurements")
             if then == "Finish scan":
-                self.finish(after)
+                if self.finish(after) >= over:  # it was over before the person had confirmed
+                    self.complete.add(self.target)
+                    self.latest = self.target
                 return False
             if then.startswith("Skip"):
                 self.skip(t, then)
@@ -3835,6 +3843,7 @@ class Scanner:
         t, screen = rx.tap("down")
         need(rx.look(1000).title == "RECEIVER", f"{self.what}: after finishing: {screen.line!r}")
         self.leave(t, "finish")
+        return t
 
     def settle(self):
         """What the recordings say after the power was off."""
@@ -3863,13 +3872,13 @@ class Scanner:
                 self.see(self.rx.look(self.rx.air.period))
             elif r > 0.78:
                 self.repeat()
-                if self.rng.random() < 0.4 and self.target != first_open(self.site, self.complete | self.marks):
-                    ahead = first_open(self.site, self.complete | self.marks)
+                ahead = first_open(self.site, self.complete | self.marks)
+                if self.rng.random() < 0.4 and self.target != ahead:
+                    t, _ = self.menu("Go to next")
                     if ahead:
-                        t, _ = self.menu("Go to next")
                         self.commands.append((t, "repeat {} {}".format(*ahead)))
-                        self.target = ahead
-                        self.see(self.rx.look(self.rx.air.period))
+                    self.target = ahead  # None: nothing is left, and 'ALL MEASURED' comes back
+                    self.see(self.rx.look(self.rx.air.period))
             else:
                 then = self.rng.choice(["", "", "", "middle", "Back", "Skip direction", "Skip whole node",
                                         "Finish scan", "off"]) if steps > 0 else ""
@@ -3882,6 +3891,10 @@ class Scanner:
                 elif then == "Finish scan":
                     self.enter()
                 need(was is self.rx or then == "off", "the check itself is wrong")
+        self.repeat()  # shows an older one; 'Go to next' leads back to 'ALL MEASURED'
+        self.menu("Go to next")
+        self.target = None
+        self.see(self.rx.look(self.rx.air.period))
         screen = self.menu("Finish scan")[1]
         self.finish(screen)
         self.rx.close()
@@ -3922,6 +3935,17 @@ def scan_by_hand():
         rx.until(lambda s: s.has("STAND STILL"), 4 * rx.air.period)
         screen = rx.look(rx.air.period * 5 // 2)
         need(screen.has("silent 2 4"), f"a measurement with two silent stations: {screen.line!r}")
+
+        # The menu stays when the measurement it names is over meanwhile, and then it skips nothing.
+        rx.until(lambda s: s.is_ready, 3_000_000)
+        rx.tap("middle")
+        rx.until(lambda s: s.has("STAND STILL"), 4 * rx.air.period)
+        rx.press("down", hold=1_000_000)
+        need(rx.look().chosen == "Skip direction", f"the press that opens the menu moves in it: {rx.look().line!r}")
+        screen = rx.look(10 * rx.air.period)
+        need(screen.title == "SCAN MENU" and screen.has("1 direction 2"), f"the menu does not stay: {screen.line!r}")
+        screen = rx.pick("Skip direction")[1]
+        need(screen.is_ready and screen.measurement == (1, 3), f"another measurement is skipped: {screen.line!r}")
         rx.close()
 
 
@@ -4133,7 +4157,7 @@ def walk_by_hand():
         site, plan = sites[0]
         content = {"plan.csv": plan, "route.csv": route_of(site, points)[0]}
         for text, seconds, silent in (("too short", 0.5, ()), ("no frames", 9, (1, 2, 3, 4)),
-                                      ("no frames", 3700, (1, 2, 3, 4))):
+                                      ("no frames", 3700, (1, 2, 3, 4)), ("24 HOURS OVER", 86_400, (1, 2, 3, 4))):
             name = f"a walk of {seconds} s"
             rx = Receiver(new_flash(folder, 512 * 1024, content), air=Air(site, random.Random(6), 400_000, loss=0))
             rx.open("Refresh walk")
@@ -4143,13 +4167,25 @@ def walk_by_hand():
             rx.tap("middle")
             rx.until(lambda s: re.match(r"\d+:\d\d", s.texts[0]), 13_000_000)
             screen = rx.look(int(seconds * 1e6))
-            need(seconds < 3600 or re.fullmatch(r"1:01:4\d", screen.texts[0]), f"an hour later: {screen.line!r}")
-            rx.tap("down")
-            rx.pick("Finish walk")
-            rx.press("down")
+            need(seconds != 3700 or re.fullmatch(r"1:01:4\d", screen.texts[0]), f"an hour later: {screen.line!r}")
+            if seconds < 86_400:
+                rx.tap("down")
+                rx.pick("Finish walk")
+                rx.press("down")
             screen = rx.until(lambda s: s.is_message, 2_000_000)
             need(screen.has("SAVED") and screen.has(text), f"{name}: {screen.line!r}")
             rx.close()
+
+        # Positions that take longer than the updates: after 32 of them the receiver ends the walk itself.
+        site, plan = sites[1]
+        content = {"plan.csv": plan, "map.bin": maps[1], "route.csv": route_of(site, points)[0]}
+        rx = Receiver(new_flash(folder, 512 * 1024, content), "--calculate", 4000, air=Air(site, random.Random(7)))
+        rx.open("Walk")
+        rx.look(800_000)
+        rx.tap("middle")
+        screen = rx.until(lambda s: s.is_message, 400_000_000, 1_000_000)
+        need(screen.has("SAVED", "TOO SLOW"), f"positions that are far too slow: {screen.line!r}")
+        rx.close()
 
 
 @criterion("E3.K5", "USB disk, weak batteries, a full and a broken flash: right messages at the right time")
@@ -4227,7 +4263,28 @@ def messages():
         usb(rx, "connect")
         need(rx.look(100_000).title == "REFRESH WALK", "the disk comes before a walk")
         need(rx.tap("up")[1] and rx.look(100_000).title == "USB DISK", "after 'back' the disk does not come")
+        usb(rx, "eject")
+        rx.look(100_000)
+        rx.ok()
+        rx.open("Refresh walk")
+        rx.look(800_000)
+        rx.tap("middle")
+        rx.until(lambda s: s.keys[1] == "CHECKPOINT 1", 3_000_000)
+        usb(rx, "connect")
+        need(rx.look(2_500_000).title == "REFRESH", f"the disk comes during a walk: {rx.look().line!r}")
+        rx.tap("down")
+        rx.pick("Finish walk")
+        rx.press("down")
+        if rx.until(lambda s: s.is_message or s.title == "USB DISK", 3_000_000).is_message:
+            rx.ok()
+        need(rx.look(100_000).title == "USB DISK", f"after the walk the disk does not come: {rx.look().line!r}")
+
+        # A recording that the computer has changed stays as it was, and the screen says so.
+        usb(rx, f"copy walk-001.csv {pc}")
+        screen = rx.look(5_500_000)
+        need(screen.has("SAVED", "kept walk-001.csv"), f"a changed recording: {screen.line!r}")
         rx.close()
+        need(files(rx.flash)["walk-001.csv"].startswith(b"#lorasim-walk,1\n"), "a recording was replaced")
 
         # A weak battery: the station first during a measurement, then the receiver, each once
         rx = hold({"plan.csv": plan, "route.csv": route})
@@ -4325,7 +4382,7 @@ def messages():
             rx.tap("middle")
             if line == "Scan":
                 rx.tap("middle")
-            rx.look(800_000)
+            rx.look(200_000)  # a measurement lasts 828 ms
             rx.send(rx.now + 1000, "break")
             screen = rx.until(lambda s: s.is_message, 8_000_000)
             need(screen.has("MEMORY FAILED") and not screen.has("SAVED"), f"{line}, broken flash: {screen.line!r}")
@@ -4411,7 +4468,7 @@ def judge_picture(folder, name, screen, glyphs):
                             back.add(here)
             need(len(back) == 1 and fore not in back, f"{name}: {c!r} of {text!r} has no clear background")
             need(text == "-" or contrast(fore, back.pop()) >= 4.5, f"{name}: {text!r} has too little contrast")
-    letters = collections.Counter("".join(t for *_, t in drawn).replace(" ", ""))
+    letters = collections.Counter(re.sub(r"[ |\[\]]", "", "".join(t for *_, t in drawn)))
     shown = collections.Counter(re.sub(r"[ |\[\]]", "", screen.line))
     need(letters == shown, f"{name}: drawn is {sorted(t for *_, t in drawn)}, but the screen is {screen.line!r}")
     rows = sorted(drawn)[-3:]
@@ -4605,6 +4662,21 @@ def pictures():
         shoot(rx, "big finish walk")
         rx.close()
 
+        # A finished scan with four digits in the skipped nodes
+        wide, wide_plan = make_site("wide", width=390.0, height=250.0, frames=3, **FAST)
+        rows = [f"{n},{d},0,0,,\n{n},{d},0,3,,\n" for n, d in every(wide)[:-4]]
+        head = f"#lorasim-scan,1\n#site,{wide.id}\nnode,direction,station,seq,rssi_dbm,snr_db\n"
+        rx = hold("wide", {"plan.csv": wide_plan, "scan-001.csv": (head + "".join(rows)).encode()}, site=wide)
+        need(rx.open("Scan").has("left 4"), f"four measurements are left: {rx.look().line!r}")
+        rx.tap("middle")
+        rx.tap("down")
+        shoot(rx, "wide menu")
+        rx.pick("Skip whole node")
+        screen = shoot(rx, "wide measured")[1]
+        need(screen.has("ALL MEASURED", "skipped 4", f"{len(wide.nodes)} direction 3", "and 1 more"),
+             f"four skipped measurements: {screen.line!r}")
+        rx.close()
+
         # Refusals, warnings, a refresh walk
         damaged = raw_map[:200] + bytes([raw_map[200] ^ 1]) + raw_map[201:]
         plan = make_site("small", width=30.0, height=20.0, frames=3, **FAST)[1]
@@ -4742,7 +4814,7 @@ def cut_by_hand():
             later = files(flash)
             need(all(later[x] == raw or x.startswith("scan-") and later[x].startswith(raw)
                      for x, raw in after.items()), f"{what}: another file has changed afterwards")
-        parallel(cut, cuts(total, 60))
+        parallel(cut, range(1, total + 1))
 
 
 @criterion("E3.K8", "flashes of the stages 0 to 2 open with every file, and scan and walk go on by the buttons")
