@@ -84,7 +84,7 @@ void WalkPlayer::press(int64_t now, const std::string& command) {
 }
 
 void WalkPlayer::show(const WalkNews& news) {
-    if (silent_) return;
+    if (silent_ && news.kind != WalkNews::failed) return;
     const char* const words[] = {"fits",    "waiting",  "other site",     "begin",     "checkpoint", "route finished",
                                  "pressed", "skipped",  "undone",         "position",  "full",       "time over",
                                  "falling behind", "too short", "saved",  "closed",    "failed",     "refused"};

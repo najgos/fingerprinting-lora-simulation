@@ -4,17 +4,17 @@ Program folder: repository root
 Branch: claude/eager-rubin-72mxgf
 Push: yes
 Conversation language: Polish
-Phase: loop
+Phase: closing
 Stage: 2 / 5, contract 7 approved by the user on 2026-12-25
 Iteration: 4 / 12
 No progress: 0 / 2
 Passing: all of E0; all of E1; all of E2
-Running: reviewer, iteration 4
+Running: builder, old data of stage 2
 Lock: cse_01YBX8EeGLkXehdB18gRbnXh, since 2026-12-25 10:16
 Waiting for: none
 
 ## Now
-Iteration 4 (cleanup) built and checked: 13/13, slow checks pass. Review runs; then commit, then closing the stage (old-data/stage-2, full verify.py, stage review). Actions of iteration 3 passed.
+Closing stage 2: old-data/stage-2 by a builder, then check-contract + verify.py without option, stage review, commit "Stage 2 closed", then the contract of stage 3. After the push of iteration 4 look at GitHub Actions.
 - Sketches of the 15 screens for the contract of stage 3: scratchpad sketch/draw.py, sent to the user as a draft on 2026-12-25; the choice is asked with the contract of stage 3.
 - The user has no devices yet: trials on a board are postponed, not a condition for going on (NOTES.md).
 - No branch but this one may be pushed. Agents are agreed to by the user. Slow commands: run independent ones at the same time.
@@ -27,6 +27,6 @@ Iteration 4 (cleanup) built and checked: 13/13, slow checks pass. Review runs; t
 - [x] live position: the particle filter; `fwhost position` (E2.K2, E2.K3)
 - [x] walk: clock, rows, presses, position while receiving, power cuts; `fwhost walk` (E2.K4, E2.K5, E2.K6)
 - [x] ends of a walk: button, full flash, 24 hours, too short; `fits` (E2.K7)
-- [ ] cleanup
+- [x] cleanup
 
 ## What failed

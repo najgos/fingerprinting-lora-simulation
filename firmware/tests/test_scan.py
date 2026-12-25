@@ -124,6 +124,18 @@ def test_a_long_measurement(scan_30):
     assert data == HEAD + "\n".join(["1,1,0,0,,", *rows, "1,1,0,30,,", ""])
 
 
+def test_the_end_of_the_events_leaves_the_scan(scan):
+    """Without a word, but the frames received by then get their rows."""
+    blank = scan.flash.read_bytes()
+    events = [*frames(range(2)), (at(0), "start")]
+    left = texts(scan, [*events, (at(2), "finish")])
+    file = scan.files()["scan-001.csv"]
+    assert left[-1] == "closed" and file.count(b"\n") == 3 + 1 + 4
+    scan.flash.write_bytes(blank)
+    assert texts(scan, [*events, (at(2), "repeat 99 1")]) == [*left[:-1], "refused"]
+    assert scan.files()["scan-001.csv"] == file
+
+
 def test_the_program_reads_a_whole_scan(scan, tmp_path):
     presses = [(at(4 * i), "start") for i in range(24)]
     assert texts(scan, [*frames(range(98)), *presses, (at(97), "finish")])[-2:] == ["finished", "closed"]
@@ -381,13 +393,15 @@ def test_what_a_power_cut_leaves_of_a_long_measurement(scan_30):
 
 
 @pytest.mark.parametrize(("command", "last"), [
-    ("finish", ["closed"]), ("skip direction", []), ("repeat 2 1", []), ("start", ["refused"])])
+    ("finish", ["failed", "closed"]), ("skip direction", ["failed", "failed"]), ("repeat 2 1", ["failed"]),
+    ("start", ["refused", "failed"])])
 def test_a_flash_that_fails_during_a_measurement(scan, command, last):
-    """What was received by then cannot be stored any more, and the person is told."""
+    """What was received by then cannot be stored any more, and the person is told: at once, or when the end of the
+    events ends the scan."""
     events = [*frames(range(3)), (at(0), "start"), (at(2, 0.1), "break"), (at(2, 0.9), command)]
     shown = texts(scan, events)
     assert shown[:4] == ["fits 24 of 24", "next 1 1", "waiting 1 1", "begin 1 1"]
-    assert shown[4:] == (last if command == "start" else ["failed", *last])
+    assert shown[4:] == last
     assert scan.files()["scan-001.csv"].decode() == HEAD + "1,1,0,0,,\n", "rows committed before stay"
 
 

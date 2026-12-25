@@ -43,5 +43,7 @@
 - stage 2, iteration 2 | for stage 4: measure the real time of one update, and run it in a task of lower priority than radio and storage
 - stage 2, iteration 3 | tell the user at the end of the stage: a walk whose calculation falls more than 32 updates behind is ended regularly (`falling behind`)
 - stage 2, review 3 | for stage 4: the littlefs assertion after a single failed flash operation (lfs.c:263) hits walks too, 86 of 1338
-- stage 2, iteration 4 | that `room_of_new` holds back 2 more blocks when more than 32 are free is not noticed by a test: the real rows are shorter than the longest ones
-- stage 2, iteration 4 | on flashes below 1 MB (tests only) littlefs could take those 2 blocks with fewer than 32 free; the board has 7 MB
+- stage 2, review 4 | recording.cpp:81: no test notices the loop over `spared` (2 more blocks held back when many are free): the real rows are shorter than the longest ones
+- stage 2, review 4 | recording.cpp:26: on a flash of up to 1 MB with about 36 or fewer blocks free littlefs may take 2 blocks that `fits` does not hold back; seen once with wear made 64 times more frequent, nothing lost; the board has 7 MB
+- stage 2, review 4 | for stage 4: a random `Store::rename` stopped with `Assertion 'pdir' failed` (littlefs, lfs.c:2267), only with block_cycles 8 instead of 512; probably a rename that empties a pair of blocks just when the other is moved for wear. Beside lfs.c:263
+- contract of stage 3 | the user asked what "same, I walk on" means; proposed to them: "LEAVING 2 now", with the number of the latest press that counts, and a dash while none does

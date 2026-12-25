@@ -130,7 +130,7 @@ std::string read_plan(OpenFile& file, Plan& plan) {
         }
         if (!good) return "line " + std::to_string(count) + " of the plan is wrong";
     }
-    if (reader.status() != Status::ok) return "the flash could not be read";
+    if (reader.status() != Status::ok) return UNREADABLE;
     return plan.nodes == 0 ? CUT_OFF : unusable(plan);
 }
 

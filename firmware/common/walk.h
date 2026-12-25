@@ -51,7 +51,8 @@ struct UpdateRequest {
 };
 
 // Calculates the positions while the walk goes on: on the board in a task of its own, of lower priority than receiving
-// and storing.
+// and storing. The flash holds it up as well. When both together take longer than the updates, the positions come later
+// and later, but frames and presses do not wait for them.
 class PositionTask {
 public:
     virtual ~PositionTask() = default;
@@ -148,6 +149,7 @@ private:
     Status room_for_walk(uint32_t& bytes) const;
     uint32_t seconds_in(uint32_t bytes) const;
     uint32_t bytes_for_update() const;
+    bool is_enough(uint32_t bytes) const;
     uint32_t bytes_to_end(uint32_t calculations) const;
 
     Store& store_;

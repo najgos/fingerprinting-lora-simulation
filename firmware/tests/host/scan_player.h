@@ -24,4 +24,5 @@ private:
     void run(int64_t now) override { scan_->run(now); }
 
     std::optional<Scan> scan_;  // while it is played
+    bool is_finished_ = false;  // by the person
 };

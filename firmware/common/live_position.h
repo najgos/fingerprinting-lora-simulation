@@ -63,7 +63,7 @@ private:
     const uint32_t count_;
     Particle* const particles_;
     uint16_t* const copies_;  // of each particle, only used by `copy_heavy_ones`; behind the particles
-    bool is_first_ = true;    // no update yet
+    bool is_first_;           // no update yet
 
     // Prepared once per walk.
     uint32_t steps_;                 // of one update

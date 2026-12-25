@@ -41,7 +41,6 @@ bool is_allowed(const Map& map) {
 
 // The checks in the order of the document.
 std::string read_map(OpenFile& file, std::optional<uint32_t> site, void* memory, uint32_t memory_bytes, Map& map) {
-    const char* const UNREADABLE = "the flash could not be read";
     const char* const CUT = "the map is damaged: it was cut or is too long";
     map = Map{};
     const MapHeader& header = map.header;

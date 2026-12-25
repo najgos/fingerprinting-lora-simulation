@@ -70,9 +70,9 @@ int show_map(Store& store, OpenFile& file, const std::vector<std::string>& optio
         const std::string value = i + 1 < options.size() ? options[i + 1] : "";
         if (options[i] == "--plan") {
             std::unique_ptr<OpenFile> plan_file;
-            if (store.open(value, plan_file) != Status::ok) return refuse("there is no file with the name of the plan");
             Plan plan;
-            const std::string problem = read_plan(*plan_file, plan);
+            std::string problem = open_to_read(store, value, plan_file);
+            if (problem.empty()) problem = read_plan(*plan_file, plan);
             if (!problem.empty()) return refuse(problem);
             site = plan.site;
         } else if (options[i] != "--memory" || !read_number(value, memory_bytes)) {

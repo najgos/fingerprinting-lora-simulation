@@ -18,7 +18,7 @@ std::string read_number_file(OpenFile& file, uint8_t& number) {
             number = c - '0';
         }
     }
-    if (size < 0) return "the flash could not be read";
+    if (size < 0) return UNREADABLE;
     return number == 0 ? WRONG_NUMBER : "";
 }
 

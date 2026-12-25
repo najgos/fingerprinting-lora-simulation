@@ -26,9 +26,9 @@ bool ScanPlayer::is_command(const std::string& text) const {
 
 int ScanPlayer::play(Store& store, const std::string& name) {
     std::unique_ptr<OpenFile> file;
-    if (store.open(name, file) != Status::ok) return refuse("there is no file with this name");
     Plan plan;
-    const std::string problem = read_plan(*file, plan);
+    std::string problem = open_to_read(store, name, file);
+    if (problem.empty()) problem = read_plan(*file, plan);
     if (!problem.empty()) return refuse(problem);
     file.reset();
 
@@ -36,6 +36,8 @@ int ScanPlayer::play(Store& store, const std::string& name) {
     scan_.emplace(store, plan, cycles, *this);
     while (!scan_->is_ready()) scan_->run(own_time());  // reading takes no time here
     play_events();
+    silent_ = true;
+    if (!is_finished_) scan_->finish();
     scan_.reset();
     return 0;
 }
@@ -49,10 +51,12 @@ void ScanPlayer::press(int64_t, const std::string& command) {
     if (command == "skip direction") scan_->skip_direction();
     if (command == "skip node") scan_->skip_node();
     if (const auto measurement = repeated(command)) scan_->repeat(*measurement);
-    if (command == "finish") scan_->finish();
+    is_finished_ = command == "finish";
+    if (is_finished_) scan_->finish();
 }
 
 void ScanPlayer::show(const ScanNews& news) {
+    if (silent_ && news.kind != ScanNews::failed) return;
     const char* const words[] = {"fits",     "next",    "waiting", "begin",  "again",   "done",
                                  "finished", "skipped", "full",    "failed", "refused", "closed"};
     std::cout << now_ << " " << words[news.kind];

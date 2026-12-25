@@ -199,17 +199,18 @@ def test_a_clock_that_is_behind(walk, tmp_path, length):
     assert ended == frame(1 + early, 1)[0]
 
 
-def test_a_position_stays_inside_after_rounding(walk):
-    """The area is 0.51 mm wide, and all is as strong as received only in the last of 50 columns: 0.505 mm would be
-    rounded to 0.001 m."""
+@pytest.mark.parametrize("width, edge", [(0.00051, 0), (0.011, 0.011)])
+def test_a_position_stays_inside_after_rounding(walk, width, edge):
+    """All is as strong as received only in the last of 50 columns, the last 1 %. In an area of 0.51 mm 0.505 mm would
+    be rounded to 0.001 m. But 0.011 m are inside an area of 11 mm, though the map holds 0.01099999994."""
     rssi = np.full((4, 2500), -120.0)
     rssi[:, 49::50] = -60
-    near_edge = {"width": 0.00051, "height": 10.0, "nx": 50, "ny": 50, "usable": 15, "frames": 1, "period": 4122,
+    near_edge = {"width": width, "height": 10.0, "nx": 50, "ny": 50, "usable": 15, "frames": 1, "period": 4122,
                  "particles": 2000, "noise": 1.0, "offset": 0.0, "offset_sd": 0.0, "body2": 0.0}
     fill(walk, {"map.bin": map_with(rssi, np.ones((4, 2500)), **near_edge)})
     texts(walk, [*frames(range(2)), (at(0), "start"), (at(2), "finish")], *WITH_MAP)
     [(_, x, _)] = live_rows(walk)
-    assert x == 0
+    assert x == edge
 
 
 def test_a_calculation_that_takes_longer_than_an_update(walk):
@@ -302,6 +303,9 @@ def test_only_stations_of_another_site(walk):
     shown = texts(walk, [*strange, *[(at(k), w) for k, w in ((1, "start"), (8, "finish"), (9, "start"))],
                          (at(20), "finish")], *WITH_MAP)
     assert shown.count("other site") == 1, "nothing is heard during the second walk"
+    shown = texts(walk, [*frames(range(20), site="DEADBEEF"), (at(1), "start"), (at(8), "finish"), (at(9), "start"),
+                         (at(19), "finish")], *WITH_MAP)
+    assert shown.count("other site") == 2, "once per walk"
 
 
 # --- presses ---------------------------------------------------------------------------------------------------------
@@ -371,6 +375,11 @@ def test_24_hours_with_a_clock_that_is_behind(walk):
 def test_the_end_of_the_events_ends_the_walk(walk):
     assert texts(walk, [*frames(range(4)), (at(0), "start"), (at(3, 0.95), "next")], *NO_MAP)[-1] == "checkpoint 2"
     assert rows(walk)[-1] == f"{2 * 4122 + 3915},end,,,,,"
+
+
+def test_an_error_at_the_end_of_the_events_is_shown(walk):
+    events = [*frames(range(4)), (at(0), "start"), (at(3, 0.95), "break")]
+    assert texts(walk, events, *NO_MAP) == ["waiting", "begin", "checkpoint 1", "failed"]
 
 
 # --- the flash -------------------------------------------------------------------------------------------------------
@@ -474,6 +483,28 @@ def test_a_slow_flash(walk):
     assert {int(row.split(",")[0]) % 4122 for row in data} <= {515, 1545, 2576, 3606}
 
 
+def test_room_is_kept_for_the_positions_that_are_waited_for(host):
+    """The flash is full while more than 20 updates wait. All get their rows without a block more than the walk may
+    take: one is left beside the reserve, so a small file still fits."""
+    fill(host, {"map.bin": site_map()})
+    shown = texts(host, [*frames(range(600)), (at(0), "start")], *WITH_MAP, "--calculate", 4400)
+    assert len(shown[shown.index("full"):]) > 22 and shown[-1] == "saved"
+    host.ok("put", "small", data=b"x" * 4000)
+
+
+def test_presses_do_not_wait_for_a_calculation(walk):
+    """Each takes 1.5 updates here, and an erase 100 ms. A press waits only while the chip stands still."""
+    fill(walk, {"walk-001.csv": b"x" * 5000})
+    presses = [at(3 + k // 4, 0.1 + k % 4 / 5) for k in range(60)]
+    events = [*frames(range(20)), (at(0), "start"), *((t, "same" if k else "next") for k, t in enumerate(presses)),
+              (at(19), "finish")]
+    shown = play(walk, events, *WITH_MAP, "--route", "route.csv", "--erase", 100, "--program", 2, "--calculate", 6183)
+    answers = [t for t, what in shown if what == "pressed 1"]
+    assert len(answers) == 60 and all(0 <= t - press <= 900_000 for t, press in zip(answers, presses, strict=True))
+    last = [t for t, what in shown if what.startswith("position")][-1]
+    assert last > at(19), "the positions come later and later"
+
+
 def test_100_presses_count_in_what_fits(walk):
     """The longest row of a press here, `86400000,point,3,20.0,10.0,,`, has 29 bytes, that of a frame 33. So 100 presses
     take the room of 2900 / (4 * 33) = 22 cycles or 90.6 s."""
@@ -526,10 +557,12 @@ def full_walk(fwhost, flash, case):
 
 def test_a_full_flash(fwhost, tmp_path):
     """The receiver ends the walk itself, with every frame up to there. It was not shorter than announced, whatever else
-    the flash holds: the folder takes blocks too."""
-    cases = [*range(60), 249, 446]  # the last two have a folder that grows as soon as it is written
+    the flash holds: the folder takes blocks too. And it was not much longer: the rows are a few percent shorter than
+    the longest, and 12 kB may be kept for the folder."""
+    # The folder of the last four grows: two of them as soon as they are written, two with the name of the walk.
+    cases = [*range(60), 249, 446, 148, 155]
     with concurrent.futures.ThreadPoolExecutor(4) as pool:
         results = list(pool.map(lambda case: full_walk(fwhost, tmp_path / str(case), case), cases))
     played = [result for result in results if result]
-    assert [r for r in played if not (0.6 - 12288 / r[2]) * r[1] <= r[0] <= r[1]] == []
+    assert [r for r in played if not (0.9 - 12288 / r[2]) * r[1] <= r[0] <= r[1]] == []
     assert len(played) > 30 and None in results

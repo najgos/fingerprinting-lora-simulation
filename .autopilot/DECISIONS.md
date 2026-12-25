@@ -98,7 +98,7 @@ Commands (Linux; run in the repository root):
 - A frame whose update is already over, and a position later than the next update, are stored at once.
 - `other site` comes 3 periods after the first foreign frame.
 - `Recording::room_of_new` arranges the folder first, so power-up and `start` can write to the flash without changing a file. It then allows 3 blocks, one for the file and two for the folder: the name of the walk can divide one pair of blocks, the temporary name none. `start` can say `full` although up to about 12 kB would still fit.
-- A flash operation stops the calculation too (54 to 67 ms per update on average at 45 ms per erase). When calculation and flash together take longer than an update, positions come later and later, in order; presses and frames never wait for them. Maps of the program leave enough room up to a load of 90 %, except for a short time after a jump of the counter, which shortens an update.
+- A flash operation stops the calculation too (at 45 ms per erase 54 to 67 ms per update on average; about 115 to 120 ms once positions are late, because each then gets a commit of its own). When calculation and flash together take longer than an update, positions come later and later, in order; presses and frames never wait for them. Maps of the program leave enough room up to a load of 90 %, except for a short time after a jump of the counter, which shortens an update.
 - `fwhost`: a flash operation also delays the calculation; the test event `break` works for walks too. `receiver_player` holds what the players of scan and walk share.
 
 ## Old data

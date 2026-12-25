@@ -41,7 +41,7 @@ bool read_options(const std::vector<std::string>& texts, Options& options) {
 class GivenNumbers : public RandomNumbers {
 public:
     explicit GivenNumbers(const std::vector<char>& bytes) : numbers_(bytes.size() / sizeof(float)) {
-        std::memcpy(numbers_.data(), bytes.data(), numbers_.size() * sizeof(float));
+        if (!numbers_.empty()) std::memcpy(numbers_.data(), bytes.data(), numbers_.size() * sizeof(float));
     }
 
     float uniform() override {

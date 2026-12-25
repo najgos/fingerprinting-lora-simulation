@@ -16,9 +16,11 @@ constexpr int64_t FOREIGN_CYCLES = 3;      // so long the own stations have time
 // with the maps of the program, which leave more than half of the time.
 constexpr uint32_t MOST_UNCALCULATED = 32;
 
-// A coordinate in mm, inside the area also after rounding.
+// A coordinate in mm, inside the area also after rounding. `most`: a side of the area. For 10.7 the map holds a number
+// that is a little smaller, but the edge is at 10.7.
 int32_t rounded(float value, float most) {
-    const double limit = std::floor(std::min<double>(most, LARGEST_METRES) * 1000);
+    double limit = std::round(std::min<double>(most, LARGEST_METRES) * 1000);
+    if (static_cast<float>(limit / 1000) > most) limit--;
     return static_cast<int32_t>(std::clamp(std::round(value * 1000.0), 0.0, limit));
 }
 
@@ -352,7 +354,7 @@ std::string Walk::head() const {
 
 // `room`: for the rows, as far as it is sure now.
 Status Walk::create_recording(uint32_t room) {
-    if (room < bytes_to_end(0) + bytes_for_update()) return Status::no_space;
+    if (!is_enough(room)) return Status::no_space;
     std::vector<FileInfo> names;
     Status status = store_.list(names);
     const std::string name = next_name(names, "walk-");
@@ -405,10 +407,15 @@ uint32_t Walk::bytes_to_end(uint32_t calculations) const {
     return (calculations + 1) * live_bytes_ + std::max(frame_bytes_, press_bytes_) + end_bytes_;
 }
 
+// For the shortest walk: one update and the end.
+bool Walk::is_enough(uint32_t bytes) const {
+    return bytes >= bytes_for_update() + bytes_to_end(0);
+}
+
 // How long a walk is that fits for sure into such a room.
 uint32_t Walk::seconds_in(uint32_t bytes) const {
     const uint32_t others = bytes_to_end(0) + COUNTED_PRESSES * press_bytes_;
-    if (bytes < bytes_to_end(0) + bytes_for_update() || bytes < others) return 0;
+    if (!is_enough(bytes) || bytes < others) return 0;
     const uint64_t cycles = uint64_t{bytes - others} * files_.frames / bytes_for_update();
     return static_cast<uint32_t>(std::min<uint64_t>(cycles * files_.period_ms / 1000, UINT32_MAX));
 }

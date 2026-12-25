@@ -21,10 +21,10 @@ uint32_t bytes_in_blocks(uint32_t blocks) {
     return blocks * BLOCK_BYTES - 4 * links;
 }
 
-// When a pair of blocks of the folder has been written very often, littlefs once takes two more, but only while more
-// than an eighth of the flash is free.
-uint32_t held_back(uint32_t free_blocks) {
-    return free_blocks > 32 ? 2 : 0;
+// How many of the free blocks the rows can have. When a pair of blocks of the folder has been written very often,
+// littlefs once takes two more, but only while more than an eighth of the flash is free.
+uint32_t for_rows(uint32_t free_blocks) {
+    return free_blocks > 32 ? free_blocks - 2 : free_blocks;
 }
 
 // How many bytes can follow in a file with blocks of its own, when so many more are free. While the last block of a
@@ -64,9 +64,9 @@ std::string next_name(const std::vector<FileInfo>& files, const std::string& sta
 }
 
 Status room_of_new(Store& store, uint32_t head_bytes, uint32_t& bytes) {
-    // Two names come, the temporary one and that of the recording. In an arranged folder each of them divides at most
-    // one pair of blocks, which takes two more.
-    constexpr uint32_t FOLDER_BLOCKS = 4;
+    // The new name can divide one pair of blocks of the folder, which takes two more. The temporary name before it
+    // divides none: half of every pair is free in an arranged folder, and when it is arranged again that name is gone.
+    constexpr uint32_t FOLDER_BLOCKS = 2;
     bytes = 0;
     int32_t free = 0;
     Status status = store.free_blocks(free);
@@ -74,9 +74,14 @@ Status room_of_new(Store& store, uint32_t head_bytes, uint32_t& bytes) {
     status = store.arrange_folder();
     if (status == Status::ok) status = store.free_blocks(free);
     if (status != Status::ok) return status;
-    const uint32_t blocks = std::max<int32_t>(free, 0);
-    const uint32_t taken = held_back(blocks) + FOLDER_BLOCKS + std::max<uint32_t>(file_blocks(head_bytes), 1);
-    if (blocks > taken) bytes = room_behind(head_bytes, blocks - taken);
+    const uint32_t taken = std::max<uint32_t>(file_blocks(head_bytes), 1) + FOLDER_BLOCKS;
+    if (free <= static_cast<int32_t>(taken)) return Status::ok;
+    // The folder may also take fewer: with one block more the rows can have less, see `for_rows`.
+    uint32_t blocks = UINT32_MAX;
+    for (uint32_t spared = 0; spared <= FOLDER_BLOCKS; spared++) {
+        blocks = std::min(blocks, for_rows(free - taken + spared));
+    }
+    bytes = room_behind(head_bytes, blocks);
     return Status::ok;
 }
 
@@ -159,5 +164,5 @@ Status Recording::free_blocks(uint32_t& blocks) {
 }
 
 uint32_t Recording::room(uint32_t free_blocks) const {
-    return writer_ ? room_behind(size_, free_blocks - held_back(free_blocks)) : 0;
+    return writer_ ? room_behind(size_, for_rows(free_blocks)) : 0;
 }

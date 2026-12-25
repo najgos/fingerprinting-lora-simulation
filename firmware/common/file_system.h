@@ -11,6 +11,9 @@
 // `interrupted`: the computer has not finished copying to the USB disk.
 enum class Status { ok, not_found, no_space, bad_name, damaged_disk, interrupted, failed };
 
+// Why a file is refused when reading it fails, in words for the user.
+constexpr const char* UNREADABLE = "the flash could not be read";
+
 enum class OpenMode { read, append, create };  // append creates a missing file, create empties an existing one
 
 constexpr uint32_t SMALL_FILE_BYTES = 512;  // up to this size a file has no block of its own, it lies in the folder

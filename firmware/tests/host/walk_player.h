@@ -34,5 +34,4 @@ private:
     std::optional<WalkPositions> positions_;
     std::optional<Position> calculated_;  // the walk is told at `calculated_at_`
     int64_t calculated_at_ = 0;
-    bool silent_ = false;
 };

@@ -1,5 +1,6 @@
 """The live position: the worked examples of docs/device-files.md, short walks worked out by hand, the firmware's own
 random numbers, and whole walks beside the desktop program."""
+import itertools
 import math
 import subprocess
 
@@ -99,6 +100,56 @@ def test_the_example_of_copying(position, example):
     assert after["turn"] == pytest.approx([0.04, 0, 0, 0, 0])
 
 
+def test_how_people_walk(position, example):
+    """The constants of the document in one step of 4 s: STAND 17 s, STAND_SHARE 0.3, WANDER 0.15 m, 0.03 rad and
+    0.03 m/s after one second, so twice as much here, and the speed from 0.5 to 1.5 m/s."""
+    go_on = [0.5, 0.5, 0.25, 0, 0]  # towards the middle of the area with 0.75 m/s
+    steps = [
+        # A stop ends with the probability 1 - exp(-4 / 17) = 0.20966, here after 2 s.
+        ((30, 25, 0), [0.2097], (30, 25, 0, 0)),
+        ((30, 25, 0), [0.2096, 0.5, *go_on], (31.5, 25, 0, 0.75)),
+        # A leg ends with the probability 1 - exp(-4 / 50) = 0.07688, and 3 of 10 end with a stop.
+        ((30, 25, 1), [0, 0, 0.0768, 0.5, 0.2999], (32, 25, 0, 0)),
+        ((30, 25, 1), [0, 0, 0.0768, 0.5, 0.3001, *go_on], (33.5, 25, 0, 0.75)),
+        ((30, 25, 1), [0, 0, 0.0769, 0, 0], (34, 25, 0, 1)),
+        # 3.52 m in the direction 0.06: 3.5137 along x, 0.2111 along y; then 0.3 m more and less.
+        ((30, 20, 1), [1, -2, 0.5, 1, -1], (33.8137, 19.9111, 0.06, 0.88)),
+        ((30, 20, 1.47), [0, 1, 0.5, 0, 0], (36, 20, 0, 1.5)),
+        ((30, 20, 0.52), [0, -1, 0.5, 0, 0], (32, 20, 0, 0.5))]
+    before = [particle(x, y, speed=speed) for (x, y, speed), _, _ in steps]
+    _, after = position(example(), [NOBODY], numbers=[n for _, numbers, _ in steps for n in numbers], particles=before)
+    for got, (_, numbers, wanted) in zip(after, steps, strict=True):
+        assert got.tolist()[:4] == pytest.approx(wanted, abs=1e-4), numbers
+
+
+@pytest.mark.parametrize("weight, after", [(0.156, [1, 2, 3, 4]), (0.154, [1, 1, 3, 1])])
+def test_when_particles_are_copied(position, example, weight, after):
+    """Four particles with the weights 1, w, w and w: (1 + 3 w)² is below 0.5 * 4 * (1 + 3 w²) when w is below 0.1547.
+    With w = 0.154 the marks stand at 0.183, 0.548, 0.914 and 1.279, and the stretches end at 1, 1.154, 1.308, 1.462."""
+    before = [particle(10, 10, offset=n, logw=math.log(w)) for n, w in enumerate((1, weight, weight, weight), 1)]
+    copying = [0.5, *[0] * 12] if after != [1, 2, 3, 4] else []
+    _, particles = position(example(), [NOBODY], numbers=[*STAY * 4, *copying], particles=before)
+    assert particles["offset"].tolist() == after
+    assert particles["log_weight"] == pytest.approx([0] * 4 if copying else [0, *[math.log(weight)] * 3])
+
+
+def test_marks_left_over_by_rounding(position, example):
+    """Weights 1, 0, 0, 0 and 1, and the largest random number below 1. In 32 bits 4 + u is 5, so the last of the five
+    marks, 0.4 apart, stands at 2, the end of the line, where no particle is. It belongs to the last one."""
+    before = [particle(10, 10, offset=n, logw=logw) for n, logw in enumerate((0, -500, -500, -500, 0), 1)]
+    _, after = position(example(), [NOBODY], numbers=[*STAY * 5, 1 - 2**-24, *[0] * 15], particles=before)
+    assert after["offset"].tolist() == [1, 1, 5, 5, 5]
+
+
+def test_the_mean_stays_inside_the_area(position, example):
+    """All particles stand in the corner (100, 50), and so does their mean, however it is rounded."""
+    rng = np.random.default_rng(1)
+    for _ in range(10):
+        before = [particle(100, 50, logw=logw) for logw in rng.uniform(-1, 0, 50)]
+        [[x, y, _]], _ = position(example(), [NOBODY], numbers=STAY * 50, particles=before)
+        assert 99.9999 < float(x) <= 100 and 49.9999 < float(y) <= 50
+
+
 @pytest.mark.parametrize("period, frames, steps, seconds", [
     (5000, 1, 1, 5), (5001, 1, 2, 5.001), (4000, 3, 3, 12), (100_000, 4, 60, 300)])
 def test_a_long_update_is_walked_in_steps(position, example, period, frames, steps, seconds):
@@ -128,6 +179,53 @@ def test_new_particles_do_not_walk_in_the_first_update(position):
     refreshed = map_with(np.zeros((4, NX * NY)), variance, particles=100, body1=4.0, body2=10.0, flags=1)
     _, after = position(refreshed, [NOBODY], numbers=[*walking[:-1], -1] * 100)
     assert after["half_loss"] == pytest.approx([3] * 100)  # |4 - 10| / 2
+
+
+def xoshiro128pp(state):
+    """The numbers of xoshiro128++, by its description at prng.di.unimi.it."""
+    def rotated(number, left):
+        return (number << left | number >> (32 - left)) % 2**32
+
+    a, b, c, d = state
+    while True:
+        yield (rotated((a + d) % 2**32, 7) + a) % 2**32
+        c, d = c ^ a, d ^ b
+        a, b, c, d = a ^ d, b ^ c, c ^ (b << 9) % 2**32, rotated(d, 11)
+
+
+def seeded(seed):
+    """Its first state: two numbers of splitmix64, the lower half of each first."""
+    for k in (1, 2):
+        z = (seed + k * 0x9E3779B97F4A7C15) % 2**64
+        z = (z ^ z >> 30) * 0xBF58476D1CE4E5B9 % 2**64
+        z = (z ^ z >> 27) * 0x94D049BB133111EB % 2**64
+        z ^= z >> 31
+        yield from (z % 2**32, z >> 32)
+
+
+@pytest.mark.parametrize("state, numbers", [
+    ((1, 2, 3, 4), (641, 1573767, 3222811527, 3517856514, 836907274, 4247214768, 3867114732, 1355841295, 495546011,
+                    621204420)),
+    (seeded(0), (1179900579, 1938959192, 3089844957)), (seeded(1), (2146930148, 2585199205, 3670091704))])
+def test_the_generator_of_this_test(state, numbers):
+    """Published numbers, from the package rand_xoshiro of Rust."""
+    assert tuple(itertools.islice(xoshiro128pp(state), len(numbers))) == numbers
+
+
+@pytest.mark.parametrize("seed", [0, 1, 2**32 - 1])
+def test_the_generator(position, example, seed):
+    """New particles, with the numbers in the order in which the document names them. A number from 0 to 1 is made of
+    the upper 24 bits."""
+    _, particles = position(example(width=1.0, height=1.0, offset=0.0), [NOBODY], seed=seed)
+    numbers = ((number >> 8) / 2**24 for number in xoshiro128pp(seeded(seed)))
+    for p in particles:
+        assert (p["x"], p["y"]) == (next(numbers), next(numbers))
+        assert p["direction"] == pytest.approx((2 * next(numbers) - 1) * math.pi, abs=1e-6)
+        assert p["speed"] == (0 if next(numbers) < 0.1 else pytest.approx(0.5 + next(numbers), abs=1e-6))
+        radius, angle = math.sqrt(-2 * math.log(1 - next(numbers))), math.tau * next(numbers)
+        assert p["turn"] == pytest.approx(0.349066 * radius * math.cos(angle), abs=1e-5)
+        assert p["offset"] == pytest.approx(5 * radius * math.sin(angle), abs=1e-4)
+        next(numbers)  # for the body loss
 
 
 def test_its_own_random_numbers(position, example):

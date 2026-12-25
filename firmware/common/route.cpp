@@ -38,7 +38,7 @@ std::string Route::read(OpenFile& file, uint32_t site) {
         }
         if (!good) return "line " + std::to_string(count) + " of the route is wrong";
     }
-    if (reader.status() != Status::ok) return "the flash could not be read";
+    if (reader.status() != Status::ok) return UNREADABLE;
     return points() < 2 ? CUT_OFF : "";
 }
 
