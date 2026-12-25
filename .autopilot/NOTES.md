@@ -57,3 +57,8 @@
 - stage 2, stage review | a walk without a single frame shows only `saved`, but the program refuses it: the screen must make silent stations obvious
 - stage 2, stage review | for stage 4: `WalkFiles` drops the plan's radio settings, which a walk without a map needs
 - stage 2, stage review | for the old data of stage 3: a corrected map in use as `map.bin`
+- stage 3, review 1 | receiver/page.h:54 `List::chosen()` is never called
+- stage 3, review 1 | walk.h `seconds()` and `file_name()` had no caller in iteration 1: remove them if the walks by hand do not use them
+- stage 3, review 1 | receiver.cpp:264: when the flash cannot be read the main menu shows `free 0.0 MB`, which looks like a full one; `free ?` would be honest
+- stage 3, review 1 | scan.cpp:271: when no number is left for a new recording, the message tells to switch off and on, which cannot help (very rare)
+- stage 3, iteration 1 | E3.K6 needs glcdfont.c of Adafruit GFX 1.13.0 in firmware/.deps; `setup.sh` does not fetch it yet

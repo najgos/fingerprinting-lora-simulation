@@ -1,0 +1,454 @@
+#include "receiver.h"
+
+#include <algorithm>
+
+namespace {
+
+constexpr int64_t MESSAGE_US = 1'000'000;  // so long a message ignores every press
+
+// Messages about batteries have the devices as their number, together with this bit.
+constexpr uint32_t BATTERY_MESSAGE = 1u << 31;
+
+const std::vector<std::string> MAIN_MENU = {"Scan", "Refresh walk", "Walk", "Information"};
+constexpr uint32_t INFORMATION_LINE = 3;
+
+struct KindWords {
+    const char *title, *refused, *none;
+};
+constexpr KindWords WORDS[FILE_KINDS] = {
+    {"WHICH PLAN?", "PLAN REFUSED", nullptr},
+    {"WHICH MAP?", "MAP REFUSED", "no map"},
+    {"WHICH ROUTE?", "ROUTE REFUSED", "no route"},
+};
+
+uint8_t index_of(FileKind kind) {
+    return static_cast<uint8_t>(kind);
+}
+
+}  // namespace
+
+Receiver::Receiver(Store& store, Display& display, PositionTask& task, void* map_memory, uint32_t map_bytes,
+                   uint32_t seed)
+    : store_(store), display_(display), task_(task), map_memory_(map_memory), map_bytes_(map_bytes), seed_(seed) {
+    open_main_menu();
+}
+
+// --- events ----------------------------------------------------------------------------------------------------------
+
+void Receiver::received(int64_t end, const uint8_t* bytes, uint32_t size, bool intact, Signal signal) {
+    forget_before(end);
+    if (!has_activity()) return;
+    Frame frame;
+    if (intact && read_frame(bytes, size, site_, frame)) {
+        stations_.received(frame, signal, end);
+        const bool is_on_screen = shows_battery() && is_weak(frame.station);
+        if (frame.battery < WEAK_BATTERY && !is_on_screen) weak_[frame.station] = frame.battery;
+    }
+    if (scan_) scan_->received(end, bytes, size, intact, signal);
+    if (walk_) walk_->received(end, bytes, size, intact, signal);
+    update();
+}
+
+void Receiver::measured_battery(uint16_t millivolts, int64_t now) {
+    forget_before(now);
+    millivolts_ = millivolts;
+    if (millivolts < WEAK_BATTERY && !(shows_battery() && is_weak(0))) weak_[0] = millivolts;
+    update();
+}
+
+void Receiver::changed(Button button, bool is_low, int64_t time) {
+    forget_before(time);
+    if (!buttons_.changed(button, is_low, time)) return;
+    // What was due before the press comes before it: a measurement that is over cannot be skipped any more.
+    while (is_activity_ready() && activity_wake_at() <= time) run_activity(time);
+    if (!shown_.empty() && time >= shown_.front().accepts_from) {
+        const Action action = shown_.front().actions[static_cast<uint8_t>(button)];
+        if (action.kind == Action::step_up || action.kind == Action::step_down) {
+            held_ = action;
+            buttons_.repeat();
+        }
+        act(action);
+    }
+    update();
+}
+
+int64_t Receiver::wake_at() const {
+    if (shown_.empty()) return NOW;
+    const int64_t wake = std::min(buttons_.wake_at(), activity_wake_at());
+    return has_activity() ? std::min(wake, stations_.wake_at()) : wake;
+}
+
+void Receiver::run(int64_t now) {
+    forget_before(now);
+    if (activity_wake_at() <= now) run_activity(now);
+    stations_.run(now);
+    const uint32_t steps = buttons_.run(now);
+    if (steps > 0) {
+        // Not on a page that has opened under the finger, and not under a message.
+        if (shown_.back().message == 0) step(held_.page, held_.kind == Action::step_up ? -int64_t{steps} : steps);
+        else buttons_.stop();
+    }
+    update();
+}
+
+int64_t Receiver::activity_wake_at() const {
+    return scan_ ? scan_->wake_at() : walk_ ? walk_->wake_at() : NEVER;
+}
+
+void Receiver::run_activity(int64_t now) {
+    if (scan_) scan_->run(now);
+    if (walk_) walk_->run(now);
+    leave_when_over();
+}
+
+// --- the screen ------------------------------------------------------------------------------------------------------
+
+// All later calls are about this time or a later one.
+void Receiver::forget_before(int64_t time) {
+    now_ = time;
+    const auto is_later = [&](const Shown& shown) { return shown.since > time; };
+    const auto later = std::find_if(shown_.begin(), shown_.end(), is_later);
+    if (later - shown_.begin() > 1) shown_.erase(shown_.begin(), later - 1);
+}
+
+void Receiver::update() {
+    leave_when_over();
+    show_now();
+}
+
+void Receiver::show_now() {
+    const View view = this->view();
+    std::string text = text_form(view.screen);
+    if (shown_.empty() || text != shown_text_) {
+        const bool stays = view.message != 0 && !shown_.empty() && view.message == shown_.back().message;
+        const int64_t message_since = stays ? shown_.back().accepts_from : 0;
+        const int64_t since = display_.show(view.screen);
+        const int64_t accepts_from = stays ? message_since : view.message != 0 ? since + MESSAGE_US : since;
+        shown_.push_back({since, accepts_from, view.message, {}});
+        shown_text_ = std::move(text);
+    }
+    std::copy(std::begin(view.actions), std::end(view.actions), std::begin(shown_.back().actions));
+}
+
+// A message, or what is under it. The battery comes after all other messages, and never covers a measurement or walk.
+View Receiver::view() const {
+    View view;
+    if (!messages_.empty()) {
+        const WaitingMessage& first = messages_.front();
+        view = message_view(first.message.title, first.message.texts, first.number);
+    } else if (is_reading_ || (has_activity() && !is_activity_ready())) {
+        view.screen.title = "READING";
+        for (const Button button : {Button::up, Button::middle, Button::down}) view.no_button(button);
+    } else if (shows_battery()) {
+        view = battery_view();
+    } else {
+        view = scan_ ? scan_->view() : walk_ ? walk_->view() : page_view();
+    }
+    view.screen.battery = millivolts_;
+    return view;
+}
+
+View Receiver::message_view(const std::string& title, const std::vector<Text>& texts, uint32_t number) const {
+    View view;
+    view.screen.title = title;
+    view.screen.texts = texts;
+    view.message = number;
+    view.no_button(Button::up);
+    view.button(Button::middle, "ok", {Action::close, 0, number});
+    view.no_button(Button::down);
+    return view;
+}
+
+bool Receiver::shows_battery() const {
+    bool is_waiting = false;
+    for (uint8_t device = 0; device < DEVICES; device++) {
+        is_waiting = is_waiting || (is_weak(device) && (reported_ >> device & 1) == 0);
+    }
+    if (!is_waiting || !messages_.empty() || is_reading_) return false;
+    if (has_activity()) return is_activity_ready() && (scan_ ? scan_->can_be_covered() : walk_->can_be_covered());
+    return page_ == Page::main_menu;
+}
+
+View Receiver::battery_view() const {
+    std::vector<Text> texts = {{"BATTERY WEAK", Tone::bad, Form::large}};
+    uint32_t number = BATTERY_MESSAGE;
+    for (uint8_t device = 0; device < DEVICES; device++) {
+        if (!is_weak(device) || (reported_ >> device & 1) != 0) continue;
+        number |= 1u << device;
+        const std::string name = device == 0 ? "receiver " : "station " + std::to_string(device) + " ";
+        texts.push_back({name + voltage(weak_[device])});
+    }
+    texts.push_back({"charge soon", Tone::quiet});
+    return message_view("BATTERY", texts, number);
+}
+
+View Receiver::page_view() const {
+    View view;
+    switch (page_) {
+        case Page::main_menu:
+            view.screen.title = "RECEIVER";
+            list_.show(view, page_number_);
+            view.screen.add("free " + free_, Tone::quiet);
+            break;
+        case Page::files:
+            view.screen.title = WORDS[index_of(kind_)].title;
+            list_.show(view, page_number_);
+            break;
+        case Page::information:
+            view.screen.title = "INFORMATION";
+            if (shows_batteries_) {
+                view.screen.add("battery", Tone::quiet);
+                for (uint8_t station = 1; station <= STATIONS; station++) {
+                    const auto battery = stations_.battery(station);
+                    const bool is_good = battery && *battery >= WEAK_BATTERY;
+                    view.screen.add(std::to_string(station) + " " + (battery ? voltage(*battery) : "unknown"),
+                                    is_good ? Tone::plain : Tone::bad);
+                }
+            } else {
+                view.screen.texts = information_;
+            }
+            view.no_button(Button::up);
+            view.button(Button::middle, "back", {Action::leave, page_number_});
+            view.button(Button::down, "more", {Action::more, page_number_});
+            break;
+    }
+    return view;
+}
+
+// --- the buttons -----------------------------------------------------------------------------------------------------
+
+void Receiver::act(const Action& action) {
+    switch (action.kind) {
+        case Action::nothing: return;
+        case Action::step_up: return step(action.page, -1);
+        case Action::step_down: return step(action.page, 1);
+        case Action::close:
+            if ((action.number & BATTERY_MESSAGE) != 0) {
+                reported_ |= action.number & ~BATTERY_MESSAGE;
+            } else if (!messages_.empty() && messages_.front().number == action.number) {
+                messages_.erase(messages_.begin());
+            }
+            return;
+        default: break;
+    }
+    if (scan_) return scan_->act(action);
+    if (walk_) return walk_->act(action);
+    if (action.page != page_number_) return;
+    if (action.kind == Action::leave) return open_main_menu();
+    if (action.kind == Action::more) shows_batteries_ = !shows_batteries_;
+    if (action.kind != Action::choose) return;
+    if (page_ == Page::files) choose_file(action.number);
+    else choose_in_main_menu(action.number);
+}
+
+void Receiver::step(uint32_t page, int64_t steps) {
+    if (scan_) return scan_->step(page, steps);
+    if (page == page_number_ && !has_activity()) list_.step(steps);
+}
+
+// The person has left the scan or walk, or an error has.
+void Receiver::leave_when_over() {
+    const Exit exit = scan_ ? scan_->exit() : walk_ ? walk_->exit() : Exit::none;
+    if (exit == Exit::none) return;
+    scan_.reset();
+    walk_.reset();
+    if (exit == Exit::other_files) choose_files();
+    else open_main_menu();
+}
+
+// --- main menu and information ---------------------------------------------------------------------------------------
+
+void Receiver::open_main_menu() {
+    is_reading_ = false;
+    int32_t blocks = 0;
+    if (store_.free_blocks(blocks) != Status::ok) blocks = 0;
+    const uint32_t tenths = uint64_t{BLOCK_BYTES} * std::max<int32_t>(blocks, 0) / 100'000;
+    free_ = std::to_string(tenths / 10) + "." + std::to_string(tenths % 10) + " MB";
+    page_ = Page::main_menu;
+    page_number_ = new_page();
+    list_ = List(MAIN_MENU, main_line_);
+}
+
+void Receiver::choose_in_main_menu(uint32_t line) {
+    main_line_ = line;
+    if (line == INFORMATION_LINE) return open_information();
+    activity_ = static_cast<Activity>(line);
+    std::fill(std::begin(asked_), std::end(asked_), false);
+    choose_files();
+}
+
+void Receiver::open_information() {
+    is_reading_ = true;
+    show_now();
+    if (find_site_files(store_, files_) != Status::ok) {
+        tell(memory_failed("INFORMATION"));
+        return open_main_menu();
+    }
+    information_.clear();
+    Screen screen;
+    const std::vector<std::string>& plans = files_.of(FileKind::plan);
+    const std::optional<std::string>& latest = latest_[index_of(FileKind::plan)];
+    const bool is_chosen = latest && std::find(plans.begin(), plans.end(), *latest) != plans.end();
+    if (plans.size() == 1 || is_chosen) {
+        std::unique_ptr<OpenFile> file;
+        std::string problem = open_to_read(store_, is_chosen ? *latest : plans[0], file);
+        if (problem.empty()) problem = read_plan(*file, plan_);
+        if (problem.empty()) {
+            screen.add_long(plan_.name);
+            screen.add("site " + hex(plan_.site));
+            screen.add("nodes " + std::to_string(plan_.nodes));
+        } else {
+            screen.add("the plan is bad", Tone::bad);
+        }
+    } else {
+        screen.add(plans.empty() ? "there is no plan" : "no plan chosen yet", Tone::attention);
+    }
+    screen.add("recordings " + std::to_string(files_.recordings));
+    screen.add("free " + free_);
+    information_ = std::move(screen.texts);
+    shows_batteries_ = false;
+    is_reading_ = false;
+    page_ = Page::information;
+    page_number_ = new_page();
+}
+
+// --- the files -------------------------------------------------------------------------------------------------------
+
+std::string Receiver::activity_title() const {
+    switch (activity_) {
+        case Activity::scan: return "SCAN";
+        case Activity::refresh_walk: return "REFRESH WALK";
+        case Activity::walk: break;
+    }
+    return "WALK";
+}
+
+bool Receiver::needs(FileKind kind) const {
+    switch (kind) {
+        case FileKind::plan: return true;
+        case FileKind::map: return activity_ == Activity::walk;  // a refresh walk never uses a map
+        case FileKind::route: break;
+    }
+    return activity_ != Activity::scan;
+}
+
+void Receiver::choose_files() {
+    is_reading_ = true;
+    show_now();
+    has_plan_ = false;
+    walk_files_ = WalkFiles{};
+    if (find_site_files(store_, files_) != Status::ok) {
+        tell(memory_failed(activity_title()));
+        return open_main_menu();
+    }
+    go_on_with(0);
+}
+
+// Goes on with this kind and those after it, as far as the person does not have to choose.
+void Receiver::go_on_with(uint8_t first) {
+    for (uint8_t i = first; i < FILE_KINDS; i++) {
+        const auto kind = static_cast<FileKind>(i);
+        const std::vector<std::string>& names = files_.of(kind);
+        const bool is_there = needs(kind) && !names.empty();
+        // A walk without a plan is possible, but only with a map.
+        if (kind != FileKind::plan && !has_plan_ && !walk_files_.map && !(kind == FileKind::map && is_there)) {
+            tell({activity_title(), {{"NO PLAN", Tone::bad, Form::large}, {"copy plan.csv from"}, {"the computer"}}});
+            return open_main_menu();
+        }
+        if (!is_there) continue;
+        if (names.size() > 1 || asked_[i]) return open_files(kind);
+        if (!take(kind, names[0])) return;
+    }
+    open_activity();
+}
+
+void Receiver::open_files(FileKind kind) {
+    kind_ = kind;
+    asked_[index_of(kind)] = true;
+    const std::optional<std::string>& latest = latest_[index_of(kind)];
+    const std::vector<std::string>& names = files_.of(kind);
+    uint32_t chosen = 0;
+    std::vector<std::string> lines;
+    for (const std::string& name : names) {
+        if (latest == name) chosen = lines.size();
+        lines.push_back(shown_name(name));
+    }
+    if (kind != FileKind::plan) {
+        if (latest == "") chosen = lines.size();
+        lines.push_back(WORDS[index_of(kind)].none);
+    }
+    lines.push_back("Back");
+    list_ = List(std::move(lines), chosen);
+    is_reading_ = false;
+    page_ = Page::files;
+    page_number_ = new_page();
+}
+
+void Receiver::choose_file(uint32_t line) {
+    const std::vector<std::string>& names = files_.of(kind_);
+    if (line == list_.size() - 1) return open_main_menu();
+    const std::string name = line < names.size() ? names[line] : "";
+    latest_[index_of(kind_)] = name;
+    is_reading_ = true;
+    show_now();
+    if (name.empty() || take(kind_, name)) go_on_with(index_of(kind_) + 1);
+}
+
+// Reads the file. When it is refused, the message is ready, and under it the page that comes after it.
+bool Receiver::take(FileKind kind, const std::string& name) {
+    std::unique_ptr<OpenFile> file;
+    std::string problem = open_to_read(store_, name, file);
+    if (problem.empty()) {
+        switch (kind) {
+            case FileKind::plan:
+                problem = read_plan(*file, plan_);
+                has_plan_ = problem.empty();
+                if (has_plan_) walk_files_.take_from(plan_);
+                plan_name_ = name;
+                break;
+            case FileKind::map: {
+                Map map;
+                const auto site = has_plan_ ? std::optional(plan_.site) : std::nullopt;
+                problem = read_map(*file, site, map_memory_, map_bytes_, map);
+                if (problem.empty()) walk_files_.take_from(map);
+                break;
+            }
+            case FileKind::route:
+                problem = walk_files_.route.emplace().read(*file, walk_files_.site);
+                if (!problem.empty()) walk_files_.route.reset();
+                break;
+        }
+    }
+    if (problem.empty()) return true;
+    Screen screen;
+    screen.add(WORDS[index_of(kind)].refused, Tone::bad, Form::large);
+    screen.add(shown_name(name), Tone::attention);
+    screen.add_long(problem);
+    tell({activity_title(), std::move(screen.texts)});
+    if (is_choice(kind)) open_files(kind);
+    else open_main_menu();
+    return false;
+}
+
+// From here on the receiver hears the stations of the site.
+void Receiver::open_activity() {
+    const bool is_scan = activity_ == Activity::scan;
+    site_ = is_scan ? plan_.site : walk_files_.site;
+    const uint32_t period = is_scan ? plan_.period_ms : walk_files_.period_ms;
+    if (!clock_ || clock_site_ != site_ || clock_period_ != period) {
+        clock_.emplace(period, now_);
+        clock_site_ = site_;
+        clock_period_ = period;
+    }
+    stations_.listen(period);
+    is_reading_ = false;
+    const bool has_others = std::any_of(std::begin(asked_), std::end(asked_), [](bool asked) { return asked; });
+    ScreenKeeper& keeper = *this;
+    if (is_scan) {
+        scan_.emplace(store_, plan_name_, plan_, *clock_, stations_, has_others, keeper);
+    } else {
+        const bool has_other_period = walk_files_.map && has_plan_ && plan_.period_ms != period;
+        const WalkByHand::Choice choice = {activity_ == Activity::refresh_walk, has_other_period, has_others};
+        walk_.emplace(store_, walk_files_, choice, *clock_, task_, seed_, keeper);
+    }
+}

@@ -1,5 +1,7 @@
 #include "receiver_player.h"
 
+#include <algorithm>
+#include <optional>
 #include <sstream>
 
 #include "cycle_clock.h"
@@ -7,6 +9,8 @@
 #include "text.h"
 
 namespace {
+
+const std::string POWER_OFF = "power off";  // nothing that can be read has this name
 
 bool is_frame(const std::string& word) {
     return word == "frame" || word == "damaged";
@@ -32,17 +36,40 @@ std::string ReceiverPlayer::read(const std::vector<std::string>& options, std::i
         if (!good) return "wrong option of " + name_;
         if (options[i] == "--ppm") clock_.speed = 1 + ppm / 1e6;
     }
-    std::string line;
-    bool ended = false;
-    int64_t latest = 0;
-    while (std::getline(events, line)) {
-        Event event;
-        if (!read_event(line, event) || event.time < latest) return "wrong event " + line;
-        latest = event.time;
-        if (!ended) events_.push_back(event);
-        ended = ended || is_last(event.word);
+    input_ = &events;
+    if (is_live_) return "";
+    size_t counting = SIZE_MAX;
+    while (read_line()) {
+        if (counting == SIZE_MAX && is_last(events_.back().word)) counting = events_.size();
     }
-    return "";
+    events_.resize(std::min(counting, events_.size()));
+    return problem_;
+}
+
+bool ReceiverPlayer::read_line() {
+    std::string line;
+    if (!std::getline(*input_, line)) return false;
+    Event event;
+    if (!read_event(line, event) || event.time < latest_) {
+        problem_ = "wrong event " + line;
+        return false;
+    }
+    latest_ = event.time;
+    events_.push_back(event);
+    return true;
+}
+
+// After the last event the power goes off at the same moment.
+bool ReceiverPlayer::read_live() {
+    if (!is_live_ || (!events_.empty() && events_.back().word == POWER_OFF)) return false;
+    if (!read_line()) events_.push_back({latest_, POWER_OFF, {}});
+    return true;
+}
+
+// The program ends as usual, but nothing gets into the flash any more.
+void ReceiverPlayer::switch_off() {
+    is_off_ = true;
+    flash_.break_down();
 }
 
 bool ReceiverPlayer::read_event(const std::string& line, Event& event) const {
@@ -63,24 +90,35 @@ bool ReceiverPlayer::read_event(const std::string& line, Event& event) const {
 // the last one.
 void ReceiverPlayer::before(FlashOperation operation) {
     const int64_t end = now_ + (operation == FlashOperation::erase ? erase_us_ : program_us_);
-    if (!events_.empty() && events_.back().word == "off" && events_.back().time < end) flash_.power_off();
-    Event* kept = nullptr;
-    for (; fetched_ < events_.size() && events_[fetched_].time < end; fetched_++) {
+    std::optional<size_t> kept;
+    for (fetched_ = std::max(fetched_, next_);; fetched_++) {
+        if (fetched_ == events_.size() && (latest_ >= end || !read_live())) break;
         Event& event = events_[fetched_];
+        if (event.time >= end) break;
+        if (event.word == "off") flash_.power_off();
+        if (event.word == POWER_OFF) switch_off();
+        if (is_question(event.word) && !event.is_done) {
+            answer(event.time);
+            event.is_done = true;
+        }
         if (event.time <= now_ || !is_frame(event.word)) continue;
-        if (kept != nullptr) kept->lost = true;
-        kept = &event;
+        if (kept) events_[*kept].is_done = true;
+        kept = fetched_;
     }
     now_ = end;
 }
 
 void ReceiverPlayer::play_events(bool to_the_end) {
     for (;;) {
-        while (next_ < events_.size() && events_[next_].time <= now_) happens(events_[next_++]);
+        while (next_ < events_.size() && events_[next_].time <= now_) {
+            const Event event = events_[next_++];  // a copy: more may be read meanwhile
+            if (event.word == POWER_OFF) return switch_off();
+            happens(event);
+        }
         const int64_t wake = wake_at();
         if (wake <= own_time()) {
             run(own_time());
-        } else if (next_ < events_.size()) {
+        } else if (next_ < events_.size() || read_live()) {
             now_ = events_[next_].time;
             if (wake <= own_time()) now_ = clock_.time_of(wake);
         } else if (to_the_end && wake != NEVER) {
@@ -94,7 +132,9 @@ void ReceiverPlayer::play_events(bool to_the_end) {
 void ReceiverPlayer::happens(const Event& event) {
     if (event.word == "off") flash_.power_off();
     if (event.word == "break") return flash_.break_down();
+    if (event.is_done) return;
+    if (is_question(event.word)) return answer(event.time);
     const int64_t time = clock_.shown_at(event.time);
-    if (!is_frame(event.word)) return press(time, event.word);
-    if (!event.lost) received(time, event.bytes, event.word == "frame", event.signal);
+    if (!is_frame(event.word)) press(time, event.word);
+    else received(time, event.bytes, event.word == "frame", event.signal);
 }

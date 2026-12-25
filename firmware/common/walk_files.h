@@ -4,6 +4,7 @@
 #include <optional>
 
 #include "map.h"
+#include "plan.h"
 #include "route.h"
 #include "store.h"
 
@@ -20,6 +21,9 @@ struct WalkFiles {
     uint8_t payload;
     uint32_t period_ms;
     uint32_t frames;  // cycles in one update
+
+    void take_from(const Plan& plan);   // when there is no map
+    void take_from(const Map& chosen);  // which stays as `map`
 };
 
 // `memory`: see `read_map`. It must stay as long as the files are used. The result is why a file is refused, in words

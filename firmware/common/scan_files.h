@@ -22,6 +22,7 @@ public:
     const FileInfo& last() const { return last_; }  // of the recordings of the site; without a name when there is none
     std::string next_name() const;                  // of a new recording; empty when no number is left
     const std::optional<Measurement>& interrupted() const { return last_start_; }  // the last one, if it did not end
+    const std::optional<Measurement>& latest() const { return latest_; }           // the one completed last
 
 private:
     void open(const FileInfo& file);
@@ -36,6 +37,6 @@ private:
     std::unique_ptr<OpenFile> file_;
     std::optional<LineReader> lines_;     // of a recording that is being read
     std::optional<Measurement> running_;  // started in this file, and has not ended so far
-    std::optional<Measurement> last_start_;
+    std::optional<Measurement> last_start_, latest_;
     FileInfo last_{};
 };

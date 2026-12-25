@@ -38,6 +38,7 @@ public:
     void go_on_with(const FileInfo& file);
 
     bool exists() const { return !name_.empty(); }
+    const std::string& name() const { return name_; }  // empty when there is none
 
     // Needed for all below. Gives the recording its room: from now on the free blocks are those for its rows, as long as
     // no other file is written. Without a free block the result is `no_space`.

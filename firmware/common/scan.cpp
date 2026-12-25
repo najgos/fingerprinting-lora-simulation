@@ -80,22 +80,21 @@ void Scan::run(int64_t now) {
 
 // --- commands --------------------------------------------------------------------------------------------------------
 
-void Scan::start() {
-    if (state_ != State::shown || !target_) return show(ScanNews::refused);
+void Scan::start(Measurement seen) {
+    if (state_ != State::shown || target_ != seen) return show(ScanNews::refused);
     begin(ScanNews::waiting);
 }
 
-void Scan::skip_direction() {
-    if (target_) skip(target_->direction, target_->direction);
-    else show(ScanNews::refused);
+void Scan::skip_direction(Measurement seen) {
+    skip(seen, seen.direction, seen.direction);
 }
 
-void Scan::skip_node() {
-    if (target_) skip(1, DIRECTIONS);
-    else show(ScanNews::refused);
+void Scan::skip_node(Measurement seen) {
+    skip(seen, 1, DIRECTIONS);
 }
 
-void Scan::skip(uint8_t first, uint8_t last) {
+void Scan::skip(Measurement seen, uint8_t first, uint8_t last) {
+    if (target_ != seen) return show(ScanNews::refused);
     // Without a recording the next power-up would forget the mark.
     Status status = recording_.exists() ? Status::ok : create_recording();
     if (status == Status::ok) status = set_marks(first, last, true);
@@ -105,6 +104,11 @@ void Scan::skip(uint8_t first, uint8_t last) {
         return show(status == Status::no_space ? ScanNews::full : ScanNews::failed);  // the measurement goes on
     }
     if (status != Status::ok) return report(status);
+    go_on(first_open());
+}
+
+void Scan::go_to_next(Measurement seen) {
+    if (state_ != State::shown || target_ != seen) return show(ScanNews::refused);
     go_on(first_open());
 }
 
@@ -123,6 +127,28 @@ void Scan::finish() {
     recording_.close();
     state_ = State::closed;
     show(ScanNews::closed);
+}
+
+// --- what is known ---------------------------------------------------------------------------------------------------
+
+bool Scan::is_running() const {
+    return state_ == State::started || state_ == State::waiting || state_ == State::measuring ||
+           state_ == State::jumped;
+}
+
+uint32_t Scan::cycle() const {
+    const auto over = static_cast<int32_t>(clock_.cycle() - first_);
+    return std::clamp<int32_t>(over, 0, plan_.frames - 1) + 1;
+}
+
+uint8_t Scan::heard() const {
+    uint8_t stations = 0;
+    for (const Cycle& cycle : cycles_) stations |= cycle.heard;
+    return stations;
+}
+
+uint32_t Scan::left() const {
+    return plan_.nodes * DIRECTIONS - complete_.count_with(skipped_);
 }
 
 // --- what comes next -------------------------------------------------------------------------------------------------
@@ -145,6 +171,7 @@ void Scan::read_on() {
     // Without room for it `start` and `skip` say so.
     if (!recording_.exists()) create_recording();
     if (recording_.exists()) open_recording();
+    latest_ = reader_->latest();
     std::optional<Measurement> target = reader_->interrupted();
     if (!target || skipped_.has(*target)) target = first_open();
     reader_.reset();
@@ -224,6 +251,7 @@ void Scan::end() {
     if (status == Status::ok) status = recording_.commit();
     if (status != Status::ok) return report(status);
     complete_.add(*target_);
+    latest_ = target_;
     show(ScanNews::done);
     go_on(first_open());
 }
@@ -306,11 +334,7 @@ Status Scan::check_room() {
 
 void Scan::tell_what_fits() {
     ScanNews news{ScanNews::fits};
-    for (Measurement m{1, 1}; m.node <= plan_.nodes; m.node++) {
-        for (m.direction = 1; m.direction <= DIRECTIONS; m.direction++) {
-            if (!complete_.has(m) && !skipped_.has(m)) news.left++;
-        }
-    }
+    news.left = left();
     uint32_t free = 0;
     if (recording_.free_blocks(free) == Status::ok) news.fitting = std::min(news.left, fitting(free));
     view_.show(news);

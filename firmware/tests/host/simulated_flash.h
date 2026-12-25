@@ -14,7 +14,8 @@ enum class FlashOperation { program, erase };
 class FlashTimer {
 public:
     virtual ~FlashTimer() = default;
-    virtual void before(FlashOperation operation) = 0;  // may switch the power off: then the operation does not happen
+    // May switch the power off or break the flash down: then the operation does not happen.
+    virtual void before(FlashOperation operation) = 0;
 };
 
 class SimulatedFlash : public Flash {

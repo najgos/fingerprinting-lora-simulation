@@ -18,6 +18,14 @@ bool MeasurementSet::can_have(Measurement m) const {
     return m.node >= 1 && m.node <= nodes_ && m.direction >= 1 && m.direction <= DIRECTIONS;
 }
 
+uint32_t MeasurementSet::count_with(const MeasurementSet& other) const {
+    uint32_t count = 0;
+    for (size_t i = 0; i < bits_.size(); i++) {
+        count += __builtin_popcount(static_cast<unsigned>(bits_[i] | other.bits_[i]));
+    }
+    return count;
+}
+
 Status read_marks(Store& store, uint32_t site, MeasurementSet& skipped, bool& stored) {
     skipped.clear();
     stored = false;

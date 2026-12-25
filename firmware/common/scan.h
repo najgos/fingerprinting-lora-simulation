@@ -55,10 +55,23 @@ public:
     int64_t wake_at() const;  // may be another moment after every call
     void run(int64_t now);
 
-    // The commands of the person.
-    void start();           // the measurement shown
-    void skip_direction();  // of the measurement shown, also while it is running
-    void skip_node();
+    // What is known, for the screen, once `is_ready()`.
+    const std::optional<Measurement>& shown() const { return target_; }  // or running; none when nothing is left
+    bool is_running() const;                                             // from its start to its end
+    uint32_t cycle() const;  // of the measurement, from 1, once its first one has begun
+    uint8_t heard() const;   // in it so far: bit 0 for station 1
+    std::optional<Measurement> first_open() const;  // the first of the plan neither complete nor skipped
+    const std::optional<Measurement>& latest() const { return latest_; }  // the one completed last
+    bool is_complete(Measurement m) const { return complete_.has(m); }
+    bool is_skipped(Measurement m) const { return skipped_.has(m); }
+    uint32_t left() const;  // neither complete nor skipped
+
+    // The commands of the person. `seen`: the measurement on the screen when the button was pressed. When it is not
+    // the one shown or running any more, the command is refused: it would hit another one.
+    void start(Measurement seen);
+    void skip_direction(Measurement seen);  // also while it is running
+    void skip_node(Measurement seen);
+    void go_to_next(Measurement seen);     // shows the first open one; not while a measurement is running
     void repeat(Measurement measurement);  // shows it; breaks off a running one
     void finish();                         // leaves the scan; no other call after it
 
@@ -81,13 +94,12 @@ private:
     void show(ScanNews::Kind kind) { view_.show({kind, target_.value_or(Measurement{})}); }
     void report(Status status);
     void go_on(std::optional<Measurement> target);
-    std::optional<Measurement> first_open() const;
     void tell_what_fits();
 
     void begin(ScanNews::Kind kind);
     void end();
     Status break_off();
-    void skip(uint8_t first, uint8_t last);
+    void skip(Measurement seen, uint8_t first, uint8_t last);
     Status set_marks(uint8_t first, uint8_t last, bool skipped);
     Status store_marks(const MeasurementSet& marks);
 
@@ -109,6 +121,7 @@ private:
     bool marks_stored_ = false;           // the file of `skipped_` is in the flash
     std::unique_ptr<ScanReader> reader_;  // only while reading
     std::optional<Measurement> target_;   // the measurement shown or running; none when the scan is finished
+    std::optional<Measurement> latest_;
 
     Recording recording_;
     std::string next_name_;  // of a new recording; empty when no number is left

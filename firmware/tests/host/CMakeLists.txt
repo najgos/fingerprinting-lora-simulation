@@ -23,6 +23,7 @@ target_include_directories(fatfs SYSTEM PUBLIC ${FATFS}/src ${FATFS}/diskio esp-
 
 add_executable(fwhost
     main.cpp
+    hand_player.cpp
     position_command.cpp
     receiver_player.cpp
     scan_player.cpp
@@ -43,6 +44,14 @@ add_executable(fwhost
     ${FIRMWARE}/common/plan.cpp
     ${FIRMWARE}/common/radio_settings.cpp
     ${FIRMWARE}/common/random_numbers.cpp
+    ${FIRMWARE}/common/receiver/buttons.cpp
+    ${FIRMWARE}/common/receiver/heard_stations.cpp
+    ${FIRMWARE}/common/receiver/page.cpp
+    ${FIRMWARE}/common/receiver/receiver.cpp
+    ${FIRMWARE}/common/receiver/scan_by_hand.cpp
+    ${FIRMWARE}/common/receiver/screen.cpp
+    ${FIRMWARE}/common/receiver/site_files.cpp
+    ${FIRMWARE}/common/receiver/walk_by_hand.cpp
     ${FIRMWARE}/common/recording.cpp
     ${FIRMWARE}/common/route.cpp
     ${FIRMWARE}/common/scan.cpp

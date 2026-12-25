@@ -81,6 +81,7 @@ void ScanReader::take(std::string_view line) {
         running_ = last_start_ = m;
     } else if (seq <= MOST_FRAMES && running_ == m) {
         complete_.add(m);
+        latest_ = m;
         running_.reset();
         last_start_.reset();
     }

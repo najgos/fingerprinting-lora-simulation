@@ -33,13 +33,14 @@ bool SimulatedFlash::read(uint32_t address, void* data, uint32_t size) {
 
 bool SimulatedFlash::begin(FlashOperation operation) {
     if (timer_ != nullptr) timer_->before(operation);
-    return ++operations_ == cut_at_;
+    return !is_off_ && ++operations_ == cut_at_;
 }
 
 bool SimulatedFlash::program(uint32_t address, const void* data, uint32_t size) {
     if (is_off_) return false;
     check(address, size);
     const bool cut = begin(FlashOperation::program);
+    if (is_off_) return false;
     const auto* from = static_cast<const uint8_t*>(data);
     for (uint32_t i = 0; i < size; i++) {
         if ((from[i] & ~bytes_[address + i]) != 0) {
@@ -56,6 +57,7 @@ bool SimulatedFlash::erase(uint32_t address) {
     if (is_off_) return false;
     check(address, BLOCK_BYTES);
     const bool cut = begin(FlashOperation::erase);
+    if (is_off_) return false;
     const auto block = bytes_.begin() + address;
     std::fill_n(block, cut ? BLOCK_BYTES / 2 : BLOCK_BYTES, 0xFF);
     if (cut) {

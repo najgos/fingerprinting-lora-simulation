@@ -47,9 +47,10 @@ void ScanPlayer::received(int64_t end, const std::vector<uint8_t>& bytes, bool i
 }
 
 void ScanPlayer::press(int64_t, const std::string& command) {
-    if (command == "start") scan_->start();
-    if (command == "skip direction") scan_->skip_direction();
-    if (command == "skip node") scan_->skip_node();
+    const Measurement shown = scan_->shown().value_or(Measurement{});
+    if (command == "start") scan_->start(shown);
+    if (command == "skip direction") scan_->skip_direction(shown);
+    if (command == "skip node") scan_->skip_node(shown);
     if (const auto measurement = repeated(command)) scan_->repeat(*measurement);
     is_finished_ = command == "finish";
     if (is_finished_) scan_->finish();

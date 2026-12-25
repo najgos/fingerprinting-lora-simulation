@@ -101,6 +101,16 @@ Commands (Linux; run in the repository root):
 - A flash operation stops the calculation too (at 45 ms per erase 54 to 67 ms per update on average; about 115 to 120 ms once positions are late, because each then gets a commit of its own). When calculation and flash together take longer than an update, positions come later and later, in order; presses and frames never wait for them. Maps of the program leave enough room up to a load of 90 %, except for a short time after a jump of the counter, which shortens an update.
 - `fwhost`: a flash operation also delays the calculation; the test event `break` works for walks too. `receiver_player` holds what the players of scan and walk share.
 
+## Receiver in the hand (`firmware/common/receiver/`, from stage 3)
+- It is shared code without a board: the host only feeds it events with their times and prints or draws its screens.
+- `Screen` is plain data (title, voltage, texts with tone and form, buttons, picture of the site). The text form and the drawing are both made from it, so they cannot disagree.
+- Every button on a screen carries its action, the number of the page and the measurement. `Receiver` keeps the recent screens with their times, so a press acts on what was shown at its first contact, however late it is handled.
+- `Scan` refuses a command that names a measurement which is over.
+- `CycleClock` is kept only while site id and period stay the same.
+- The message of a weak battery shows the latest weak voltage before it appeared, and does not change while it stands there.
+- `DiskSession::start_measurement` belongs before `choose_files()`, because opening `Scan` or `Walk` writes to the flash; "other files" passes there again without the main menu.
+- No other file stays open while the room is calculated: with the plan open littlefs reported about 2 blocks less, and `ROOM FOR N` was too small. The plan is opened only to read the place of a node.
+
 ## Old data
 `firmware/tests/old-data/stage-N/` holds a flash of each stage, made at its end with `PYTHONPATH=. .venv/bin/python firmware/tests/make_old_data.py stage-N`; `test_old_data.py` opens every set with the present program. Offset and size of the partition `files` must never change, or the user's files are lost (tested). The contents of stage-0 are made up: no valid map or plan. stage-1 was written by the desktop program and `fwhost scan`: two sites, a repeat, skips, a measurement broken off; no walk recording. stage-2 was written by the desktop program and `fwhost`: "garden" (`plan.csv`) with a finished scan, the map made from it, a route, a refresh route and four walks (001 refresh walk without a map, 002 only the header, 003 with map, same, skip and undo, 004 cut by a power failure, without `end`); "yard" (`plan-yard.csv`) with a scan that goes on at 5 1; `station.txt`; in `.new` the map corrected by walk 001. The signals of the garden come from the program's virtual receiver. `make_old_data.py` puts every recording together itself and compares it with the flash; only the numbers of the `live` rows are taken from what `fwhost walk` shows. Its `fill_flash` always describes the newest set: the next stage rewrites it, and the older sets are never made again. `fwhost get-internal` reads names with a dot, for tests only.
 

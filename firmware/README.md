@@ -147,7 +147,7 @@ Only used as tools, not part of the image: [PlatformIO Core](https://github.com/
 
 `sh firmware/tests/setup.sh` and `.venv/bin/python -m pytest -q firmware/tests` run the tests on Debian or Ubuntu, without a board. `pio run -d firmware` with PlatformIO Core 6.2.0 compiles; the merged image is `firmware/.pio/build/usb-disk/firmware.factory.bin`.
 
-- `common/`: what all programs share; `common/board/` needs the board, the rest also runs in the tests. `common/littlefs/` is littlefs with a change that keeps files from being overwritten: do not replace it without reading its README
+- `common/`: what all programs share; `common/board/` needs the board, the rest also runs in the tests. `common/receiver/` is what the person sees on the receiver and what its buttons do, without the hardware. `common/littlefs/` is littlefs with a change that keeps files from being overwritten: do not replace it without reading its README
 - `bringup/`: the trial program and the serial tool
 - `partitions.csv`: 1.25 MB for the program, 6.7 MB for files. All programs must keep it, so that the files survive a change of the program
 - The disk is announced when the program starts, in the constructor of `UsbDriver`. The class `USBMSC` of the Arduino core must not be used beside it

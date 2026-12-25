@@ -42,6 +42,11 @@ std::string row(uint32_t time, const std::string& rest) {
     return std::to_string(time) + "," + rest + "\n";
 }
 
+// Such a press concerns the latest one that counts, not the next checkpoint.
+bool goes_back(Walk::Press press) {
+    return press == Walk::Press::same || press == Walk::Press::undo;
+}
+
 }  // namespace
 
 Position WalkPositions::calculate(const UpdateRequest& request) {
@@ -180,12 +185,19 @@ void Walk::start() {
     state_ = State::started;
 }
 
+uint32_t Walk::point_of(Press press) const {
+    if (state_ != State::walking || !files_.route) return 0;
+    if (goes_back(press)) return presses_.empty() ? 0 : presses_.back();
+    return next_point_ > files_.route->points() ? 0 : next_point_;
+}
+
 void Walk::press(Press press, int64_t now) {
     go_on_to(now);
-    const bool goes_back = press == Press::same || press == Press::undo;
-    if (state_ != State::walking || !files_.route || (goes_back && presses_.empty())) return show(WalkNews::refused);
-    if (!goes_back && next_point_ > files_.route->points()) return show(WalkNews::route_finished);
-    const uint32_t number = goes_back ? presses_.back() : next_point_;
+    const uint32_t number = point_of(press);
+    if (number == 0) {
+        const bool has_route = state_ == State::walking && files_.route;
+        return show(has_route && !goes_back(press) ? WalkNews::route_finished : WalkNews::refused);
+    }
     if (press != Press::skip) {
         latest_press_ = std::max(latest_press_, time_at(now));
         const std::string undo = "undo," + std::to_string(number) + ",,,,";

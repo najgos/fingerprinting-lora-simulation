@@ -10,6 +10,7 @@ struct Measurement {
     uint8_t direction;  // 1 to 4
 
     bool operator==(const Measurement& other) const { return node == other.node && direction == other.direction; }
+    bool operator!=(const Measurement& other) const { return !(*this == other); }
 };
 
 constexpr uint8_t DIRECTIONS = 4;
@@ -23,6 +24,7 @@ public:
     bool has(Measurement m) const { return (bits_[(m.node - 1) / 2] & bit(m)) != 0; }
     void add(Measurement m) { bits_[(m.node - 1) / 2] |= bit(m); }
     void remove(Measurement m) { bits_[(m.node - 1) / 2] &= ~bit(m); }
+    uint32_t count_with(const MeasurementSet& other) const;  // those in this set, in the other one, or in both
     void clear() { bits_.assign(bits_.size(), 0); }
     bool operator==(const MeasurementSet& other) const { return bits_ == other.bits_; }
 

@@ -3,8 +3,6 @@
 #include <algorithm>
 #include <cmath>
 
-#include "plan.h"
-
 namespace {
 
 // "Header" of `walk.csv` in the document. `lrintf` rounds a half to the even number.
@@ -13,6 +11,21 @@ uint32_t frames_without_map(uint32_t period_ms) {
 }
 
 }  // namespace
+
+void WalkFiles::take_from(const Plan& plan) {
+    site = plan.site;
+    payload = plan.radio.payload;
+    period_ms = plan.period_ms;
+    frames = frames_without_map(plan.period_ms);
+}
+
+void WalkFiles::take_from(const Map& chosen) {
+    map = chosen;
+    site = chosen.header.site;
+    payload = chosen.header.payload;
+    period_ms = chosen.header.period_ms;
+    frames = chosen.header.frames;
+}
 
 std::string read_walk_files(Store& store, const WalkNames& names, void* memory, uint32_t memory_bytes,
                             WalkFiles& files) {
@@ -25,21 +38,15 @@ std::string read_walk_files(Store& store, const WalkNames& names, void* memory, 
         problem = open_to_read(store, names.plan, file);
         if (problem.empty()) problem = read_plan(*file, plan);
         if (!problem.empty()) return problem;
-        site = files.site = plan.site;
-        files.payload = plan.radio.payload;
-        files.period_ms = plan.period_ms;
-        files.frames = frames_without_map(plan.period_ms);
+        site = plan.site;
+        files.take_from(plan);
     }
     if (!names.map.empty()) {
         Map map;
         problem = open_to_read(store, names.map, file);
         if (problem.empty()) problem = read_map(*file, site, memory, memory_bytes, map);
         if (!problem.empty()) return problem;
-        files.map = map;
-        files.site = map.header.site;
-        files.payload = map.header.payload;
-        files.period_ms = map.header.period_ms;
-        files.frames = map.header.frames;
+        files.take_from(map);
     }
     if (!names.route.empty()) {
         problem = open_to_read(store, names.route, file);

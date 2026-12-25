@@ -92,6 +92,12 @@ public:
 
     bool is_ending() const { return state_ == State::ending; }  // it was ended, but is not saved yet
 
+    // What is known, for the screen.
+    enum class Press { next, same, skip, undo };
+    uint32_t point_of(Press press) const;  // the checkpoint that such a press concerns now; 0 when it makes no sense
+    uint32_t seconds(int64_t now) const { return time_at(now) / 1000; }  // since cycle 0, until the end of the walk
+    const std::string& file_name() const { return recording_.name(); }   // of the latest walk
+
     // Then the map and its memory must stay: a calculation may still be running when the walk is over.
     bool needs_map() const { return !is_over() || is_calculating_; }
 
@@ -105,7 +111,6 @@ public:
 
     // The commands of the person. `now`: when the button was pressed.
     void start();
-    enum class Press { next, same, skip, undo };
     void press(Press press, int64_t now);
     void finish(int64_t now);
 
