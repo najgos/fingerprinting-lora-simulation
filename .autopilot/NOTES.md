@@ -32,3 +32,7 @@
 - stage 1, iteration 5 | `fits` can still be about 2 blocks (6 to 10 measurements) too high on an almost full 256 kB flash with many small files and several skips: 6 of about 3,800 random cases aimed at it
 - stage 1, review 5 | scan.cpp `drop_writer`: that `size_` is right after a failed commit has no test; the fake flash cannot make a commit fail while the program goes on
 - stage 1, review 5 | absurd plans (5000 km wide, 1e200, a gap of 2e9 ms) are refused with a misleading reason; accepted
+- stage 1, stage review | scan.cpp `finish` drops the result of `break_off()`: if the flash fails there only `closed` is shown; `failed` would be more honest
+- stage 1, stage review | for stage 2, first task: take opening, writing, committing, recovery and the room calculation of a recording out of `Scan` into a shared class, and `number_of`/`next_name` for `walk-` too, or they get copied
+- stage 1, stage review | verify.py: no criterion is marked slow; those of stage 1 take 33 to 100 s each
+- stage 1, stage review | for stage 4: with 5.7 MB of recordings and 40,000 nodes one `start` makes about 800 reads of 128 bytes, a skip 2,600, a power-up 33,000 (9 MB): measure on the board; a flash of a station joins old-data/stage-4
