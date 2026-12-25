@@ -151,6 +151,7 @@ Only used as tools, not part of the image: [PlatformIO Core](https://github.com/
 
 - `common/`: what all programs share; `common/board/` needs the board, the rest also runs in the tests. `common/receiver/` is what the person sees on the receiver and what its buttons do, without the hardware: `layout.*` puts a screen in its place, `draw.*` paints it with Adafruit GFX. `common/littlefs/` is littlefs with a change that keeps files from being overwritten: do not replace it without reading its README
 - `PYTHONPATH=. .venv/bin/python firmware/tests/draw_screens.py --out DIR` draws all kinds of screens of the receiver into `DIR/sheet.png`
+- `firmware/docs/receiver-screens.png` is such a sheet; draw it again when a screen changes
 - `bringup/`: the trial program and the serial tool
 - `tests/`: the tests, in Python. `tests/build_host.py --out DIR` compiles `tests/host/` together with `common/` for the computer, with a simulated flash, radio, display and USB. `tests/old-data/` holds the flash of older versions, which newer ones must be able to read
 - `partitions.csv`: 1.25 MB for the program, 6.7 MB for files. All programs must keep it, so that the files survive a change of the program

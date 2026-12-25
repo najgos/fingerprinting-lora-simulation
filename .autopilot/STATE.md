@@ -9,12 +9,12 @@ Stage: 3 / 5, contract 8 approved by the user on 2026-12-25
 Iteration: 4 / 12
 No progress: 0 / 2
 Passing: all of E0; all of E1; all of E2; all of E3
-Running: reviewer, stage review
+Running: none
 Lock: cse_01YBX8EeGLkXehdB18gRbnXh, since 2026-12-25 18:19
 Waiting for: none
 
 ## Now
-Iteration 4 is done (review OK). Closing: old-data/stage-3, the last repairs and firmware/docs/receiver-screens.png are made (WIP commit); the full verify.py passes, 31 of 31; now the stage review, then commit "Stage 3 closed" and the contract of stage 4.
+Iteration 4 is done (review OK). Closing: old-data/stage-3, the last repairs and firmware/docs/receiver-screens.png are made (WIP commit); the full verify.py passes, 31 of 31; the stage review is OK. Next: the contract of stage 4 (number 9), shown together with the result of stage 3.
 - At the end of the stage show the user the pictures of all screens made by the finished code.
 - The look for the builder of the pictures: scratchpad sketch/receiver-screens-draft-3.png.
 - The user has no devices yet: trials on a board are postponed, not a condition for going on (NOTES.md).
