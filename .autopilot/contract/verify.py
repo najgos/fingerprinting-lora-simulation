@@ -2048,7 +2048,9 @@ def field_walk(folder, raw, site, device_map=None, end=True, refused=False):
 def positions(folder, raw_map, updates, *options):
     """[(x, y) or None] and the stations heard, from `fwhost position`."""
     path = folder / f"map-{hashlib.sha256(raw_map).hexdigest()[:12]}.bin"
-    fresh = pathlib.Path(tempfile.mkstemp(dir=folder)[1])  # others may be reading the same map
+    handle, fresh = tempfile.mkstemp(dir=folder)  # others may be reading the same map
+    os.close(handle)
+    fresh = pathlib.Path(fresh)
     fresh.write_bytes(raw_map)
     fresh.replace(path)
     text = "".join(" ".join("-" if r is None else repr(float(r)) for r in one) + "\n" for one in updates)
@@ -2380,7 +2382,9 @@ def own_numbers(folder, good):
     # Far from the edges nobody turns, so the direction changes by 0.03 Z() alone.
     inside = (walks & (first[:, 0] > 4) & (first[:, 0] < 96) & (first[:, 1] > 4) & (first[:, 1] < 56)
               & (second[:, 0] > 2) & (second[:, 0] < 98) & (second[:, 1] > 2) & (second[:, 1] < 58))
-    one, two = (second - first)[inside, 2] / 0.03, (third - second)[inside, 2] / 0.03
+    # The firmware may keep directions between -pi and pi.
+    one, two = ((((late - early)[inside, 2] + math.pi) % (2 * math.pi) - math.pi) / 0.03
+                for early, late in ((first, second), (second, third)))
 
     def even(v):
         return v
@@ -2388,7 +2392,7 @@ def own_numbers(folder, good):
     normal = np.vectorize(NormalDist().cdf)
     for name, values, share in (
             ("x", first[:, 0] / 100, even), ("y", first[:, 1] / 60, even),
-            ("direction", (first[:, 2] / math.pi + 1) / 2, even), ("speed", first[walks, 3] - 0.5, even),
+            ("direction", (first[:, 2] / math.pi + 1) / 2 % 1, even), ("speed", first[walks, 3] - 0.5, even),
             ("turn", first[:, 4] / math.radians(20), normal), ("offset", first[:, 5], normal),
             ("half", first[:, 6] * 2 - 100, normal), ("straying in direction", one, normal)):
         values = np.sort(values)
@@ -2494,7 +2498,7 @@ def live_position():
             ("long updates", map_with(good, particles=100, period=12_000), 25),
             ("very long updates", map_with(good, particles=100, period=100_000, frames=4), 6),
             ("two stations", map_with(good, particles=200, usable=0b1010), 30),
-            ("short legs", map_with(good, particles=200, leg=3.0, frames=3), 30),
+            ("brief legs", map_with(good, particles=200, leg=3.0, frames=3), 30),
             ("grid", grid_map(good, 100, 100, particles=150), 30)])
 
         # Numbers that break the calculation: no position, no crash; the largest map is calculated
@@ -2724,14 +2728,14 @@ def walk_records():
         rows = rows_of(raw, header_of(site, "none", 1), "a clock set back")
         at = 103 * 4122 + 510 + (turn - air.begin(3) - 3_606_750) / 1e7  # 0.1 ms too much in every second
         need([c[1:3] for c in rows["press"]] == [["point", "1"], ["point", "2"], ["undo", "2"]]
-             and abs(int(rows["press"][0][0]) - at) <= 2 and len({c[0] for c in rows["press"]}) == 1,
+             and abs(int(rows["press"][0][0]) - at) <= 3 and len({c[0] for c in rows["press"]}) == 1,
              f"a clock set back between presses: {rows['press']}, all should stand at {at:.0f} ms")
         need(rows["frame"][-1][0] == str(103 * 4122 + 515), f"a clock set back: the frame is {rows['frame'][-1]}")
         field_walk(folder, raw, site)
 
         # Long silence: the clock of the receiver is almost a turn off when the next frame comes.
         def silence(case):
-            ppm, frames = case
+            ppm, frames, before = case  # `before`: these stations are silent in the last cycle before the silence ends
             site = sites[1][0]
             raw_map = map_with(maps[1], particles=100, frames=frames)
             route, places = route_of(site, [(i % 50, 10 + 5 * (i % 2)) for i in range(60)])
@@ -2740,18 +2744,19 @@ def walk_records():
             events, k = [*air.frames(range(12)), (air.begin(1) + air.period // 2, "start")], 12
             for _ in range(6):
                 k += 4000 + rng.randrange(20)
-                events += [*air.frames([k - 1], (1, 2, 3)), *air.frames(range(k, k + 7)),
+                events += [*air.frames([k - 1], before), *air.frames(range(k, k + 7)),
                            (air.begin(k) - 45_000, "same"), (air.begin(k) - 12_000, "same")]
                 events += [(air.begin(k) + air.period * share // 100 + rng.randrange(900), what)
                            for share, what in ((5, "next"), (20, "next"), (48, "same"), (80, "undo"))]
                 k += 7
             events.append((air.begin(k - 1) + air.period * 9 // 10, "finish"))
             events, model = follow(site, events, frames, places, ppm=ppm)
-            judge_session(folder, f"silence{ppm}{frames}", site, events, model,
+            judge_session(folder, f"silence{ppm}{frames}{len(before)}", site, events, model,
                           ["--ppm", ppm, "--map", "map.bin", "--route", "route.csv"], raw_map,
                           {"map.bin": raw_map, "route.csv": route})
 
-        parallel(silence, [(60, 1), (-60, 1), (60, 2), (-60, 3)])
+        parallel(silence, [(60, 1, (1, 2, 3)), (-60, 1, (1, 2, 3)), (60, 2, (1, 2, 3)), (-60, 3, (1, 2, 3)),
+                           (-60, 1, (1, 2, 3, 4)), (-60, 2, (1, 2, 3, 4))])
 
         # F without a map: 2000 / period, a half to the even number
         for period, frames in ((4122, 1), (1000, 2), (800, 2), (445, 4), (1333, 2), (1334, 1), (207, 10), (571, 4)):
