@@ -9,7 +9,7 @@ Stage: 2 / 5, contract 7 approved by the user on 2026-12-25
 Iteration: 4 / 12
 No progress: 0 / 2
 Passing: all of E0; all of E1; all of E2
-Running: builder, old data of stage 2
+Running: none (full verify.py by the manager, then the stage review)
 Lock: cse_01YBX8EeGLkXehdB18gRbnXh, since 2026-12-25 10:16
 Waiting for: none
 

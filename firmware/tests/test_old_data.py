@@ -3,6 +3,7 @@
 How a set is made, and what its files say, stands in make_old_data.py.
 """
 import hashlib
+import json
 import lzma
 
 import pytest
@@ -10,9 +11,10 @@ from conftest import TESTS, Disk, Host
 from make_old_data import partition
 from test_scan import at, frames, texts
 
+from lorasim.__main__ import main
 from lorasim.recordings import read_scan
 from lorasim.simulation import Settings
-from lorasim.sites import Site
+from lorasim.sites import Site, save_site
 
 SETS = sorted(folder.name for folder in (TESTS / "old-data").iterdir())
 
@@ -32,7 +34,7 @@ def open_set(fwhost, tmp_path, name):
 
 
 def test_there_is_old_data():
-    assert {"stage-0", "stage-1"} <= set(SETS)  # a set that is missing would be left out silently below
+    assert {"stage-0", "stage-1", "stage-2"} <= set(SETS)  # a set that is missing would be left out silently below
 
 
 def test_the_files_stay_in_their_place():
@@ -122,3 +124,118 @@ def test_the_other_scan_of_stage_1_goes_on_with_its_own_marks(fwhost, tmp_path):
     assert rows == rows_of("2,4", 5)
     assert set(old.measurements) == {(2, 1), (2, 3)} and set(new.measurements) == {(2, 1), (2, 3), (2, 4)}
     assert old.file_warnings == new.file_warnings == []
+
+
+# --- stage 2 ---------------------------------------------------------------------------------------------------------
+
+GARDEN_2 = Site("garden", Settings(width_m=30.0, height_m=20.0, spacing_m=10.0), 3)
+ROUTE_2 = "Żółty ogród 2.csv"
+WITH_MAP_2 = "--map", "map.bin", "--plan", "plan.csv", "--route", ROUTE_2
+
+
+@pytest.fixture
+def stage_2(fwhost, tmp_path):
+    return open_set(fwhost, tmp_path, "stage-2")
+
+
+@pytest.fixture
+def field(tmp_path, capsys):
+    """Runs a `field` command for the garden and gives its report. The site file and all others are in `tmp_path`."""
+    save_site(GARDEN_2, tmp_path / "garden.json")
+
+    def run(command, *names):
+        paths = [name if name.startswith("--") else str(tmp_path / name) for name in names]
+        assert main(["field", command, str(tmp_path / "garden.json"), *paths, "--json"]) == 0
+        return json.loads(capsys.readouterr().out)
+    return run
+
+
+def test_the_scan_of_stage_2_goes_on_where_the_power_was_cut(stage_2, tmp_path):
+    """1 3 and node 2 were skipped, 1 2 repeated, 5 1 chosen by hand and broken off. Of 24 measurements 5 are
+    complete."""
+    site = Site("yard", Settings(width_m=20.0, height_m=10.0, spacing_m=10.0), 5)
+    shown, rows, old, new = go_on(stage_2, tmp_path, site, "plan-yard.csv", "scan-002.csv",
+                                  [(at(0), "start"), (at(8), "finish")])
+    assert shown == ["fits 14 of 14", "next 5 1", "waiting 5 1", "begin 5 1", "done 5 1", "next 3 3", "closed"]
+    assert rows == rows_of("5,1", 5)
+    complete = {(1, 1), (1, 2), (1, 4), (3, 1), (3, 2)}
+    assert set(old.measurements) == complete and set(new.measurements) == complete | {(5, 1)}
+    for scan in (old, new):
+        (path, warning), = scan.file_warnings
+        assert "node 5, direction 1 was started but not finished; left out" in warning
+
+
+def test_the_finished_scan_of_stage_2(stage_2, tmp_path):
+    """12 nodes, all measured."""
+    before = stage_2.files()
+    assert texts(stage_2, [(1000, "finish")]) == ["fits 0 of 0", "finished", "closed"]
+    assert stage_2.files() == before
+    (tmp_path / "scan.csv").write_bytes(before["scan-001.csv"])
+    scan = read_scan(GARDEN_2, [tmp_path / "scan.csv"])
+    assert len(scan.measurements) == 48 and scan.warnings == []
+
+
+def test_the_map_and_the_routes_of_stage_2(stage_2):
+    lines = stage_2.ok("map", "map.bin", "--plan", "plan.csv").decode().splitlines()
+    shown = dict(line.split(" ", 1) for line in lines)
+    assert shown["site"] == GARDEN_2.id and shown["refreshed"] == "no" and shown["usable"] == "1 2 3 4"
+    assert (shown["period"], shown["frames"], shown["particles"]) == ("4122", "1", "2000")
+    # lines at most 5 m apart in an area of 30 m x 20 m, and a round
+    lines = [(0.0, 2.5), (30.0, 2.5), (30.0, 7.5), (0.0, 7.5), (0.0, 12.5), (30.0, 12.5), (30.0, 17.5), (0.0, 17.5)]
+    for name, points in (("refresh.csv", lines),
+                         (ROUTE_2, [(0.0, 0.0), (30.0, 0.0), (30.0, 20.0), (0.0, 20.0), (0.0, 5.0)])):
+        assert stage_2.ok("route", name, "--site", GARDEN_2.id).decode().splitlines() == [
+            f"points {len(points)}", *(f"point {n} {x} {y}" for n, (x, y) in enumerate(points, 1))]
+
+
+def test_the_files_of_a_station_of_stage_2(stage_2):
+    assert stage_2.ok("station").decode().startswith(f"station 3\nsite {GARDEN_2.id}\nname garden\nnodes 12\n")
+
+
+def test_the_program_reads_the_walks_of_stage_2(stage_2, tmp_path, field):
+    """2: ended before it began. 3: with a map; 2 skipped and 3 pressed by mistake and taken back. 4: the power was
+    cut in update 14."""
+    for name, data in stage_2.files().items():
+        (tmp_path / name).write_bytes(data)
+    presses = [line.split(",")[1:3] for line in (tmp_path / "walk-003.csv").read_text().splitlines()
+               if ",point," in line or ",undo," in line]
+    assert presses == [["point", "1"], ["point", "3"], ["undo", "3"], ["point", "2"], ["point", "2"], ["point", "3"],
+                       ["point", "4"], ["point", "5"]]
+    whole, cut = (field("walk", "map.bin", f"walk-{number}.csv") for number in ("003", "004"))
+    assert whole["warnings"] == [] and whole["recorded_with"] == whole["map"] == cut["recorded_with"]
+    assert whole["points_pressed"] == [1, 2, 3, 4, 5] and whole["updates"] == 28 and whole["mean_live_m"] < 10
+    assert cut["warnings"] == ["walk-004.csv has no end: the walk is taken to end with its last frame"]
+    assert cut["points_pressed"] == [1, 2, 3] and cut["updates"] == 13
+    header = (tmp_path / "walk-002.csv").read_text().splitlines()
+    assert len(header) == 6 and header[2] == f"#map,{whole['map']}"
+
+
+def test_the_refresh_walk_of_stage_2_corrects_the_map(stage_2, tmp_path, field):
+    for name in ("scan-001.csv", "map.bin", "walk-001.csv"):
+        (tmp_path / name).write_bytes(stage_2.ok("get", name))
+    read = field("walk", "map.bin", "walk-001.csv")
+    assert read["warnings"] == [] and read["recorded_with"] is None and read["points_pressed"] == [*range(1, 9)]
+    made = field("map", "scan-001.csv", "--refresh", "walk-001.csv", "--out", "new.bin")
+    assert made["warnings"] == [] and made["refresh"]["updates"] > 20
+    stage_2.ok("put", "map.bin", data=(tmp_path / "new.bin").read_bytes())
+    assert b"\nrefreshed yes\n" in stage_2.ok("map", "map.bin", "--plan", "plan.csv")
+
+
+def test_the_next_walk_of_stage_2_is_a_new_file(stage_2, tmp_path, field):
+    internal = [f".skipped-{site}" for site in ("21378cb4", "841bea5d")]
+
+    def everything():
+        return stage_2.files() | {name: stage_2.ok("get-internal", name) for name in internal}
+
+    before = everything()
+    events = [*frames(range(12), site=GARDEN_2.id.upper()), (at(0), "start"), (at(2), "next"), (at(6), "next"),
+              (at(11), "finish")]
+    shown = [what for _, what in stage_2.play("walk", *WITH_MAP_2, events=events)][1:]
+    assert [what for what in shown if not what.startswith("position ")] == [
+        "waiting", "begin", "checkpoint 1", "pressed 1", "checkpoint 2", "pressed 2", "checkpoint 3", "saved"]
+    after = everything()
+    (tmp_path / "walk.csv").write_bytes(after.pop("walk-005.csv"))
+    assert after == before
+    (tmp_path / "map.bin").write_bytes(before["map.bin"])
+    report = field("walk", "map.bin", "walk.csv")
+    assert report["warnings"] == [] and report["updates"] == 10 and report["points_pressed"] == [1, 2]
