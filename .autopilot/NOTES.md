@@ -65,3 +65,4 @@
 - stage 3, review 2 | walk_by_hand.cpp:70 and 125: the choice of the title `REFRESH WALK` or `WALK` stands twice
 - stage 3, review 2 | walk_by_hand.cpp:25: `millimetres()` of a map wider than about 2,147 km does not fit into 32 bits; `Walk` limits it with `LARGEST_METRES`
 - stage 3, review 2 | the check E3.K5 does not try a disk that comes back while the message of the earlier one still waits
+- stage 3, iteration 2 | the same hiccup of GitHub as in stage 1 (run Firmware of 7ed433ea6: "Artifact not found for name: firmware-images" 0.3 s after the upload); the next run with the same code passed. For the contract of stage 4: allow a second try of the download in the workflow and in E0.K7
