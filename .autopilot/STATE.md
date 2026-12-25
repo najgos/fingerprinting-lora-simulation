@@ -9,7 +9,7 @@ Stage: 3 / 5, contract 8 approved by the user on 2026-12-25
 Iteration: 1 / 12
 No progress: 0 / 2
 Passing: all of E0; all of E1; all of E2
-Running: none
+Running: builder, iteration 1
 Lock: cse_01YBX8EeGLkXehdB18gRbnXh, since 2026-12-25 18:19
 Waiting for: none
 
