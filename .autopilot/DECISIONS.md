@@ -75,7 +75,7 @@ Commands (Linux; run in the repository root):
 - On the ESP32 `int32_t` is `long`: write `std::max<int32_t>(x, 0)`, or it compiles only on the computer.
 
 ## Old data
-`firmware/tests/old-data/stage-N/` holds a flash of each stage, made at its end with `.venv/bin/python firmware/tests/make_old_data.py stage-N`; `test_old_data.py` opens every set with the present program. Offset and size of the partition `files` must never change, or the user's files are lost (the test sees only the size). The contents of stage-0 are made up: no valid map or plan.
+`firmware/tests/old-data/stage-N/` holds a flash of each stage, made at its end with `PYTHONPATH=. .venv/bin/python firmware/tests/make_old_data.py stage-N`; `test_old_data.py` opens every set with the present program. Offset and size of the partition `files` must never change, or the user's files are lost (tested). The contents of stage-0 are made up: no valid map or plan. stage-1 was written by the desktop program and `fwhost scan`: two sites, a repeat, skips, a measurement broken off; no walk recording yet. `fwhost get-internal` reads names with a dot, for tests only.
 
 ## Stations
 - **No master.** Every station listens when it does not send, and takes cycle and counter from any station of the same site it hears. So any station may be switched off and on.

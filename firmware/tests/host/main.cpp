@@ -51,9 +51,9 @@ Status list(Store& store) {
     return Status::ok;
 }
 
-Status get(Store& store, const std::string& name) {
+Status get(Store& store, const std::string& name, bool internal) {
     std::unique_ptr<OpenFile> file;
-    const Status status = store.open(name, file);
+    const Status status = internal ? store.open_internal(name, file) : store.open(name, file);
     if (status != Status::ok) return status;
     std::vector<char> part(BLOCK_BYTES);
     int32_t size;
@@ -192,7 +192,9 @@ int run_on_files(SimulatedFlash& flash, const std::vector<std::string>& args) {
         const Status status = store.open(name, file);
         return status == Status::ok ? show_plan(*file, {args.begin() + 3, args.end()}) : finish(status, store, name);
     }
-    if (command == "get") return finish(get(store, name), store, name);
+    if (command == "get" || command == "get-internal") {
+        return finish(get(store, name, command == "get-internal"), store, name);
+    }
     if (command == "put") return finish(put(store, name), store, name);
     if (command == "append") return finish(append(store, name), store, name);
     if (command == "disk-export") return disk_export(store, flash.size(), name);
@@ -207,7 +209,7 @@ bool is_complete(const std::vector<std::string>& args) {
     }
     if (args[0] == "plan" || args[0] == "scan") return args.size() >= 3;
     if (args[0] == "disk-import") return args.size() == 4 && (args[3] == "--eject" || args[3] == "--unplug");
-    for (const char* command : {"format", "put", "get", "append", "disk-export"}) {
+    for (const char* command : {"format", "put", "get", "get-internal", "append", "disk-export"}) {
         if (args[0] == command) return args.size() == 3;
     }
     return false;
