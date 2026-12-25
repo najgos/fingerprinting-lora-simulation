@@ -26,10 +26,14 @@ void make_frame(const Frame& frame, uint8_t* bytes, uint8_t payload) {
     bytes[9] = std::min<uint32_t>((frame.battery + BATTERY_STEP / 2) / BATTERY_STEP, 255);
 }
 
-bool read_frame(const uint8_t* bytes, uint32_t size, uint32_t site, Frame& frame) {
-    if (size < FRAME_BYTES || number_at(bytes) != site || bytes[4] < 1 || bytes[4] > STATIONS) return false;
-    frame = {site, bytes[4], number_at(bytes + 5), static_cast<uint16_t>(bytes[9] * BATTERY_STEP)};
+bool read_frame(const uint8_t* bytes, uint32_t size, Frame& frame) {
+    if (size < FRAME_BYTES || bytes[4] < 1 || bytes[4] > STATIONS) return false;
+    frame = {number_at(bytes), bytes[4], number_at(bytes + 5), static_cast<uint16_t>(bytes[9] * BATTERY_STEP)};
     return true;
+}
+
+bool read_frame(const uint8_t* bytes, uint32_t size, uint32_t site, Frame& frame) {
+    return read_frame(bytes, size, frame) && frame.site == site;
 }
 
 uint64_t frame_end_us(uint8_t station, uint32_t period_ms) {

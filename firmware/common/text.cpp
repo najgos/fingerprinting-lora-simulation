@@ -51,6 +51,13 @@ bool read_metres(std::string_view text, int32_t& millimetres) {
     return true;
 }
 
+std::string metres(int32_t millimetres) {
+    const uint32_t size = millimetres < 0 ? -millimetres : millimetres;
+    std::string fraction = std::to_string(1000 + size % 1000).substr(1);
+    while (fraction.size() > 1 && fraction.back() == '0') fraction.pop_back();
+    return (millimetres < 0 ? "-" : "") + std::to_string(size / 1000) + "." + fraction;
+}
+
 bool read_site(std::string_view line, uint32_t& site) {
     std::string_view parts[2];
     // `hex` finds capitals and a wrong number of digits.

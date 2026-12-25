@@ -268,3 +268,9 @@ void Store::add_name(const std::string& name) {
 void Store::remove_name(const std::string& name) {
     names_.erase(std::remove(names_.begin(), names_.end(), name), names_.end());
 }
+
+std::string open_to_read(Store& store, const std::string& name, std::unique_ptr<OpenFile>& file) {
+    const Status status = store.open(name, file);
+    if (status == Status::not_found) return "there is no file " + name;
+    return status == Status::ok ? "" : "the flash could not be read";
+}

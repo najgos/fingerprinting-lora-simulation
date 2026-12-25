@@ -36,6 +36,13 @@ class Host:
         assert r.returncode == 0
         return int(re.fullmatch(r"operations (\d+)\n", r.stderr.decode())[1])
 
+    def play(self, command, *args, events, before=(), code=0):
+        """The lines the receiver shows as (time, text). `events`: [(time, text)], in any order."""
+        lines = "".join(f"{t} {what}\n" for t, what in sorted(events, key=lambda e: e[0]))
+        r = self.run(command, *map(str, args), options=before, data=lines.encode())
+        assert r.returncode == code, (r.stdout[-300:], r.stderr)
+        return [(int(t), what) for t, what in (line.split(" ", 1) for line in r.stdout.decode().splitlines())]
+
     def files(self):
         """{name: content}; the sizes in the list agree with the contents."""
         found = {}

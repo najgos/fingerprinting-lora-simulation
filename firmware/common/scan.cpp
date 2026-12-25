@@ -4,8 +4,6 @@
 
 namespace {
 
-constexpr int64_t NOW = INT64_MIN, NEVER = INT64_MAX;
-
 // A long measurement writes its rows in pieces of this size, each right after a frame: then the next one is still far.
 constexpr uint32_t ROWS_AT_ONCE = 64;
 

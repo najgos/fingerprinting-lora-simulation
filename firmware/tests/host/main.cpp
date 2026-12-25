@@ -23,6 +23,7 @@
 #include "text.h"
 #include "usb_disk.h"
 #include "usb_events.h"
+#include "walk_player.h"
 
 namespace {
 
@@ -171,10 +172,13 @@ int format(SimulatedFlash& flash, const std::string& size_text) {
 int run_on_files(SimulatedFlash& flash, const std::vector<std::string>& args) {
     if (!flash.load()) return refuse("the file of the flash cannot be read");
     ScanPlayer scan(flash);
-    if (args[0] == "scan") {
-        const std::string problem = scan.read({args.begin() + 3, args.end()}, std::cin);
+    WalkPlayer walk(flash);
+    if (args[0] == "scan" || args[0] == "walk") {
+        const bool scans = args[0] == "scan";
+        ReceiverPlayer& player = scans ? static_cast<ReceiverPlayer&>(scan) : walk;
+        const std::string problem = player.read({args.begin() + (scans ? 3 : 2), args.end()}, std::cin);
         if (!problem.empty()) return refuse(problem);
-        flash.set_timer(&scan);
+        flash.set_timer(&player);
     }
     LittlefsFiles files(flash);
     if (flash.size() % BLOCK_BYTES != 0 || files.mount() != Status::ok) return refuse("this flash is not formatted");
@@ -186,6 +190,7 @@ int run_on_files(SimulatedFlash& flash, const std::vector<std::string>& args) {
     if (command == "usb-events") return usb_events();
     if (command == "station") return show_station(store);
     if (command == "radio") return radio();
+    if (command == "walk") return walk.play(store);
     const std::string& name = args[2];
     if (command == "scan") return scan.play(store, name);
     if (command == "plan" || command == "map" || command == "route") {
@@ -211,6 +216,7 @@ bool is_complete(const std::vector<std::string>& args) {
     for (const char* command : {"list", "disk-session", "serial", "usb-events", "station", "radio"}) {
         if (args[0] == command) return args.size() == 2;
     }
+    if (args[0] == "walk") return args.size() >= 2;
     if (args[0] == "plan" || args[0] == "map" || args[0] == "scan") return args.size() >= 3;
     if (args[0] == "route") return args.size() == 5 && args[3] == "--site";
     if (args[0] == "disk-import") return args.size() == 4 && (args[3] == "--eject" || args[3] == "--unplug");
@@ -250,6 +256,8 @@ int main(int count, char** values) {
                       " | (disk-session|serial|station) FLASH | plan FLASH NAME [NODE...]"
                       " | map FLASH NAME [--plan NAME] [--memory BYTES] | route FLASH NAME --site ID"
                       " | scan FLASH NAME [--ppm P] [--erase MS] [--program MS]"
+                      " | walk FLASH [--map NAME] [--plan NAME] [--route NAME] [--seed N] [--ppm P] [--erase MS]"
+                      " [--program MS] [--calculate MS]"
                       " | stations PLAN [--seed N] [--ppm A,B,C,D] [--battery MV]"
                       " | position MAPFILE [--seed N] [--numbers FILE] [--particles FILE] [--dump FILE]");
     }

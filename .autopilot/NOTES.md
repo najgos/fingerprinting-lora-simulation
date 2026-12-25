@@ -50,3 +50,12 @@
 - stage 2, review 2 | cleanup: test_position.py pins the generator to no published numbers. State {1,2,3,4} gives 641, 1573767, 3222811527, 3517856514, 836907274, 4247214768, 3867114732, 1355841295, 495546011, 621204420; seed 0 gives 1179900579, 1938959192, 3089844957; seed 1 gives 2146930148, 2585199205, 3670091704 (rand_xoshiro, confirmed by the reviewer)
 - stage 2, review 2 | cleanup: changed values of STAND_SHARE, STAND, WANDER_POS, WANDER_DIR, WANDER_SPEED and RESAMPLE, the leftover marks for the last particle and the limit of the mean to W are not noticed by test_position.py: one hand-calculated step with Z() other than 0, a standing particle with u just below and above p_stand
 - stage 2, review 2 | cleanup: position_command.cpp calls memcpy with a null pointer and size 0 without `--numbers` (stops sanitizer runs); `is_first_ = true` in live_position.h is never used
+- stage 2, iteration 3 | tell the user at the end of the stage: a walk whose calculation falls more than 32 updates behind is ended regularly (`falling behind`)
+- stage 2, iteration 3 | not noticed by the project's tests: the reserve for waiting live rows, the recording's own block and arranging the folder in `room_of_new`
+- stage 2, iteration 3 | from reading, not tried: at the end of stdin `fwhost scan` stops without the work of `finish`, though the Interface says it ends as after `finish`; frames not yet written would be lost. Only the test program; for the cleanup
+- stage 2, review 3 | cleanup: `fits` is up to about 24 kB too careful on a nearly full flash (17 of 1600; `fits 140` where 790 s fitted), more than the 12 kB the Interface allows; never too high
+- stage 2, review 3 | cleanup: `rounded` in walk.cpp takes the limit from the 32-bit side: 10.699 instead of 10.7 at the edge
+- stage 2, review 3 | cleanup: test_walk.py does not notice when `foreign_shown_ = false` is left out in `Walk::start`, nor when `bytes_to_end` keeps room for only one waiting `live` row
+- stage 2, review 3 | cleanup: scan_player.cpp opens the plan by itself although `open_to_read` exists; an error while `fwhost walk` finishes at the end of stdin is not shown
+- stage 2, review 3 | cleanup: with a slow flash and a calculation above 80 % of an update a few answers came later than the Interface allows (8 x erase + 100 ms)
+- stage 2, review 3 | for stage 4: the littlefs assertion after a single failed flash operation (lfs.c:263) hits walks too, 86 of 1338

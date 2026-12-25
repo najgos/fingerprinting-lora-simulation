@@ -24,11 +24,13 @@ target_include_directories(fatfs SYSTEM PUBLIC ${FATFS}/src ${FATFS}/diskio esp-
 add_executable(fwhost
     main.cpp
     position_command.cpp
+    receiver_player.cpp
     scan_player.cpp
     session_player.cpp
     simulated_flash.cpp
     site_commands.cpp
     station_player.cpp
+    walk_player.cpp
     ${FIRMWARE}/common/crc32.cpp
     ${FIRMWARE}/common/cycle_clock.cpp
     ${FIRMWARE}/common/disk_session.cpp
@@ -51,7 +53,9 @@ add_executable(fwhost
     ${FIRMWARE}/common/store.cpp
     ${FIRMWARE}/common/text.cpp
     ${FIRMWARE}/common/usb_disk.cpp
-    ${FIRMWARE}/common/usb_events.cpp)
+    ${FIRMWARE}/common/usb_events.cpp
+    ${FIRMWARE}/common/walk.cpp
+    ${FIRMWARE}/common/walk_files.cpp)
 target_include_directories(fwhost PRIVATE ${FIRMWARE}/common)
 target_compile_options(fwhost PRIVATE -Wall -Wextra)
 # The chip has no hardware for double.

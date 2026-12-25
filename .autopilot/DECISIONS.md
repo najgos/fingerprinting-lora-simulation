@@ -90,6 +90,16 @@ Commands (Linux; run in the repository root):
 - Single precision only: the build on the computer stops if `float` turns into `double` in these files.
 - Time of one update with 10,000 particles, an estimate from the emulator, not measured on a chip: 0.35 to 0.7 s of the 1.8 s allowed for 2 s; the 2000 particles the program writes need a fifth. 10,000 particles with F = 1 at 207 ms would not fit, though the format allows it.
 
+## Walk (`firmware/common/`: `walk`, `walk_files`)
+- `Walk` hands an update to a `PositionTask` and gets the result through `Walk::calculated`. On the board that task calls `WalkPositions::calculate`, which also draws the new particles with the first update of a walk. The memory of the map must stay while `Walk::needs_map()` is true.
+- Slow calculation: updates that end meanwhile wait in order, and each still gets its `live` row. When more than 32 wait, the receiver ends the walk regularly and shows `falling behind`, then `saved`. Maps made by the program should never get there.
+- `start` between `finish` and `saved` is `refused`. A walk started after a failed one waits for the old calculation and drops its result.
+- While waiting for cycle 0 every frame sets it anew to the next cycle that begins; a frame of a cycle already begun does not start the walk. So the walk begins one cycle later than the document's first whole cycle when the receiver's clock is late by more than the place of the first turn; the file is right all the same.
+- A frame whose update is already over, and a position later than the next update, are stored at once.
+- `other site` comes 3 periods after the first foreign frame.
+- `Recording::room_of_new` arranges the folder first, so power-up and `start` can write to the flash without changing a file. It then allows 5 blocks for the folder and the file: `start` can say `full` although up to about 20 kB would still fit.
+- `fwhost`: a flash operation also delays the calculation; the test event `break` works for walks too. `receiver_player` holds what the players of scan and walk share.
+
 ## Old data
 `firmware/tests/old-data/stage-N/` holds a flash of each stage, made at its end with `PYTHONPATH=. .venv/bin/python firmware/tests/make_old_data.py stage-N`; `test_old_data.py` opens every set with the present program. Offset and size of the partition `files` must never change, or the user's files are lost (tested). The contents of stage-0 are made up: no valid map or plan. stage-1 was written by the desktop program and `fwhost scan`: two sites, a repeat, skips, a measurement broken off; no walk recording yet. `fwhost get-internal` reads names with a dot, for tests only.
 

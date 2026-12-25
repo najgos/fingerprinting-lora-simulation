@@ -31,6 +31,7 @@ constexpr uint32_t LARGEST_METRES = 2000000;  // so that millimetres fit into 32
 
 // Metres with at most 3 decimals. More than LARGEST_METRES become one more.
 bool read_metres(std::string_view text, int32_t& millimetres);
+std::string metres(int32_t millimetres);  // with the decimals it needs, at least one: 2060 is `2.06`
 
 // Lines that several files have.
 bool read_site(std::string_view line, uint32_t& site);                  // `#site,32a93ba7`

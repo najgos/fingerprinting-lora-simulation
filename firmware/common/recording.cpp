@@ -21,6 +21,19 @@ uint32_t bytes_in_blocks(uint32_t blocks) {
     return blocks * BLOCK_BYTES - 4 * links;
 }
 
+// When a pair of blocks of the folder has been written very often, littlefs once takes two more, but only while more
+// than an eighth of the flash is free.
+uint32_t held_back(uint32_t free_blocks) {
+    return free_blocks > 32 ? 2 : 0;
+}
+
+// How many bytes can follow in a file with blocks of its own, when so many more are free. While the last block of a
+// file grows, its older version stays: that is the block that is not counted.
+uint32_t room_behind(uint32_t size, uint32_t free_blocks) {
+    if (free_blocks == 0) return 0;
+    return bytes_in_blocks(std::max<uint32_t>(file_blocks(size), 1) + free_blocks - 1) - size;
+}
+
 }  // namespace
 
 std::string signal_text(const Signal& signal) {
@@ -48,6 +61,23 @@ std::string next_name(const std::vector<FileInfo>& files, const std::string& sta
     char digits[12];
     std::snprintf(digits, sizeof digits, "%03lu", static_cast<unsigned long>(highest) + 1);
     return start + digits + ENDING;
+}
+
+Status room_of_new(Store& store, uint32_t head_bytes, uint32_t& bytes) {
+    // Two names come, the temporary one and that of the recording. In an arranged folder each of them divides at most
+    // one pair of blocks, which takes two more.
+    constexpr uint32_t FOLDER_BLOCKS = 4;
+    bytes = 0;
+    int32_t free = 0;
+    Status status = store.free_blocks(free);
+    if (status != Status::ok || free <= 0) return status;
+    status = store.arrange_folder();
+    if (status == Status::ok) status = store.free_blocks(free);
+    if (status != Status::ok) return status;
+    const uint32_t blocks = std::max<int32_t>(free, 0);
+    const uint32_t taken = held_back(blocks) + FOLDER_BLOCKS + std::max<uint32_t>(file_blocks(head_bytes), 1);
+    if (blocks > taken) bytes = room_behind(head_bytes, blocks - taken);
+    return Status::ok;
 }
 
 uint32_t file_blocks(uint32_t size) {
@@ -129,12 +159,5 @@ Status Recording::free_blocks(uint32_t& blocks) {
 }
 
 uint32_t Recording::room(uint32_t free_blocks) const {
-    // When a pair of blocks of the folder has been written very often, littlefs once takes two more, but only while more
-    // than an eighth of the flash is free.
-    if (free_blocks > 32) free_blocks -= 2;
-    if (!writer_ || free_blocks == 0) return 0;
-    // It has at least one block since it was opened. While the last block of a file grows, its older version stays: that
-    // is the block that is not counted.
-    const uint32_t blocks = std::max<uint32_t>(file_blocks(size_), 1) + free_blocks - 1;
-    return bytes_in_blocks(blocks) - size_;
+    return writer_ ? room_behind(size_, free_blocks - held_back(free_blocks)) : 0;
 }

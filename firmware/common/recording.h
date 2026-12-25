@@ -19,6 +19,10 @@ std::optional<uint32_t> number_of(const std::string& name, const std::string& st
 // Of a new recording: one above the highest number among the files. Empty when no number is left.
 std::string next_name(const std::vector<FileInfo>& files, const std::string& start);
 
+// How many bytes of rows are sure to fit into a new recording after a head of so many bytes. The folder may take blocks
+// for that now, or 0 is the result.
+Status room_of_new(Store& store, uint32_t head_bytes, uint32_t& bytes);
+
 uint32_t file_blocks(uint32_t size);  // of the flash, for a file of so many bytes
 
 // One recording at a time, a new one or an older one that goes on. While it is open no other file may be appended.

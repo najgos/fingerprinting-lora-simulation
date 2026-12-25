@@ -34,11 +34,7 @@ def at(cycle, part=0.5):
 
 
 def play(host, events, *options, plan="plan.csv", before=(), code=0):
-    """The lines shown as (time, text)."""
-    lines = "".join(f"{t} {what}\n" for t, what in sorted(events, key=lambda e: e[0]))
-    r = host.run("scan", plan, *map(str, options), options=before, data=lines.encode())
-    assert r.returncode == code, (r.stdout[-300:], r.stderr)
-    return [(int(t), what) for t, what in (line.split(" ", 1) for line in r.stdout.decode().splitlines())]
+    return host.play("scan", plan, *options, events=events, before=before, code=code)
 
 
 def texts(host, events, *options, **more):

@@ -15,7 +15,8 @@ struct Frame {
 
 void make_frame(const Frame& frame, uint8_t* bytes, uint8_t payload);  // `payload` bytes, at least FRAME_BYTES
 
-// False when these bytes are no frame of this site.
+// False when these bytes are no frame, or none of this site.
+bool read_frame(const uint8_t* bytes, uint32_t size, Frame& frame);
 bool read_frame(const uint8_t* bytes, uint32_t size, uint32_t site, Frame& frame);
 
 // When the frame of a station ends, counted from the beginning of the cycle. The ends are a quarter of a period apart.

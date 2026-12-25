@@ -2,7 +2,6 @@
 
 #include <algorithm>
 #include <cstdio>
-#include <cstdlib>
 #include <iostream>
 #include <optional>
 
@@ -13,15 +12,6 @@
 #include "text.h"
 
 namespace {
-
-std::string metres(int32_t millimetres) {
-    char text[16];
-    std::snprintf(text, sizeof text, "%s%d.%03d", millimetres < 0 ? "-" : "", std::abs(millimetres) / 1000,
-                  std::abs(millimetres) % 1000);
-    std::string shown = text;
-    while (shown.back() == '0' && shown[shown.size() - 2] != '.') shown.pop_back();
-    return shown;
-}
 
 const char* optimisation(const RadioSettings& radio) {
     return low_data_rate_optimisation(radio) ? "on" : "off";

@@ -74,6 +74,9 @@ public:
     // Blocks for new files, below 0 when a part of the reserve is used. A file takes a little more than its size.
     Status free_blocks(int32_t& blocks);
 
+    // The folder takes the blocks now that it would take one day because of what is in it.
+    Status arrange_folder() { return files_.arrange_folder(); }
+
     // Counts how often a file was replaced, renamed or removed. While it stays the same, files have only grown.
     uint32_t changes() const { return changes_; }
 
@@ -95,3 +98,6 @@ private:
     Writer* replacing_ = nullptr;  // the one that has the temporary file
     uint32_t changes_ = 0;
 };
+
+// The result is why the file cannot be opened, in words for the user, or empty.
+std::string open_to_read(Store& store, const std::string& name, std::unique_ptr<OpenFile>& file);
