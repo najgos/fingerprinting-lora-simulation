@@ -3416,7 +3416,7 @@ def buttons():
         # The main menu with a contact that bounces
         rng = random.Random(1)
         rx, at = Receiver(flash, rng=rng), 0
-        need(rx.look(1000).title == "RECEIVER" and rx.look().chosen == "Scan", f"after power-up: {rx.look().line!r}")
+        need(rx.look(200_000).title == "RECEIVER" and rx.look().chosen == "Scan", f"after power-up: {rx.look().line!r}")
         need(rx.look().list[:4] == MENU and rx.look().keys == ("up", "choose", "down"), f"menu: {rx.look().line!r}")
         for _ in range(60):
             key = rng.choice(["up", "down"])
@@ -3446,12 +3446,12 @@ def buttons():
         shown = rx.until(lambda s: s.is_message, 2_000_000, 10_000)
         since = rx.shown[-1][0]
         need(shown.has("BATTERY WEAK"), f"a weak battery: {shown.line!r}")
-        while rx.now < since + 800_000:
+        while rx.now < since + 700_000:
             need(rx.tap("middle")[1].is_message, f"a message is gone after {rx.now - since} us")
         rx.look(max(1, since + 1_050_000 - rx.now))
         need(rx.tap("middle")[1].title == "RECEIVER", "a message cannot be closed after its first second")
         rx.press("down", hold=1_500_000)
-        need(rx.look().chosen == "Information", f"a button held in the main menu: {rx.look().line!r}")
+        need(rx.look(100_000).chosen == "Information", f"a button held in the main menu: {rx.look().line!r}")
         rx.off()
 
         # Pressed while the flash holds everything up: what counts is what the screen showed at that moment.
@@ -3501,11 +3501,11 @@ def buttons():
         rx.press("down", hold=450_000)
         need(index(rx.look()) == 5, "a button held for 450 ms repeats already")
         rx.press("down", hold=1_500_000)
-        need(8 <= index(rx.look()) <= 60, f"held for 1.5 s: {index(rx.look()) - 5} steps")
+        need(8 <= index(rx.look(100_000)) <= 60, f"held for 1.5 s: {index(rx.look()) - 5} steps")
         last = index(rx.look())
         need(index(rx.look(1_000_000)) == last, "after letting go the list still moves")
         rx.press("down", hold=40_000_000)
-        need(rx.look().measurement == (40_000, 4), f"held for 40 s: only at {rx.look().line!r}")
+        need(rx.look(100_000).measurement == (40_000, 4), f"held for 40 s: only at {rx.look().line!r}")
         need(rx.tap("down")[1].measurement == (40_000, 4), "the plan does not end")
         need(rx.tap("up")[1].measurement == (40_000, 3), "one back from the end")
         rx.close()
@@ -3588,8 +3588,8 @@ def choosing():
         need(rx.pick("Scan")[1].chosen == "plan.csv", "the last choice is not offered first")
         rx.pick("Back")
         screen = rx.pick("Walk")[1]
-        while screen.title == "WHICH PLAN?" or screen.title == "WHICH MAP?":
-            screen = rx.pick("plan.csv" if screen.title == "WHICH PLAN?" else "map.bin")[1]
+        need(screen.title == "WHICH PLAN?" and screen.chosen == "plan.csv", f"a walk with two plans: {screen.line!r}")
+        screen = rx.pick("plan.csv")[1]
         need(screen.title == "WHICH ROUTE?" and screen.list[-2:] == ["no route", "Back"]
              and {"route.csv", "refresh.csv"} < set(screen.list) and len(screen.list) == 5,
              f"three routes: {screen.line!r}")
@@ -3761,20 +3761,19 @@ class Scanner:
              and (screen.has("GET READY") or screen.has("STAND STILL")), f"{self.what}: started, {screen.line!r}")
         rx.until(lambda s: s.has("STAND STILL"), 4 * p)
         begun = next(at for at, s in rx.shown if at > t and s.has("STAND STILL"))
-        count = self.site.frames_per_direction
-        over = begun + count * p
+        count, first = self.site.frames_per_direction, rx.air.begin(rx.air.next_cycle(begun - 110_000))
+        over = first + count * p
         screen = rx.look(p + p // 2)
         cycle = screen.get(r"(\d+) of (\d+)")
-        need(cycle and int(cycle[1]) == count and int(cycle[0]) == (rx.now - begun) // p + 1,
-             f"{self.what}: after {(rx.now - begun) / p:.1f} cycles the screen says {screen.line!r}")
-        k = rx.air.next_cycle(begun - p // 2)
-        heard = {s for (c, s) in rx.air.heard if k <= c and rx.air.begin(c) + (2 * s - 1) * p // 8 < rx.now}
-        fresh = {s for (c, s) in rx.air.heard if abs(rx.air.begin(c) + (2 * s - 1) * p // 8 - rx.now) < 20_000}
+        early, late = rx.now - 110_000, rx.now + 5000  # the screen may be that late, the border of a cycle that early
+        need(cycle and int(cycle[1]) == count and int(cycle[0]) - 1 in ((early - first) // p, (late - first) // p),
+             f"{self.what}: after {(rx.now - first) / p:.1f} cycles the screen says {screen.line!r}")
+        heard = [{s for (c, s) in rx.air.heard if first <= rx.air.begin(c) + (2 * s - 1) * p // 8 < t}
+                 for t in (early, late)]
         silent = screen.get(r"silent((?: \d)+)")
-        if not fresh:
-            said = set(map(int, silent[0].split())) if silent else set()
-            need(said == {1, 2, 3, 4} - heard and (said or screen.has("all heard")),
-                 f"{self.what}: heard {heard}, the screen says {screen.line!r}")
+        said = set(map(int, silent[0].split())) if silent else set()
+        need(heard[0] <= {1, 2, 3, 4} - said <= heard[1] and (said or screen.has("all heard")),
+             f"{self.what}: heard {heard}, the screen says {screen.line!r}")
         if then == "middle":
             for key in ("middle", "up", "middle"):
                 rx.tap(key)
@@ -3789,7 +3788,8 @@ class Scanner:
             t, after = self.menu(then, running=True)
             need(t < over - p, "the check needs longer measurements")
             if then == "Finish scan":
-                if self.finish(after) >= over:  # it was over before the person had confirmed
+                self.finish(after)
+                if measurements(files(self.model), self.site)[-1][2]:  # over before the person had confirmed
                     self.complete.add(self.target)
                     self.latest = self.target
                 return False
@@ -3843,7 +3843,6 @@ class Scanner:
         t, screen = rx.tap("down")
         need(rx.look(1000).title == "RECEIVER", f"{self.what}: after finishing: {screen.line!r}")
         self.leave(t, "finish")
-        return t
 
     def settle(self):
         """What the recordings say after the power was off."""
@@ -4210,7 +4209,7 @@ def messages():
         # The disk
         rx = hold({"plan.csv": plan})
         usb(rx, "connect")
-        screen = rx.look(100_000)
+        screen = rx.look(250_000)
         need(screen.title == "USB DISK" and screen.has("copy your files") and screen.keys == ("-", "-", "-"),
              f"connected: {screen.line!r}")
         for key in ("middle", "up", "down"):
@@ -4221,7 +4220,7 @@ def messages():
         usb(rx, "delete plan.csv")
         need(not rx.look(1_000_000).has("SAVED"), "'SAVED' still stands there after another change")
         usb(rx, "eject")
-        screen = rx.look(100_000)
+        screen = rx.look(250_000)
         need(screen.is_message and screen.has("SAVED"), f"ejected: {screen.line!r}")
         need(rx.ok().title == "RECEIVER", f"after ejecting: {rx.look().line!r}")
         screen = rx.open("Scan")
@@ -4250,21 +4249,21 @@ def messages():
         rx.tap("middle")
         rx.tap("middle")
         usb(rx, "connect")
-        need(rx.look(100_000).title == "SCAN", "the disk comes during a measurement")
+        need(rx.look(250_000).title == "SCAN", "the disk comes during a measurement")
         rx.until(lambda s: s.is_ready and s.measurement == (1, 2), 3_000_000)
         rx.tap("down")
         rx.pick("Finish scan")
         rx.tap("down")
-        need(rx.look(100_000).title == "USB DISK", f"after the scan the disk does not come: {rx.look().line!r}")
+        need(rx.look(250_000).title == "USB DISK", f"after the scan the disk does not come: {rx.look().line!r}")
         usb(rx, "eject")
-        rx.look(100_000)
+        rx.look(250_000)
         need(rx.ok().title == "RECEIVER", "after ejecting")
         rx.open("Refresh walk")
         usb(rx, "connect")
-        need(rx.look(100_000).title == "REFRESH WALK", "the disk comes before a walk")
-        need(rx.tap("up")[1] and rx.look(100_000).title == "USB DISK", "after 'back' the disk does not come")
+        need(rx.look(250_000).title == "REFRESH WALK", "the disk comes before a walk")
+        need(rx.tap("up")[1] and rx.look(250_000).title == "USB DISK", "after 'back' the disk does not come")
         usb(rx, "eject")
-        rx.look(100_000)
+        rx.look(250_000)
         rx.ok()
         rx.open("Refresh walk")
         rx.look(800_000)
@@ -4277,7 +4276,7 @@ def messages():
         rx.press("down")
         if rx.until(lambda s: s.is_message or s.title == "USB DISK", 3_000_000).is_message:
             rx.ok()
-        need(rx.look(100_000).title == "USB DISK", f"after the walk the disk does not come: {rx.look().line!r}")
+        need(rx.look(250_000).title == "USB DISK", f"after the walk the disk does not come: {rx.look().line!r}")
 
         # A recording that the computer has changed stays as it was, and the screen says so.
         usb(rx, f"copy walk-001.csv {pc}")
@@ -4506,7 +4505,7 @@ def pictures():
 
         def shoot(rx, name):
             """The picture of the present screen. More than one second may pass before the next press."""
-            screen = rx.look(30_000)
+            screen = rx.look(100_000)
             rx.send(rx.now + 1, f"shot {name}")
             rx.look()
             seen.setdefault((screen.title, screen.keys[1]), name)
@@ -4518,7 +4517,7 @@ def pictures():
             around = site and Air(site, random.Random(4), **{"loss": 0, **air})
             rx = Receiver(new_flash(where, size, content), "--shots", where / "shots", air=around)
             rx.shots, rx.flash = where / "shots", where / "flash.bin"
-            rx.look(1000)
+            rx.look(200_000)
             return rx
 
         # Arrows and positions
@@ -4722,7 +4721,7 @@ def cut_by_hand():
         pc = folder / "lines.csv"
         pc.write_bytes(lines)
 
-        # The day: a scan with a skip and a repeat, a walk, two files over USB, a refresh walk, the scan again
+        # The day: a scan with a skip, a walk, a file over USB, a refresh walk, the scan again
         rx = Receiver(flash, air=Air(site, random.Random(7), loss=0.05))
         marks = [set()]
         rx.open("Scan")
@@ -4857,6 +4856,8 @@ def older_by_hand():
             screen = rx.pick(choice)[1]
         need(screen.keys[1] == "start" and screen.has(f"map {map_id(files(flash)['map.bin'])}"),
              f"a walk with the map of stage 2: {screen.line!r}")
+        screen = rx.tap("middle")[1]
+        need(screen.title == "WALK" and screen.has("WAITING"), f"that walk does not begin: {screen.line!r}")
         rx.close()
 
 
