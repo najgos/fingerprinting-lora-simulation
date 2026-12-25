@@ -4,17 +4,17 @@ Program folder: repository root
 Branch: claude/eager-rubin-72mxgf
 Push: yes
 Conversation language: Polish
-Phase: loop
+Phase: closing stage 1
 Stage: 1 / 5, contract 6 approved by the user on 2026-12-24
 Iteration: 5 / 12
 No progress: 0 / 2
 Passing: all of E0; E1.K1 to E1.K8
-Running: none
+Running: builder, old data of stage 1
 Lock: cse_01YBX8EeGLkXehdB18gRbnXh, since 2026-12-24 21:54
 Waiting for: none
 
 ## Now
-Iteration 5 done, verdict OK, all tasks done. Next: closing stage 1.
+Iteration 5 done, verdict OK, all tasks done. Closing stage 1: point 1, a builder makes old-data/stage-1.
 - The user has no devices yet: trials on a board are postponed, not a condition for going on (NOTES.md).
 - No branch but this one may be pushed. Agents are agreed to by the user. Slow commands: run independent ones at the same time.
 - `pio run` cannot work in the container (api.registry.platformio.org is blocked by the user's decision); do not get round that. The storage of GitHub's artifacts is not reachable either.
