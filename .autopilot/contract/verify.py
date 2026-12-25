@@ -3160,8 +3160,8 @@ def older_flashes():
 
 
 # --- stage 3 --------------------------------------------------------------------------------------------------------
-# A person holds the receiver: looks at the screen, decides, and presses a button. The recordings are compared with those
-# of `fwhost scan` and `fwhost walk`, which the stages 1 and 2 have judged, with the same frames at the same times.
+# A person holds the receiver: looks at the screen, decides, and presses a button. The recordings are compared with
+# those of `fwhost scan` and `fwhost walk`, which the stages 1 and 2 have judged, with the same frames at the same times.
 
 MENU = ["Scan", "Refresh walk", "Walk", "Information"]
 UNPRESSED = 10 ** 15
