@@ -34,5 +34,6 @@ Iteration 4 is done (review OK). Closing: old-data/stage-3, the last repairs and
 - [x] power cuts over a whole day and old flashes (E3.K7, K8)
 - [x] small repairs from the notes of the reviews 1 to 3 of this stage
 - [x] cleanup
+- [x] closing: old data, full check (31 of 31)
 
 ## What failed
