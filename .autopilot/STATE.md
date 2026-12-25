@@ -10,7 +10,7 @@ Iteration: 4 / 12
 No progress: 0 / 2
 Passing: all of E0; all of E1; all of E2
 Running: none
-Lock: none
+Lock: cse_01YBX8EeGLkXehdB18gRbnXh, since 2026-12-25 18:19
 Waiting for: approve the conditions of stage 3 (contract 8)
 
 ## Now
