@@ -3,13 +3,13 @@
 #include <algorithm>
 #include <cstdio>
 #include <deque>
-#include <fstream>
 #include <iostream>
 #include <optional>
 #include <random>
 #include <sstream>
 
 #include "device_clock.h"
+#include "local_file.h"
 #include "site_commands.h"
 #include "station.h"
 #include "text.h"
@@ -81,27 +81,6 @@ bool read_event(const std::string& line, Event& event) {
     }
     return (event.word == "foreign" || event.word == "damaged") && read_bytes(value, event.bytes);
 }
-
-// A file on the computer.
-class LocalFile : public OpenFile {
-public:
-    explicit LocalFile(const std::string& path) : file_(path, std::ios::binary) {}
-    bool is_open() const { return file_.is_open(); }
-    int32_t read(void* data, uint32_t size) override {
-        file_.read(static_cast<char*>(data), size);
-        return file_.bad() ? -1 : static_cast<int32_t>(file_.gcount());
-    }
-    Status seek(uint32_t position) override {
-        file_.clear();
-        return file_.seekg(position) ? Status::ok : Status::failed;
-    }
-    Status write(const void*, uint32_t) override { return Status::failed; }
-    Status sync() override { return Status::failed; }
-    Status leave_folder() override { return Status::failed; }
-
-private:
-    std::ifstream file_;
-};
 
 struct OnAir {
     int station;  // from 0

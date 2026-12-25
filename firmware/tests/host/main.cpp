@@ -13,6 +13,7 @@
 #include <vector>
 
 #include "littlefs_files.h"
+#include "position_command.h"
 #include "scan_player.h"
 #include "serial_files.h"
 #include "session_player.h"
@@ -242,13 +243,15 @@ int main(int count, char** values) {
         args.erase(args.begin(), args.begin() + used);
     }
     if (args.size() >= 2 && args[0] == "stations") return play_stations(args[1], {args.begin() + 2, args.end()});
+    if (args.size() >= 2 && args[0] == "position") return show_positions(args[1], {args.begin() + 2, args.end()});
     if (!is_complete(args)) {
         return refuse("usage: fwhost [--cut N] [--count] format FLASH SIZE | list FLASH | (put|get|append) FLASH NAME"
                       " | disk-export FLASH IMAGE | disk-import FLASH IMAGE (--eject|--unplug)"
                       " | (disk-session|serial|station) FLASH | plan FLASH NAME [NODE...]"
                       " | map FLASH NAME [--plan NAME] [--memory BYTES] | route FLASH NAME --site ID"
                       " | scan FLASH NAME [--ppm P] [--erase MS] [--program MS]"
-                      " | stations PLAN [--seed N] [--ppm A,B,C,D] [--battery MV]");
+                      " | stations PLAN [--seed N] [--ppm A,B,C,D] [--battery MV]"
+                      " | position MAPFILE [--seed N] [--numbers FILE] [--particles FILE] [--dump FILE]");
     }
 
     SimulatedFlash flash(args[1], cut_at);

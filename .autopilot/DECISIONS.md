@@ -81,6 +81,15 @@ Commands (Linux; run in the repository root):
 - `fwhost scan` has the test event `break`: from then on the flash fails and the program goes on. `finish` then shows `failed` before `closed`.
 - `Route::place(n)` gives the coordinates exactly as in the file, for the `point` rows; about 25 kB for 999 checkpoints.
 
+## Live position (`firmware/common/`: `live_position`, `random_numbers`)
+- `RandomGenerator random(seed); LivePosition live(map, random);`, made anew for each walk (`position --seed S` does the same). `live.update(MeanRssi)` takes 4 `std::optional<float>` and returns `Position{is_known, x, y, heard}`: one blocking call without clock, radio or flash. `heard` counts only stations the map knows.
+- Particles and `count` lie in `map.rest`, so only one `LivePosition` can exist at a time; map and generator must outlive it. No other allocation, no recursion.
+- The constructor calculates too (step 0, about 0.05 to 0.1 s with 10,000 particles, estimated), so it belongs in the task of the calculation. Neither it nor `update` can be interrupted, and both work in `map.rest`: a new walk or loading a map waits until a running one has returned.
+- Left to the walk: no position before a station was heard, and limiting to the area again after rounding for the row.
+- Generator: xoshiro128++ seeded by splitmix64, written here from the published algorithm (public domain); normal numbers by Box-Muller, in pairs.
+- Single precision only: the build on the computer stops if `float` turns into `double` in these files.
+- Time of one update with 10,000 particles, an estimate from the emulator, not measured on a chip: 0.35 to 0.7 s of the 1.8 s allowed for 2 s; the 2000 particles the program writes need a fifth. 10,000 particles with F = 1 at 207 ms would not fit, though the format allows it.
+
 ## Old data
 `firmware/tests/old-data/stage-N/` holds a flash of each stage, made at its end with `PYTHONPATH=. .venv/bin/python firmware/tests/make_old_data.py stage-N`; `test_old_data.py` opens every set with the present program. Offset and size of the partition `files` must never change, or the user's files are lost (tested). The contents of stage-0 are made up: no valid map or plan. stage-1 was written by the desktop program and `fwhost scan`: two sites, a repeat, skips, a measurement broken off; no walk recording yet. `fwhost get-internal` reads names with a dot, for tests only.
 

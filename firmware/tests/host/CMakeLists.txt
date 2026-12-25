@@ -23,6 +23,7 @@ target_include_directories(fatfs SYSTEM PUBLIC ${FATFS}/src ${FATFS}/diskio esp-
 
 add_executable(fwhost
     main.cpp
+    position_command.cpp
     scan_player.cpp
     session_player.cpp
     simulated_flash.cpp
@@ -34,10 +35,12 @@ add_executable(fwhost
     ${FIRMWARE}/common/fat_volume.cpp
     ${FIRMWARE}/common/frame.cpp
     ${FIRMWARE}/common/littlefs_files.cpp
+    ${FIRMWARE}/common/live_position.cpp
     ${FIRMWARE}/common/map.cpp
     ${FIRMWARE}/common/measurements.cpp
     ${FIRMWARE}/common/plan.cpp
     ${FIRMWARE}/common/radio_settings.cpp
+    ${FIRMWARE}/common/random_numbers.cpp
     ${FIRMWARE}/common/recording.cpp
     ${FIRMWARE}/common/route.cpp
     ${FIRMWARE}/common/scan.cpp
@@ -51,6 +54,9 @@ add_executable(fwhost
     ${FIRMWARE}/common/usb_events.cpp)
 target_include_directories(fwhost PRIVATE ${FIRMWARE}/common)
 target_compile_options(fwhost PRIVATE -Wall -Wextra)
+# The chip has no hardware for double.
+set_source_files_properties(${FIRMWARE}/common/live_position.cpp ${FIRMWARE}/common/random_numbers.cpp
+    PROPERTIES COMPILE_OPTIONS -Werror=double-promotion)
 target_link_libraries(fwhost PRIVATE littlefs fatfs)
 
 # Random use of the store, see test_histories.py.
