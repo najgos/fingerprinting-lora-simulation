@@ -6,15 +6,15 @@ Push: yes
 Conversation language: Polish
 Phase: stage loop
 Stage: 4 / 5, contract 9 approved by the user on 2026-12-26
-Iteration: 0 / 12
+Iteration: 1 / 12
 No progress: 0 / 2
 Passing: all of E0; all of E1; all of E2; all of E3
-Running: none
+Running: builder, iteration 1, the radio driver and the whole station
 Lock: cse_01YBX8EeGLkXehdB18gRbnXh, since 2026-12-25 23:51
-Waiting for: approval of contract 9 (stage 4), see QUESTIONS.md
+Waiting for: none
 
 ## Now
-Contract 9 is approved. The first task starts.
+Iteration 1: the radio driver with the played SX1262, and the whole station (E4.K2, its part of K1 and K5).
 - The user has asked for a clearer way in the picture of a walk and agreed to: way yellow, other checkpoints white, next one larger with its number. It is built and tested (WIP commit), but no reviewer has seen it: it belongs to iteration 1 of stage 4.
 - At the end of the stage show the user the pictures of all screens made by the finished code.
 - The look for the builder of the pictures: scratchpad sketch/receiver-screens-draft-3.png.
