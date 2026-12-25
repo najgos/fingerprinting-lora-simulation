@@ -59,3 +59,13 @@ add_executable(store_histories
 target_include_directories(store_histories PRIVATE ${FIRMWARE}/common)
 target_compile_options(store_histories PRIVATE -Wall -Wextra)
 target_link_libraries(store_histories PRIVATE littlefs fatfs)
+
+# The start of the flash as on the board, see test_store.py.
+add_executable(flash_start
+    flash_start.cpp
+    simulated_flash.cpp
+    ${FIRMWARE}/common/board/flash_files.cpp
+    ${FIRMWARE}/common/littlefs_files.cpp)
+target_include_directories(flash_start PRIVATE ${FIRMWARE}/common esp-idf)
+target_compile_options(flash_start PRIVATE -Wall -Wextra)
+target_link_libraries(flash_start PRIVATE littlefs)

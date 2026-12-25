@@ -17,27 +17,18 @@
 - stage 0, iteration 9 | 400 recordings of equal size moved into a folder take 4.5 s here (find_unknown_recording opens flash files again for each); unlikely in practice
 - stage 0, iteration 9 | usb_disk_trial.cpp prints "NOT SAVED" also when the disk could not be made, where nothing was to be saved: for the text on the screen in stage 3
 - stage 0, contract | technical repair of E0.K7: the image is judged from the log of the run, because the storage of the artifacts cannot be reached here. Three check reviews; the repair of the last finding (the describing step is compared word for word) was accepted by the user without a fourth. Report at the end of the stage.
-- stage 0, closing | test_old_data.py compares the size of the partition `files`, not its offset; moving it would lose the user's files too
 - stage 0, stage review | for stage 2: the disk image keeps 7.27 of 8.39 MB of PSRAM; largest map with particles 820 kB and a screen buffer of 115 kB leave about 0.15 MB; the image is unused during a walk
-- stage 0, stage review | firmware/README.md: an example for serial `delete` and which file to `put`; what to do when neither disk nor port appears; keep usb-disk.bin or expect to need a new image
 - stage 0, stage review | verify.py: E0.K4 (29 s) and E0.K6 (15 s) are not marked slow
-- stage 0, stage review | test_old_data.py: one assertion on the offset 0x150000 of `files`
 - contract 6 | tell the user at the end of stage 1: a recording saved again on the computer by an editor (CR LF, byte order mark) is no recording for the receiver
 - contract 6 | the reference program of the reviewer (scratchpad check6/ref3, C++) passes E1.K1 to K7; it is gone with the container, never copy it into the project
-- stage 1, review 1 | plan.cpp: a Tx power outside -9 to 22 dBm (which `field new` allows) and an area above 2000 km are refused with "line 9 of the plan is wrong": a text of its own, or the user copies the same file again and again
-- stage 1, review 1 | plan.h: `read_node` "fails when the file is another one now" promises too much, also in DECISIONS.md: a plan with lines of the same length is not noticed
 - stage 1, review 1 | a plan line above 400 characters is reported as "cut off"; `#name, example ` and `003,...` are accepted (harmless)
-- stage 1, iteration 2 | hand-made plans with less than about 2 ms between the frames of two stations (e.g. 172 ms at SF7) are accepted, but the stations cannot hear their neighbours then; the plan could be refused. The program's plans are far from that
 - stage 1, iteration 2 | two stations with the same number are not noticed: for the instructions of stage 5 (the LED blinks the number)
 - stage 1, review 2 | for stage 4: at 207 ms a station pulled forward by more than 186 us skips its turn: noise of +-50 us in the measured times costs 0.25 % of the turns, +-100 us 4.8 %, +-200 us 15 % (412 ms: 0, 0.24, 4.8 %; 4122 ms: none). The time of a frame must be good to about 50 us, or the station smooths what it follows
-- stage 1, review 2 | test_stations.py does not notice a broken duty cycle limit (EARLIER_PER_MILLION = 1100 passes): add a test that pulls a station forward by 0.5 to 2 thousandths of the period with `foreign` frames
 - stage 1, iteration 3 | only on the board: how long reading 6 MB of recordings at power-up takes; it is done in pieces, so progress can be shown (stages 3 and 4)
 - stage 1, iteration 2 | run Firmware of 269d09929 failed only in download-artifact, 0.3 s after the upload ("Artifact not found for name: firmware-images"); tests and build were fine and the next run passed: a hiccup of GitHub. If it comes back, run the failed job again; a pause between the two steps would need a change of E0.K7
 - stage 1, review 3 | scan.cpp `skip`, `start`, `skip_node`: pressed while the end row is being stored (50 to 110 ms) they hit the next measurement, although the old one is still on the screen; stage 3: the command carries the measurement the person saw
-- stage 1, review 3 | scan_files.cpp `next_name`: with a file scan-999999999.csv every new recording gets the same name, and the scan of a third site overwrites that of the second: refuse an existing name
-- stage 1, review 3 | `fits` does not count the room for skip marks (40,000 nodes: 10330 became 10295 after the first skip)
-- stage 1, review 3 | marks of sites no longer used stay in the flash, up to 20 kB each, invisible to the user
-- stage 1, review 3 | scan.cpp `write`: after a failed commit `size_` counts the lost bytes, so `check_room` can be one block off
-- stage 1, review 4 | board/flash_files.cpp `start()`: when reading the flash itself fails it answers `unreadable`, and the trial then advises `format`, which deletes everything; answer `failed` when `has_failed_` is set
-- stage 1, review 4 | test_scan.py `play_case`: `except AssertionError` also hides a crash of `fwhost scan`; catch only the `put`
+- stage 1, review 3 | marks of sites no longer used stay in the flash, up to 20 kB each, invisible to the user; since iteration 5 every scanned site has such a file (stage 3)
 - stage 1, review 4 | the damage by a rename could be reported in littlefs issue 1227; that is for the user to decide
+- stage 1, iteration 5 | `fits` can still be about 2 blocks (6 to 10 measurements) too high on an almost full 256 kB flash with many small files and several skips: 6 of about 3,800 random cases aimed at it
+- stage 1, review 5 | scan.cpp `drop_writer`: that `size_` is right after a failed commit has no test; the fake flash cannot make a commit fail while the program goes on
+- stage 1, review 5 | absurd plans (5000 km wide, 1e200, a gap of 2e9 ms) are refused with a misleading reason; accepted

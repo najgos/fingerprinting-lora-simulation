@@ -19,7 +19,6 @@ class MeasurementSet {
 public:
     explicit MeasurementSet(uint32_t nodes) : nodes_(nodes), bits_((nodes + 1) / 2) {}
 
-    uint32_t nodes() const { return nodes_; }
     bool can_have(Measurement m) const;  // whether the site has this node and direction
     bool has(Measurement m) const { return (bits_[(m.node - 1) / 2] & bit(m)) != 0; }
     void add(Measurement m) { bits_[(m.node - 1) / 2] |= bit(m); }
@@ -38,7 +37,10 @@ private:
 };
 
 // The marks of a site lie in an internal file, whose name holds the site id.
-Status read_marks(Store& store, uint32_t site, MeasurementSet& skipped);  // without a file there are none
+// `stored`: whether there is a good file. Without one nothing is marked.
+Status read_marks(Store& store, uint32_t site, MeasurementSet& skipped, bool& stored);
 Status write_marks(Store& store, uint32_t site, const MeasurementSet& skipped);  // all of them, at once or not at all
 Status remove_marks(Store& store, uint32_t site);
-uint32_t marks_bytes(const MeasurementSet& skipped);  // the size of the file
+
+// The size of the file. It is never small: small ones lie in the folder, which would grow while they are replaced.
+uint32_t marks_bytes(const MeasurementSet& skipped);

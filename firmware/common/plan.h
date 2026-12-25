@@ -13,6 +13,10 @@ struct Point {
     int32_t x, y;  // mm
 };
 
+// From the end of a frame to the beginning of the next one: the next station must be able to hear the frame to its end
+// before it gets ready to send. In the plans of the program it is 31 ms or more.
+constexpr uint32_t LEAST_PAUSE_US = 2500;
+
 struct Plan {
     uint32_t site;
     std::string name;
@@ -31,5 +35,6 @@ struct Plan {
 std::string read_plan(OpenFile& file, Plan& plan);
 
 // Fetches a node, 1 to `plan.nodes`, from the file of the plan: at most 64 lines are gone through. Fails when the file
-// cannot be read or is another one now.
+// cannot be read, or when the node is not where it was. This does not find every change: after another plan has taken
+// the place of the file, call `read_plan` again.
 Status read_node(OpenFile& file, const Plan& plan, uint32_t number, Point& node);

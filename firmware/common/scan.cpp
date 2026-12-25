@@ -134,9 +134,9 @@ void Scan::read_on() {
     if (status == Status::ok) {
         next_name_ = reader_->next_name();
         name_ = reader_->last().name;
-        size_ = reader_->last().size;
+        size_ = committed_size_ = reader_->last().size;
         // Marks left from an earlier scan do not count in a new one, `create_recording` removes them.
-        if (!name_.empty()) status = read_marks(store_, plan_.site, skipped_);
+        if (!name_.empty()) status = read_marks(store_, plan_.site, skipped_, marks_stored_);
     }
     if (status != Status::ok) {
         state_ = State::closed;
@@ -187,11 +187,17 @@ Status Scan::set_marks(uint8_t first, uint8_t last, bool skipped) {
         else changed.remove(m);
     }
     if (changed == skipped_) return Status::ok;
+    const Status status = store_marks(changed);
+    if (status == Status::ok) skipped_ = std::move(changed);
+    return status;
+}
+
+Status Scan::store_marks(const MeasurementSet& marks) {
     uint32_t free = 0;
     Status status = free_blocks(free);
-    if (status == Status::ok && file_blocks(marks_bytes(changed)) > free) status = Status::no_space;
-    if (status == Status::ok) status = write_marks(store_, plan_.site, changed);
-    if (status == Status::ok) skipped_ = std::move(changed);
+    if (status == Status::ok && file_blocks(marks_bytes(marks)) > free) status = Status::no_space;
+    if (status == Status::ok) status = write_marks(store_, plan_.site, marks);
+    marks_stored_ = marks_stored_ || status == Status::ok;
     return status;
 }
 
@@ -235,9 +241,11 @@ Status Scan::break_off() {
 // In this order: a power cut in between leaves no recording, and the next power-up does it all again. The file appears
 // only with its whole head.
 Status Scan::create_recording() {
+    if (next_name_.empty()) return Status::bad_name;
     Status status = remove_marks(store_, plan_.site);
     if (status != Status::ok) return status;
     skipped_.clear();
+    marks_stored_ = false;
     const std::string head = scan_head(plan_.site);
     std::unique_ptr<Writer> writer;
     status = store_.replace(next_name_, writer);
@@ -245,7 +253,7 @@ Status Scan::create_recording() {
     if (status == Status::ok) status = writer->commit();
     if (status != Status::ok) return status;
     name_ = next_name_;
-    size_ = head.size();
+    size_ = committed_size_ = head.size();
     needs_line_end_ = false;
     return Status::ok;
 }
@@ -256,6 +264,9 @@ Status Scan::open_recording() {
         const Status status = create_recording();
         if (status != Status::ok) return status;
     }
+    // The marks take their room now, also when there are none. Otherwise fewer measurements would fit after the first
+    // skip than the person was told. Without room for them measuring is still possible, but `skip` has none either.
+    if (!marks_stored_) store_marks(skipped_);
     uint32_t free = 0;
     Status status = free_blocks(free);
     if (status == Status::ok && free == 0) status = Status::no_space;
@@ -268,22 +279,28 @@ Status Scan::open_recording() {
 Status Scan::write(const std::string& text) {
     const std::string lines = (needs_line_end_ ? "\n" : "") + text;
     const Status status = writer_->write(lines.data(), lines.size());
-    needs_line_end_ = status != Status::ok;
-    uncommitted_ = status == Status::ok;
-    if (status == Status::ok) size_ += lines.size();
-    else writer_.reset();  // a new one has to try
-    return status;
+    if (status != Status::ok) {
+        drop_writer();
+        return status;
+    }
+    size_ += lines.size();
+    needs_line_end_ = false;
+    return Status::ok;
 }
 
 Status Scan::commit() {
-    if (!uncommitted_) return Status::ok;
-    uncommitted_ = false;
+    if (size_ == committed_size_) return Status::ok;
     const Status status = writer_->commit();
-    if (status != Status::ok) {
-        writer_.reset();
-        needs_line_end_ = true;
-    }
+    if (status == Status::ok) committed_size_ = size_;
+    else drop_writer();
     return status;
+}
+
+// After an error only a new one can go on. What was not committed is lost.
+void Scan::drop_writer() {
+    writer_.reset();
+    size_ = committed_size_;
+    needs_line_end_ = true;
 }
 
 Status Scan::write_rows() {

@@ -77,7 +77,7 @@ lfs_config littlefs_config(Flash& flash, uint32_t lookahead_bytes) {
     // The values of the Arduino core 3.3.13 for the ESP32-S3, with which the first flashes were written.
     config.read_size = 128;
     config.prog_size = 128;
-    config.cache_size = 512;  // the largest file without a block of its own, too
+    config.cache_size = SMALL_FILE_BYTES;  // littlefs takes it for the largest file in the folder
     config.lookahead_size = lookahead_bytes;
     config.block_cycles = 512;
     config.compact_thresh = BLOCK_BYTES / 2;  // for `arrange_folder`

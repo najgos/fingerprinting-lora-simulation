@@ -13,6 +13,8 @@ enum class Status { ok, not_found, no_space, bad_name, damaged_disk, interrupted
 
 enum class OpenMode { read, append, create };  // append creates a missing file, create empties an existing one
 
+constexpr uint32_t SMALL_FILE_BYTES = 512;  // up to this size a file has no block of its own, it lies in the folder
+
 struct FileInfo {
     std::string name;
     uint32_t size;

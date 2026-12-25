@@ -4,6 +4,7 @@ The world is made up here. Times are in periods of the plan, unless they are cal
 """
 import collections
 import concurrent.futures
+import itertools
 import random
 import subprocess
 
@@ -105,6 +106,23 @@ def test_a_station_alone(site):
         assert all(u - t == c * s.period for u, _, c in frames)
         assert 260 < len(frames) < 335  # one turn in 4 is left out, 300 are expected
     assert 1 <= min(begins) < 1.3 and 1.7 < max(begins) <= 2
+
+
+def test_a_station_pulled_forward_does_not_send_too_often(site):
+    """One frame of station 1, a little ahead, comes just before a turn of station 2. The turn may come earlier by up to
+    1/1000 of the period, the tolerance of the duty cycle. After that it is left out."""
+    s = site(4122)
+    for seed in range(5):
+        on, end = (0, "on 2"), (30, "end")
+        before, turn = next(pair for pair in itertools.pairwise(s.play([on, end], "--seed", seed))
+                            if pair[1][2] - pair[0][2] == 1 and pair[0][2] > 5)
+        for pull in (0.0005, 0.0008, 0.00095, 0.00105, 0.0015, 0.002):  # periods
+            place = turn[0] / s.period - pull  # station 1 ends its frame 1/4 of a period earlier
+            frames = s.play([on, (place - 1 / 4, f"foreign {frame(turn[2], station=1)}"), end], "--seed", seed)
+            assert before in frames and s.shortest_gap(frames) >= 0.999
+            sent = [t for t, _, counter in frames if counter == turn[2]]
+            assert [round(t / s.period - place, 5) for t in sent] == ([0] if pull < 0.0009 else [])
+            assert {round((t / s.period - place) % 1, 4) % 1 for t, *_ in frames if t > turn[0]} == {0}
 
 
 def test_the_frame_of_station_1_can_begin_before_its_cycle(site):

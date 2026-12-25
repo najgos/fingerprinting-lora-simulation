@@ -1,6 +1,8 @@
 """The files of a device in its flash: replacing, appending, names, a full flash and power cuts."""
+import pathlib
 import random
 import re
+import subprocess
 
 import pytest
 from conftest import fill
@@ -196,3 +198,34 @@ def test_many_power_cuts_in_a_row(host):
         cuts += r.returncode == 3
         assert host.files().get("scan-001.csv", b"") == rows and host.files().get("map.bin") == map_bin
     assert cuts > 100 and len(rows) > 5000
+
+
+# --- the board is switched on ----------------------------------------------------------------------------------------
+
+def test_how_a_board_starts(host, fwhost):
+    """It never formats what could be recordings. `unreadable` leads to the advice to format: not when only the reading
+    has failed, the files may be good then."""
+    def start(good=1_000_000):
+        r = subprocess.run([pathlib.Path(fwhost).with_name("flash_start"), host.flash, str(good)], capture_output=True,
+                           text=True, timeout=60)
+        assert r.returncode == 0, r
+        answer, changes = r.stdout.split()
+        return answer, int(changes)
+
+    host.ok("put", "scan-001.csv", data=b"x" * 5000)
+    files = host.flash.read_bytes()
+    answers = [start(good) for good in range(50)]
+    assert answers[-1] == ("ok", 0)
+    failures = answers.index(("ok", 0))
+    assert failures > 3 and set(answers[:failures]) == {("failed", 0)}
+
+    for content in (b"\xff" * len(files), random.Random(1).randbytes(len(files))):  # a new board, another program
+        host.flash.write_bytes(content)
+        answer, changes = start()
+        assert answer == "formatted" and changes > 0
+        assert start(0) == ("failed", 0) and start(20)[0] == "failed"
+
+    word = files.index(b"littlefs") + 8
+    host.flash.write_bytes(files[:word] + b"\0" * (2 * BLOCK - word) + files[2 * BLOCK:])
+    assert start() == ("unreadable", 0)
+    assert start(0) == start(1) == ("failed", 0)

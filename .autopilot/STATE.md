@@ -9,12 +9,12 @@ Stage: 1 / 5, contract 6 approved by the user on 2026-12-24
 Iteration: 5 / 12
 No progress: 0 / 2
 Passing: all of E0; E1.K1 to E1.K8
-Running: builder, iteration 5
+Running: none
 Lock: cse_01YBX8EeGLkXehdB18gRbnXh, since 2026-12-24 21:54
 Waiting for: none
 
 ## Now
-Iteration 5: cleanup, builder at work.
+Iteration 5 done, verdict OK, all tasks done. Next: closing stage 1.
 - The user has no devices yet: trials on a board are postponed, not a condition for going on (NOTES.md).
 - No branch but this one may be pushed. Agents are agreed to by the user. Slow commands: run independent ones at the same time.
 - `pio run` cannot work in the container (api.registry.platformio.org is blocked by the user's decision); do not get round that. The storage of GitHub's artifacts is not reachable either.
@@ -26,6 +26,6 @@ Iteration 5: cleanup, builder at work.
 - [x] BLOCKING: replacing or renaming a file (also creating a recording) can silently overwrite another file: while littlefs moves `.new` to another directory pair it hides the file after it, and its blocks count as free (review 3, scripts in scratchpad s1r3: damage.py, damage7.py, real1.py, ren.cpp)
 - [x] BLOCKING: `fits K` promises too much with a few small files, when the folder grows during the scan (s1r3: repro.py, full2.py)
 - [x] BLOCKING: `fits` is 0 with one free block beyond the reserve, though 8 measurements follow (s1r3: misc.py)
-- [ ] cleanup
+- [x] cleanup
 
 ## What failed

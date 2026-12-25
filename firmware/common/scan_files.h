@@ -20,7 +20,7 @@ public:
 
     // The rest is known when all is read.
     const FileInfo& last() const { return last_; }  // of the recordings of the site; without a name when there is none
-    std::string next_name() const;                  // of a new recording
+    std::string next_name() const;                  // of a new recording; empty when no number is left
     const std::optional<Measurement>& interrupted() const { return last_start_; }  // the last one, if it did not end
 
 private:

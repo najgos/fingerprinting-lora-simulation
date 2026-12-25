@@ -44,7 +44,7 @@ Commands (Linux; run in the repository root):
 ## Board layer (`firmware/common/board/`)
 - Own `tud_msc_*` callbacks; the core's `USBMSC` must not be used beside them. Bus events come from the TinyUSB hook and a listening class driver, `firmware/common/usb_events.*` holds the hardware-free part.
 - A program formats the partition `files` by itself only when no mark of littlefs is there, otherwise only at the user's word.
-- The serial port cannot start the boot loader, so flashing always needs the button BOOT. No update slots; all programs keep `partitions.csv` (app 1.25 MB, files 7,012,352 bytes). The app of the trial has 442 kB.
+- The serial port cannot start the boot loader, so flashing always needs the button BOOT. No update slots; all programs keep `partitions.csv` (app 1.25 MB, files 7,012,352 bytes). The app of the trial has about 430 kB.
 - Measured in Espressif's emulator: 3.6 kB of stack for an import with names of 240 characters. About 1 MB of PSRAM is left beside the disk image.
 
 ## File store (`firmware/common/store.*`, `file_system.h`)
@@ -57,7 +57,7 @@ Commands (Linux; run in the repository root):
 - Our own littlefs 2.11.3 (BSD-3-Clause, commit 6cb4e865) in `firmware/common/littlefs`, with one change: the search for free blocks counts every stored name as used, whatever move is pending. Without it a rename between two pairs of folder blocks can overwrite the file after the old name (upstream issue 1227 knows only the hiding, not the damage). Rejected: repairing the hiding as pull requests 1232 and 1233 do, which leaves a second gap; `lfs_fs_gc` before the rename, which only makes the damage rarer.
 
 ## Shared code for plan and radio (`firmware/common/`)
-- `read_plan(OpenFile&, Plan&)` returns the reason of a refusal, or an empty text; it takes any open file. `Plan` keeps the number of nodes and the file position of every 64th node (2.5 kB for 40,000); `read_node` goes through at most 64 lines and fails when the file no longer matches.
+- `read_plan(OpenFile&, Plan&)` returns the reason of a refusal, or an empty text; it takes any open file. `Plan` keeps the number of nodes and the file position of every 64th node (2.5 kB for 40,000); `read_node` goes through at most 64 lines and fails when the file no longer matches. It does not notice every changed plan: one with lines of the same length passes. A plan needs at least 2.5 ms between two frames (`LEAST_PAUSE_US`), or a station cannot hear its neighbours; the program's plans have 31 ms or more.
 - Coordinates are whole mm in 32 bits: more than 2,000 km is refused. Also refused: a node outside the area, more than 3 decimals, no node at all. `12` for `12.0` is accepted.
 - `read_station_files(Store&, StationFiles&)` for the stations. `frame_end_us(station, period_ms)` and `time_on_air_us` give exact whole microseconds.
 - `LineReader` and `split` in `text.h` are for recordings and skip marks too: they give the start of every line and whether it has its line end. A line above 400 characters is shortened and counts as not whole.
@@ -67,11 +67,11 @@ Commands (Linux; run in the repository root):
 - `CycleClock` numbers the cycles by itself without gaps, also over a jump of the counter, by the document's rules for walks. It lives outside `Scan`, so the time of the cycles survives between activities. For stage 2: cycle 0 is `next(now)` once `has_heard()` is true.
 - `Scan`: the caller first passes on everything that has happened, then calls `run(now)` when `wake_at()` has come. Flash work happens inside these calls, so it belongs in the storage task with the queue of frames.
 - `Store`: `open_internal`, `replace_internal`, `remove_internal` for names with a dot; a second replacement beside a running one returns `failed`.
-- Skip marks: one internal file per site, `.skipped-SITEID`, one bit per node and direction (at most 20 kB), always replaced whole; removed before a new recording is created.
+- Skip marks: one internal file per site, `.skipped-SITEID`, one bit per node and direction (at most 20 kB), always replaced whole; removed before a new recording is created. Opening a scan stores the marks file at once, also without a skip and always above 512 bytes, so its room is taken before `fits` is shown (iteration 5). On a completely full flash `skip` can answer `full`.
 - A new recording appears only with its whole head (temporary file, then rename). The line end after a power-up is written with the first start, so a power-up without a measurement changes no recording.
 - Rows: 10 bytes per cycle in memory, written every 64 rows right after a frame, the rest with the row of the end. A measurement broken off still gets its rows.
 - Room is calculated from the block layout of littlefs, on top of the reserve of 4 blocks; walks need the same. `fits` and `check_room` share one rule (`Scan::fitting`). Opening a scan gives the recording its own blocks and lets the folder take what it will need; 2 more blocks are held back when more than 32 are free.
-- `fwhost scan` also prints `failed` when the flash cannot be read or written. `fwhost radio` also answers `clock`, `heard` and `cycle`, for tests.
+- `fwhost scan` also prints `failed` when the flash cannot be read or written. `fwhost radio` also answers `clock`, `heard` and `cycle`, for tests. `failed` also means that no number is left for a new recording.
 - On the ESP32 `int32_t` is `long`: write `std::max<int32_t>(x, 0)`, or it compiles only on the computer.
 
 ## Old data

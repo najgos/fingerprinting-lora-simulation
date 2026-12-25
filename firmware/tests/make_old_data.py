@@ -37,11 +37,12 @@ def scan():
             yield f"{node},{direction},0,1,,"
 
 
-def partition_bytes(name):
+def partition(name):
+    """Its offset and its size in partitions.csv."""
     with open(TESTS.parent / "partitions.csv", encoding="utf-8") as table:
         rows = csv.reader(line for line in table if not line.startswith("#"))
-        size, = (int(row[4], 0) for row in rows if row[0] == name)
-    return size
+        found, = ((int(row[3], 0), int(row[4], 0)) for row in rows if row[0] == name)
+    return found
 
 
 def fill_flash(host):
@@ -84,7 +85,7 @@ def main():
     with tempfile.TemporaryDirectory() as work:
         work = pathlib.Path(work)
         host = Host(build(work / "build"), work / "flash.bin")
-        size = partition_bytes("files")
+        _, size = partition("files")
         host.ok("format", str(size))
         files = fill_flash(host)
         new_map = b"LMAP" + b"new map " * 1200

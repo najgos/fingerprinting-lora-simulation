@@ -23,7 +23,8 @@ struct ScanNews {
         finished,  // nothing is left; then `skipped` for every measurement skipped and not complete
         skipped,
         full,     // the flash has no room for this measurement or mark. The measurement shown stays the same
-        failed,   // the flash could not be read or written. The measurement shown stays the same
+        failed,   // the flash could not be read or written, or no number is left for a new recording. The measurement
+                  // shown stays the same
         refused,  // the command makes no sense now
         closed    // the scan was left
     };
@@ -92,12 +93,14 @@ private:
     Status break_off();
     void skip(uint8_t first, uint8_t last);
     Status set_marks(uint8_t first, uint8_t last, bool skipped);
+    Status store_marks(const MeasurementSet& marks);
 
     Status create_recording();
     Status open_recording();
     Status write(const std::string& text);
     Status write_rows();
     Status commit();
+    void drop_writer();
     Status free_blocks(uint32_t& blocks);
     Status check_room();
     uint32_t fitting(uint32_t free) const;
@@ -111,14 +114,15 @@ private:
 
     State state_ = State::reading;
     MeasurementSet complete_, skipped_;
+    bool marks_stored_ = false;           // the file of `skipped_` is in the flash
     std::unique_ptr<ScanReader> reader_;  // only while reading
     std::optional<Measurement> target_;   // the measurement shown or running; none when the scan is finished
 
     std::string name_, next_name_;    // of the recording, empty while there is none; and of a new one
-    uint32_t size_ = 0;               // of the recording
+    uint32_t size_ = 0;               // of the recording, with what is not committed
+    uint32_t committed_size_ = 0;
     std::unique_ptr<Writer> writer_;  // of the recording
     bool needs_line_end_ = true;      // the last line of the recording may be cut
-    bool uncommitted_ = false;
 
     uint32_t first_ = 0;  // cycle of the measurement
     std::vector<Cycle> cycles_;

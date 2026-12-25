@@ -1,6 +1,7 @@
 #include "plan.h"
 
 #include <algorithm>
+#include <cstdlib>
 
 #include "text.h"
 
@@ -9,6 +10,7 @@ namespace {
 constexpr uint32_t MOST_NODES = 40000;
 constexpr uint32_t NODES_PER_PLACE = 64;
 constexpr uint32_t LARGEST_METRES = 2000000;  // so that millimetres fit into 32 bits
+constexpr int LEAST_POWER = -9, MOST_POWER = 22;  // dBm, the range of the SX1262
 constexpr uint32_t HEADER_LINES = 12;
 
 const char* const CUT_OFF = "the plan is cut off, copy it again";
@@ -16,7 +18,7 @@ const char* const CUT_OFF = "the plan is cut off, copy it again";
 // `-61.5` or `12`: at least one digit on both sides of the point, no plus sign, no exponent.
 struct Decimal {
     bool negative = false;
-    uint32_t whole = 0;
+    uint32_t whole = 0;         // UINT32_MAX for a larger one
     std::string_view fraction;  // its digits
 };
 
@@ -24,19 +26,26 @@ bool read_decimal(std::string_view text, Decimal& decimal) {
     decimal.negative = !text.empty() && text[0] == '-';
     if (decimal.negative) text.remove_prefix(1);
     const size_t point = text.find('.');
+    const std::string_view whole = text.substr(0, point);
     decimal.fraction = {};
     if (point != std::string_view::npos) {
         decimal.fraction = text.substr(point + 1);
         if (decimal.fraction.empty()) return false;
     }
-    return decimal.fraction.find_first_not_of("0123456789") == std::string_view::npos &&
-           read_number(text.substr(0, point), decimal.whole);
+    const char* const digits = "0123456789";
+    if (whole.empty() || whole.find_first_not_of(digits) != std::string_view::npos ||
+        decimal.fraction.find_first_not_of(digits) != std::string_view::npos) {
+        return false;
+    }
+    if (!read_number(whole, decimal.whole)) decimal.whole = UINT32_MAX;
+    return true;
 }
 
+// More than LARGEST_METRES become one more, see `is_too_far`.
 bool read_metres(std::string_view text, int32_t& millimetres) {
     Decimal decimal;
-    if (!read_decimal(text, decimal) || decimal.fraction.size() > 3 || decimal.whole > LARGEST_METRES) return false;
-    millimetres = decimal.whole;
+    if (!read_decimal(text, decimal) || decimal.fraction.size() > 3) return false;
+    millimetres = std::min(decimal.whole, LARGEST_METRES + 1);
     for (size_t i = 0; i < 3; i++) {
         millimetres = millimetres * 10 + (i < decimal.fraction.size() ? decimal.fraction[i] - '0' : 0);
     }
@@ -44,12 +53,17 @@ bool read_metres(std::string_view text, int32_t& millimetres) {
     return true;
 }
 
-// Rounded down: -0.5 is -1.
-bool read_power(std::string_view text, int32_t& power) {
+bool is_too_far(const Point& point) {
+    return std::max(std::abs(point.x), std::abs(point.y)) / 1000 > static_cast<int32_t>(LARGEST_METRES);
+}
+
+// Rounded down: -0.5 is -1. More than 99 become 99.
+bool read_power(std::string_view text, int8_t& power) {
     Decimal decimal;
-    if (!read_decimal(text, decimal) || decimal.whole > 99) return false;
+    if (!read_decimal(text, decimal)) return false;
+    const int whole = std::min<uint32_t>(decimal.whole, 99);
     const bool between = decimal.fraction.find_first_not_of('0') != std::string_view::npos;
-    power = decimal.negative ? -static_cast<int32_t>(decimal.whole) - between : decimal.whole;
+    power = decimal.negative ? -whole - between : whole;
     return true;
 }
 
@@ -97,16 +111,14 @@ bool read_station(std::string_view line, uint32_t number, Point& station) {
 bool read_radio(std::string_view line, RadioSettings& radio) {
     std::string_view parts[6];
     uint32_t frequency, spreading_factor, bandwidth, payload;
-    int32_t power;
+    int8_t power;
     if (!split(line, parts) || parts[0] != "#radio" || !in_range(parts[1], 863000000, 870000000, frequency) ||
         !in_range(parts[2], 7, 12, spreading_factor) || !read_number(parts[3], bandwidth) ||
         !read_power(parts[4], power) || !in_range(parts[5], FRAME_BYTES, 255, payload)) {
         return false;
     }
     if (bandwidth != 125000 && bandwidth != 250000 && bandwidth != 500000) return false;
-    if (power < -9 || power > 22) return false;  // the range of the SX1262
-    radio = {frequency, bandwidth, static_cast<uint8_t>(spreading_factor), static_cast<int8_t>(power),
-             static_cast<uint8_t>(payload)};
+    radio = {frequency, bandwidth, static_cast<uint8_t>(spreading_factor), power, static_cast<uint8_t>(payload)};
     return true;
 }
 
@@ -130,6 +142,21 @@ bool read_header(std::string_view line, uint32_t count, Plan& plan) {
         case 11: return read_setting(line, "#frames", 1000, plan.frames);
         default: return line == "node,x_m,y_m";
     }
+}
+
+// What the program can write and the devices cannot use: the reason, or an empty text.
+std::string unusable(const Plan& plan) {
+    if (is_too_far(plan.area) || std::any_of(plan.stations, plan.stations + STATIONS, is_too_far)) {
+        return "the site is larger than 2000 km, make a new one with smaller --width, --height and --stations";
+    }
+    if (plan.radio.power < LEAST_POWER || plan.radio.power > MOST_POWER) {
+        return "the radio can send with -9 to 22 dBm, make a new site with another --tx";
+    }
+    if ((uint64_t{time_on_air_us(plan.radio)} + LEAST_PAUSE_US) * STATIONS > uint64_t{plan.period_ms} * 1000) {
+        return "the period of the plan is too short for the frames of four stations, take the plan the program has"
+               " written";
+    }
+    return "";
 }
 
 bool is_edited(std::string_view first_line) {
@@ -161,11 +188,7 @@ std::string read_plan(OpenFile& file, Plan& plan) {
         if (!good) return "line " + std::to_string(count) + " of the plan is wrong";
     }
     if (reader.status() != Status::ok) return "the flash could not be read";
-    if (plan.nodes == 0) return CUT_OFF;
-    if (uint64_t{time_on_air_us(plan.radio)} * STATIONS > uint64_t{plan.period_ms} * 1000) {
-        return "the period of the plan is too short for the frames of four stations";
-    }
-    return "";
+    return plan.nodes == 0 ? CUT_OFF : unusable(plan);
 }
 
 Status read_node(OpenFile& file, const Plan& plan, uint32_t number, Point& node) {

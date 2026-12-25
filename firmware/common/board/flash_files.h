@@ -13,6 +13,7 @@ public:
     bool read(uint32_t address, void* data, uint32_t size) override;
     bool program(uint32_t address, const void* data, uint32_t size) override;
     bool erase(uint32_t address) override;
+    bool has_failed() const { return has_failed_; }  // since the start
 
 private:
     bool check(esp_err_t error);
@@ -31,7 +32,7 @@ public:
         formatted,     // ok too: the partition was new, or held something else
         no_partition,  // there is no partition "files": another partition table is in the flash
         unreadable,    // there are files, but littlefs cannot read them. Only `format` helps, and it deletes them
-        failed,        // the flash itself does not work
+        failed,        // the flash itself does not work: it could not be read or written
     };
     Start start();
     bool format();  // deletes all files; after Start::unreadable

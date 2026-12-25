@@ -7,7 +7,7 @@ import lzma
 
 import pytest
 from conftest import TESTS, Disk, Host
-from make_old_data import partition_bytes
+from make_old_data import partition
 
 SETS = sorted(folder.name for folder in (TESTS / "old-data").iterdir())
 
@@ -23,13 +23,18 @@ def test_there_is_old_data():
     assert "stage-0" in SETS  # without any set the test below would be left out silently
 
 
+def test_the_files_stay_in_their_place():
+    """Anywhere else a new program would not find the files that are on the devices."""
+    assert partition("files") == (0x150000, 0x6B0000)
+
+
 @pytest.mark.parametrize("name", SETS)
 def test_an_old_flash_still_opens(fwhost, tmp_path, name):
     folder = TESTS / "old-data" / name
     size, expected = read_expected(folder)
     flash = lzma.decompress((folder / "flash.bin.xz").read_bytes())
     # littlefs refuses a partition of another size than the one it was formatted for
-    assert len(flash) == size == partition_bytes("files")
+    assert len(flash) == size == partition("files")[1]
     host = Host(fwhost, tmp_path / "flash.bin")
     host.flash.write_bytes(flash)
 

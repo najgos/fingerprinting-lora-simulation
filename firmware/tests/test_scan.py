@@ -303,6 +303,18 @@ def test_a_new_recording_gets_the_next_number(scan):
     assert scan.files()["scan-042.csv"].decode() == HEAD
 
 
+def test_without_a_number_for_a_new_recording(scan):
+    """Names count up to 9 digits: with one more, the scan of a third site took the place of that of the second."""
+    scan.ok("put", "scan-999999998.csv", data=b"something else")
+    assert comes_next(scan) == "next 1 1"
+    files = scan.files()
+    assert files["scan-999999999.csv"].decode() == HEAD
+    scan.ok("put", "plan.csv", data=PLAN.replace(b"32a93ba7", b"0badcafe"))
+    assert texts(scan, [(1000, "start"), (2000, "skip node"), (3000, "finish")]) == [
+        "fits 0 of 24", "next 1 1", "failed", "failed", "closed"]
+    assert scan.files() | {"plan.csv": PLAN} == files
+
+
 def test_the_recording_goes_on_after_a_cut_row(scan):
     """The example of the document under "Duties after a power cut"."""
     start = (HEAD + measured((1, 1), (1, 2), (1, 3), (1, 4)) + "2,1,0,0,,\n2,1,1,1,-48.5,11.75\n2,1,2,1,-4").encode()
@@ -425,20 +437,26 @@ def test_a_full_flash(host):
     assert set(host.files()) == {"plan.csv", "map.bin", "more.bin"}
 
 
-def how_much_fits(fwhost, flash, files, sessions):
+def how_much_fits(fwhost, flash, files, sessions=False, nodes=100, skips=()):
     """`fits` of the first power-up and the measurements really done until the flash is full, with the longest rows.
 
-    `files`: the sizes of the others. With `sessions` the receiver is switched off after every third measurement.
+    `files`: the sizes of the others; None when they do not fit. With `sessions` the receiver is switched off after
+    every third measurement. `skips`: the cycles in which a direction is skipped, after the first power-up.
     """
     host = Host(fwhost, flash)
     host.ok("format", "262144")
-    host.ok("put", "plan.csv", data=larger_plan(100, frames=5))
+    host.ok("put", "plan.csv", data=larger_plan(nodes, frames=5))
     for name, size in files.items():
-        host.ok("put", name, data=b"x" * size)
+        r = host.run("put", name, data=b"x" * size)
+        if r.returncode == 1 and r.stdout.startswith(b"error: not enough space"):
+            return None
+        assert r.returncode == 0, r
     fits, done = None, 0
     while True:
         count = 3 if sessions else 100
         events = [*frames(range(8 * count + 3), rssi=255, snr=-127), *((at(1 + 8 * i), "start") for i in range(count))]
+        if fits is None:
+            events += [(at(cycle, 0.2), "skip direction") for cycle in skips]
         shown = texts(host, events)
         if fits is None:
             fits = int(shown[0].split()[1])
@@ -452,19 +470,29 @@ def test_what_fits_with_a_folder_that_grows(fwhost, tmp_path):
     cases = [({**{f"route-{i}.csv": 400 for i in range(small)}, "map.bin": 1024 * large}, sessions)
              for small in (0, 1, 2, 3, 4, 5, 6, 8, 12) for large in (188, 204, 208, 212) for sessions in (False, True)]
 
-    def play_case(numbered):
-        number, (files, sessions) = numbered
-        try:
-            return how_much_fits(fwhost, tmp_path / str(number), files, sessions)
-        except AssertionError:
-            return 0, 0  # the files alone do not fit
     with concurrent.futures.ThreadPoolExecutor(4) as pool:
-        results = list(pool.map(play_case, enumerate(cases)))
-    wrong = [(len(files) - 1, files["map.bin"], sessions, fits, done)
-             for (files, sessions), (fits, done) in zip(cases, results, strict=True)
-             if not 0.6 * done - 3 <= fits <= done]
-    assert wrong == []
-    assert sum(done > 0 for _, done in results) > 40
+        results = list(pool.map(lambda i: how_much_fits(fwhost, tmp_path / str(i), *cases[i]), range(len(cases))))
+    played = [(len(files) - 1, files["map.bin"], sessions, *result)
+              for (files, sessions), result in zip(cases, results, strict=True) if result]
+    assert [case for case in played if not 0.6 * case[-1] - 3 <= case[-2] <= case[-1]] == []
+    assert sum(done > 0 for *_, done in played) > 40
+
+
+@pytest.mark.parametrize("nodes", [980, 2000])  # marks of 509 and 1019 bytes; up to 512 a file lies in the folder
+def test_what_fits_when_something_is_skipped(fwhost, tmp_path, nodes):
+    """The first mark takes room, and so does the folder when it grows for it: as many fit as was said before."""
+    cases = [({**{f"route-{i}.csv": 300 for i in range(small)}, "map.bin": 1024 * large}, skips)
+             for small in (0, 2, 4, 6) for large in (156, 168, 180) for skips in ((0, 0, 0), (0, 10, 20))]
+
+    def play_case(number):
+        files, skips = cases[number]
+        return how_much_fits(fwhost, tmp_path / str(number), files, nodes=nodes, skips=skips)
+    with concurrent.futures.ThreadPoolExecutor(4) as pool:
+        results = list(pool.map(play_case, range(len(cases))))
+    played = [(len(files) - 1, files["map.bin"], skips, *result)
+              for (files, skips), result in zip(cases, results, strict=True) if result]
+    assert [case for case in played if not 0.6 * case[-1] - 3 <= case[-2] <= case[-1]] == []
+    assert sum(done > 0 for *_, done in played) > 10
 
 
 def test_marks_of_a_large_plan_need_a_block(fwhost, tmp_path):

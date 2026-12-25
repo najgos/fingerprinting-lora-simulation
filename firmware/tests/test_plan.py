@@ -1,4 +1,5 @@
 """The files of a site: the plan as the desktop program writes it, station.txt, and the frames of the radio."""
+import itertools
 import re
 
 import pytest
@@ -122,13 +123,12 @@ def test_a_plan_with_a_gap(host):
     (1, "#lorasim-plan,1\r"), (2, "#site,32a93ba"), (2, "#site,32A93BA7"), (2, "#site,32a93ba77"), (2, "#site,"),
     (2, "#site,32a93ba7,"), (3, "#name,"), (3, "#name," + 41 * "x"), (3, "#name,a.b"), (3, "#name,a,b"),
     (4, "#area,0.0,10.0"), (4, "#area,20.0,-10.0"), (4, "#area,20.0"), (4, "#area,20.0,10.0,"),
-    (4, "#area,2000001.0,10.0"), (4, "#area,1e3,10.0"), (4, "#area,+20.0,10.0"), (4, "#area, 20.0,10.0"),
+    (4, "#area,1e3,10.0"), (4, "#area,+20.0,10.0"), (4, "#area, 20.0,10.0"),
     (4, "#area,20.,10.0"), (4, "#area,20.0001,10.0"), (4, "#area,nan,10.0"),
     (5, "#station,2,0.0,0.0"), (5, "station,1,0.0,0.0"), (8, "#station,5,20.0,10.0"), (8, "#station,4,20.0,-.5"),
     (9, "#radio,862999999,7,125000,13.0,10"), (9, "#radio,870000001,7,125000,13.0,10"),
     (9, "#radio,868100000,6,125000,13.0,10"), (9, "#radio,868100000,13,125000,13.0,10"),
-    (9, "#radio,868100000,7,62500,13.0,10"), (9, "#radio,868100000,7,125000,23.0,10"),
-    (9, "#radio,868100000,7,125000,-9.001,10"), (9, "#radio,868100000,7,125000,-,10"),
+    (9, "#radio,868100000,7,62500,13.0,10"), (9, "#radio,868100000,7,125000,-,10"),
     (9, "#radio,868100000,7,125000,13.0,9"), (9, "#radio,868100000,7,125000,13.0,256"),
     (9, "#radio,868100000,7,125000,13.0"), (10, "#period,0"), (10, "#period,-4122"), (10, "#period,4122.0"),
     (10, "#period,4294967296"), (11, "#frames,0"), (11, "#frames,1001"), (12, "node,x,y"),
@@ -145,11 +145,38 @@ def test_a_station_may_stand_outside(host):
     assert host.ok("plan", "plan.csv").decode() == SHOWN
 
 
+def test_what_the_program_writes_and_the_devices_cannot_use(host):
+    """The reason says what to change, or the user copies the same file again and again."""
+    def reason(tx=13.0, **settings):
+        return refused(host, written(Site("yard", Settings(tx_dbm=tx, spacing_m=settings["width_m"] / 2, **settings))))
+
+    for tx in (-10.0, -9.001, 23.0, 100.0, 900.0):
+        assert reason(tx, width_m=20.0) == "the radio can send with -9 to 22 dBm, make a new site with another --tx"
+    for size in ({"width_m": 2_000_001.0}, {"width_m": 1e6, "height_m": 5e6}, {"width_m": 1e10, "height_m": 1e10},
+                 {"width_m": 20.0, "stations": [(0, 0), (20, 0), (0, -3e6), (20, 20)]}):
+        assert reason(**size).startswith("the site is larger than 2000 km, make a new one with smaller --width")
+    host.ok("put", "plan.csv", data=written(Site("yard", Settings(width_m=2e6, height_m=2e6, spacing_m=1e6))))
+    assert host.ok("plan", "plan.csv", "9").endswith(b"node 9 2000000.0 2000000.0\n")
+
+
 def test_four_turns_fit_into_the_period(host):
-    """A frame of the example lasts 41.216 ms, four of them 164.864 ms."""
-    assert refused(host, with_line(10, "#period,164")).startswith("the period of the plan is too short")
-    host.ok("put", "plan.csv", data=with_line(10, "#period,165"))
-    assert b"period 165\n" in host.ok("plan", "plan.csv")
+    """A frame of the example lasts 41.216 ms. With 2.5 ms after each, four of them take 174.864 ms."""
+    assert refused(host, with_line(10, "#period,174")).startswith("the period of the plan is too short")
+    host.ok("put", "plan.csv", data=with_line(10, "#period,175"))
+    assert b"period 175\n" in host.ok("plan", "plan.csv")
+
+
+def test_every_radio_setting_of_the_program_is_accepted(host):
+    """With the shortest period it can have: without a gap between the frames."""
+    count = 0
+    for band, widths in {"868.0-868.6": (125, 250, 500), "869.4-869.65": (125, 250)}.items():
+        for sf, khz, payload in itertools.product(range(7, 13), widths, (10, 33, 255)):
+            site = Site("yard", Settings(sub_band=band, sf=sf, bw_khz=khz, payload_bytes=payload, gap_ms=0.0,
+                                         spacing_m=100.0))
+            host.ok("put", "plan.csv", data=written(site))
+            assert f"period {site.period_ms}\n" in host.ok("plan", "plan.csv").decode()
+            count += 1
+    assert count == 90
 
 
 # --- station.txt -----------------------------------------------------------------------------------------------------

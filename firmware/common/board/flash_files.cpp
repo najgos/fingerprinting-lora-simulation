@@ -27,8 +27,10 @@ bool Partition::erase(uint32_t address) {
 FlashFiles::Start FlashFiles::start() {
     if (!find("files")) return Start::no_partition;
     if (mount() == Status::ok) return Start::ok;
-    // Never format on its own what could be recordings.
-    if (has_littlefs()) return Start::unreadable;
+    // Never format on its own what could be recordings, and never advise it when the files may be good.
+    const bool has_files = has_littlefs();
+    if (has_failed()) return Start::failed;
+    if (has_files) return Start::unreadable;
     return format() ? Start::formatted : Start::failed;
 }
 

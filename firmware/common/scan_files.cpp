@@ -8,7 +8,7 @@ namespace {
 constexpr int LINES_AT_ONCE = 500;
 constexpr uint32_t MOST_FRAMES = 1000;
 constexpr size_t MOST_DIGITS = 9;  // of the number in a name
-constexpr uint32_t SMALL_FILE = 512;  // littlefs keeps a file up to this size with its name, without a block of its own
+constexpr uint32_t HIGHEST_NUMBER = 999'999'999;
 
 std::string site_lines(uint32_t site) {
     return "#lorasim-scan,1\n#site," + hex(site) + "\n";
@@ -98,9 +98,12 @@ void ScanReader::take(std::string_view line) {
     }
 }
 
+// A number with more digits would not be recognised later: the next recording would get the same name and take the place
+// of this one.
 std::string ScanReader::next_name() const {
     uint32_t highest = 0;
     for (const FileInfo& file : files_) highest = std::max(highest, number_of(file.name).value_or(0));
+    if (highest >= HIGHEST_NUMBER) return "";
     char name[24];
     std::snprintf(name, sizeof name, "scan-%03lu.csv", static_cast<unsigned long>(highest) + 1);
     return name;
@@ -109,7 +112,7 @@ std::string ScanReader::next_name() const {
 // Every block of a file but the first begins with links to earlier ones: block i with one more than the zeros at the
 // end of i in binary, 4 bytes each (DESIGN.md of littlefs, "CTZ skip-lists"). The blocks 1 to n have 2 n - (ones in n).
 uint32_t bytes_in_blocks(uint32_t blocks) {
-    if (blocks == 0) return SMALL_FILE;
+    if (blocks == 0) return SMALL_FILE_BYTES;
     uint32_t links = 2 * (blocks - 1);
     for (uint32_t rest = blocks - 1; rest > 0; rest >>= 1) links -= rest & 1;
     return blocks * BLOCK_BYTES - 4 * links;

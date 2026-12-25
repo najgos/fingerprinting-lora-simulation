@@ -247,7 +247,9 @@ void show_state() {
         case FlashFiles::Start::unreadable:
             say("FAULT: THE FILES IN THE FLASH CANNOT BE READ. The word  format  deletes them and begins anew");
             break;
-        case FlashFiles::Start::failed: say("FAULT: THE FLASH CANNOT BE FORMATTED"); break;
+        case FlashFiles::Start::failed:
+            say("FAULT: THE FLASH CANNOT BE READ OR WRITTEN. Unplug the board and plug it in again");
+            break;
     }
     if (store) {
         std::vector<FileInfo> found;
@@ -303,10 +305,8 @@ void obey(const std::string& word) {
     } else if (word == "log") {
         show_history();
     } else if (word == "format" && started == FlashFiles::Start::unreadable && !store) {
-        if (files.format()) {
-            started = FlashFiles::Start::formatted;
-            open_files();
-        }
+        started = files.format() ? FlashFiles::Start::formatted : FlashFiles::Start::failed;
+        if (started == FlashFiles::Start::formatted) open_files();
         show_state();
     } else {
         say("Not possible: " + word);

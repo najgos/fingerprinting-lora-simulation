@@ -9,10 +9,7 @@ namespace {
 
 constexpr uint32_t SPARE_ENTRIES = 2048;  // of the root folder, for the files the computer adds
 
-// littlefs keeps files up to this size in the blocks of the folder. Larger ones fill blocks of their own, except for
-// 8 bytes per block at most.
-constexpr uint32_t INLINE_BYTES = 512;
-constexpr uint32_t USABLE_BLOCK_BYTES = BLOCK_BYTES - 8;
+constexpr uint32_t USABLE_BLOCK_BYTES = BLOCK_BYTES - 8;  // of a file in blocks of its own, at least
 
 Status copy_to_disk(Store& store, const FileInfo& info, FatVolume& disk, bool& exists) {
     std::unique_ptr<OpenFile> source;
@@ -34,14 +31,14 @@ Status copy_to_disk(Store& store, const FileInfo& info, FatVolume& disk, bool& e
 
 // The blocks of its own a file takes: exact for most sizes, never less when `at_most`, never more otherwise.
 int32_t own_blocks(uint32_t size, bool at_most) {
-    if (size <= INLINE_BYTES) return 0;
+    if (size <= SMALL_FILE_BYTES) return 0;
     const uint32_t usable = at_most ? USABLE_BLOCK_BYTES : BLOCK_BYTES;
     return (size + usable - 1) / usable;
 }
 
 // The bytes a file takes in the blocks of the folder, at most.
 uint32_t folder_bytes(const std::string& name, uint32_t size) {
-    return 32 + name.size() + (size <= INLINE_BYTES ? size : 0);
+    return 32 + name.size() + (size <= SMALL_FILE_BYTES ? size : 0);
 }
 
 bool can_be_taken_over(const DiskFile& file) {

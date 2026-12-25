@@ -15,7 +15,7 @@ Programs for the real devices: a Seeed Studio XIAO ESP32S3 with a Wio-SX1262 rad
 1. Sign in to GitHub. Without that, the download is not offered.
 2. On the page of this project open **Actions**, on the left **Firmware**, and then the newest run with a green tick.
 3. At the bottom, under **Artifacts**, click **firmware-images**. GitHub deletes it after 90 days at the latest.
-4. Unpack the ZIP file, for example into `C:\lora`. It contains `usb-disk.bin`. **Keep this file**: with it you can flash the board again at any time.
+4. Unpack the ZIP file, for example into `C:\lora`. It contains `usb-disk.bin`. **Keep this file**, also when everything works: with it you can flash the board again at any time, also after GitHub has deleted it.
 
 If the image is no longer there, a new one has to be made. That takes a few minutes; then begin again with step 2.
 
@@ -39,6 +39,13 @@ You need `esptool`, a program by the maker of the chip. It does not have to be i
 5. Unplug the board and plug it in again, this time without holding a button.
 
 To flash a newer image, do the same again; the files on the board stay. If `esptool` cannot connect, repeat step 2: the board has to be started with the button held each time.
+
+**If neither a disk nor a port appears** within half a minute after step 5:
+
+1. Try another cable, one with which you have already copied files from a phone or a camera: many cables only charge. Plug it straight into the computer, not into a hub, and try another socket.
+2. Unplug the board and do step 2, with the button **B** held. This port comes from the chip itself, not from the program.
+   - If a port appears now, cable and board are good. Flash `usb-disk.bin` again; the files on the board stay.
+   - If none appears here either, try another computer, then another board.
 
 The first start prepares the part of the flash that is for files. **If another program with its own files was on the board before, they are lost.**
 
@@ -105,7 +112,10 @@ The serial tool copies files when the USB disk does not work. Open [`bringup/ser
 python C:\lora\serial_files.py --port COM6 list
 python C:\lora\serial_files.py --port COM6 get scan-001.csv --to C:\lora
 python C:\lora\serial_files.py --port COM6 put C:\lora\plan.csv
+python C:\lora\serial_files.py --port COM6 delete plan.csv
 ```
+
+For the trial you can `put` any file, for example a copy of a photo. Later it will be the files the devices need, like the `plan.csv` that the main program writes with `field plan`. `put` replaces a file of the same name, but never a recording. `delete` takes the name as `list` shows it, without a folder, and deletes at once, also a recording: `get` it first.
 
 Write out the name of each file: Windows does not expand `*.csv`. `put` and `delete` make the USB disk go; it comes back when you unplug the board and plug it in again.
 

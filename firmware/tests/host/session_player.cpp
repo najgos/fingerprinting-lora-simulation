@@ -9,6 +9,7 @@
 
 #include "disk_session.h"
 #include "serial_files.h"
+#include "text.h"
 
 namespace {
 
@@ -85,12 +86,6 @@ bool is_write(const SessionEvent& event) {
 
 }  // namespace
 
-bool parse_number(const std::string& text, uint32_t& number) {
-    if (text.empty() || text.size() > 9 || text.find_first_not_of("0123456789") != std::string::npos) return false;
-    number = std::stoul(text);
-    return true;
-}
-
 bool read_events(std::istream& from, uint32_t disk_size, std::vector<SessionEvent>& events, std::string& error) {
     const std::vector<std::string> words = {"connect", "eject", "suspend", "resume", "measure", "finish", "end"};
     uint32_t last = 0;
@@ -106,7 +101,7 @@ bool read_events(std::istream& from, uint32_t disk_size, std::vector<SessionEven
         } else if (std::find(words.begin(), words.end(), event.word) == words.end()) {
             event.word.clear();
         }
-        if (!parse_number(line.substr(0, space), event.time) || event.word.empty() || event.time < last) {
+        if (!read_number(line.substr(0, space), event.time) || event.word.empty() || event.time < last) {
             error = "line " + std::to_string(events.size() + 1) + " is no event, or earlier than the one before";
             return false;
         }

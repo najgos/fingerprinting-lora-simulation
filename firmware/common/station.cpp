@@ -22,6 +22,9 @@ int64_t round_down(int64_t number, int64_t divisor) {
     return number / divisor - (number % divisor < 0);
 }
 
+// A station stops listening LEAD_US before its own frame, and by then that of the station before it must have ended.
+static_assert(LEAST_PAUSE_US > Station::LEAD_US);
+
 }  // namespace
 
 Station::Station(const StationFiles& files, int64_t now, uint32_t random)

@@ -19,6 +19,7 @@
 #include "site_commands.h"
 #include "station_player.h"
 #include "store.h"
+#include "text.h"
 #include "usb_disk.h"
 #include "usb_events.h"
 
@@ -159,7 +160,7 @@ int serial(Store& store) {
 int format(SimulatedFlash& flash, const std::string& size_text) {
     uint32_t size = 0;
     // Two blocks for the folder and some for a file and its successor.
-    if (!parse_number(size_text, size) || size % BLOCK_BYTES != 0 || size < 8 * BLOCK_BYTES) {
+    if (!read_number(size_text, size) || size % BLOCK_BYTES != 0 || size < 8 * BLOCK_BYTES) {
         return refuse("the size must be a multiple of 4096 bytes, at least 32768");
     }
     flash.create(size);
@@ -227,7 +228,7 @@ int main(int count, char** values) {
         size_t used = 1;
         if (args[0] == "--count") {
             show_operations = true;
-        } else if (args[0] == "--cut" && args.size() > 1 && parse_number(args[1], cut_at) && cut_at > 0) {
+        } else if (args[0] == "--cut" && args.size() > 1 && read_number(args[1], cut_at) && cut_at > 0) {
             used = 2;
         } else {
             return refuse("wrong option " + args[0]);

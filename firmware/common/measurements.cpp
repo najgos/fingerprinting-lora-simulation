@@ -1,5 +1,7 @@
 #include "measurements.h"
 
+#include <algorithm>
+
 #include "text.h"
 
 namespace {
@@ -16,8 +18,9 @@ bool MeasurementSet::can_have(Measurement m) const {
     return m.node >= 1 && m.node <= nodes_ && m.direction >= 1 && m.direction <= DIRECTIONS;
 }
 
-Status read_marks(Store& store, uint32_t site, MeasurementSet& skipped) {
+Status read_marks(Store& store, uint32_t site, MeasurementSet& skipped, bool& stored) {
     skipped.clear();
+    stored = false;
     std::unique_ptr<OpenFile> file;
     Status status = store.open_internal(marks_name(site), file);
     if (status == Status::not_found) return Status::ok;
@@ -29,7 +32,8 @@ Status read_marks(Store& store, uint32_t site, MeasurementSet& skipped) {
     // The site id goes with the nodes, so the size is always right.
     const auto size = static_cast<int32_t>(skipped.bytes().size());
     const int32_t found = file->read(skipped.bytes().data(), size);
-    if (found != size) skipped.clear();
+    stored = found == size;
+    if (!stored) skipped.clear();
     return found < 0 ? Status::failed : Status::ok;
 }
 
@@ -38,6 +42,8 @@ Status write_marks(Store& store, uint32_t site, const MeasurementSet& skipped) {
     Status status = store.replace_internal(marks_name(site), writer);
     if (status == Status::ok) status = writer->write(HEAD.data(), HEAD.size());
     if (status == Status::ok) status = writer->write(skipped.bytes().data(), skipped.bytes().size());
+    const std::string filling(marks_bytes(skipped) - HEAD.size() - skipped.bytes().size(), 0);
+    if (status == Status::ok) status = writer->write(filling.data(), filling.size());
     return status == Status::ok ? writer->commit() : status;
 }
 
@@ -47,5 +53,5 @@ Status remove_marks(Store& store, uint32_t site) {
 }
 
 uint32_t marks_bytes(const MeasurementSet& skipped) {
-    return HEAD.size() + skipped.bytes().size();
+    return std::max<uint32_t>(HEAD.size() + skipped.bytes().size(), SMALL_FILE_BYTES + 1);
 }
