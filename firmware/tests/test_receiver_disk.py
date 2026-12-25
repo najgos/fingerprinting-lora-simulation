@@ -82,6 +82,21 @@ def test_an_interrupted_copy_is_not_forgotten(host, copy):
     assert set(host.files()) == {"b.txt", "c.txt"}
 
 
+def test_an_interrupted_copy_is_not_forgotten_in_a_second_sleep(host, copy):
+    """The computer sleeps once more, and nothing was copied again. An eject tells that somebody has been there."""
+    lost = EMPTY.replace("copy your files", "an earlier copy|was not saved|copy your files")
+    nights = [(S, "connect"), copy(2 * S, "a.txt", b"a"), (2 * S + 400_000, "suspend")]
+    for morning in (9 * S, 19 * S, 29 * S):
+        nights += [(morning, "resume"), (morning + 1, "connect"), (morning + S, "suspend")]
+    awake = nights[:-1]
+    assert last(host, awake) == lost
+    assert last(host, [*awake, (31 * S, "eject"), (41 * S, "connect")]) == EMPTY
+    assert host.files() == {}
+    again = [*awake, copy(30 * S, "b.txt", b"b"), (31 * S, "suspend"), (40 * S, "resume"), (40 * S + 1, "connect")]
+    assert last(host, again) == EMPTY  # saved when the disk went
+    assert set(host.files()) == {"b.txt"}
+
+
 def test_the_disk_waits_for_the_main_menu(host):
     """Behind every page and behind the message at the end, but not behind the message of an earlier disk."""
     fill(host, {"plan.csv": PLAN})

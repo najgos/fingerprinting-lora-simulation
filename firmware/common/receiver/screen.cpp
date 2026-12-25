@@ -30,8 +30,8 @@ std::string shortened(const std::string& text, size_t longest, size_t end) {
     return text.substr(0, longest - end - DOTS.size()) + DOTS + text.substr(text.size() - end);
 }
 
-// The beginning, and behind dots the part from where the names that look like this one begin to differ from it, as far as
-// there is room for it. `first`: where the first of them does, `last`: where the last one does.
+// The beginning, and behind dots the part from where the names that look like this one begin to differ from it, as far
+// as there is room for it. `first`: where the first of them does, `last`: where the last one does.
 std::string cut_once(const std::string& text, size_t first, size_t) {
     return shortened(text, LONGEST_NAME, std::clamp(text.size() - first, NAME_END, LONGEST_END));
 }

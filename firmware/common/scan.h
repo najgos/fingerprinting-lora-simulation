@@ -20,7 +20,7 @@ struct ScanNews {
         skipped,
         full,       // the flash has no room for this measurement or mark. The measurement shown stays the same
         failed,     // the flash could not be read or written. The measurement shown stays the same
-        no_number,  // is left for a new recording. The measurement shown stays the same
+        no_number,  // no number is left for a new recording. The measurement shown stays the same
         refused,    // the command makes no sense now
         closed      // the scan was left
     };

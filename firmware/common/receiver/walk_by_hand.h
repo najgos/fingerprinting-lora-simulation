@@ -52,7 +52,8 @@ private:
 
     bool is_running() const { return has_begun_ && !walk_.is_ending() && !walk_.is_over(); }
     uint32_t points_left() const;
-    std::string title() const { return choice_.is_refresh ? "REFRESH WALK" : "WALK"; }  // but `REFRESH` during the walk, beside its time
+    // But `REFRESH` during the walk, beside its time.
+    std::string title() const { return choice_.is_refresh ? "REFRESH WALK" : "WALK"; }
 
     void show_before(View& view) const;
     void show_walk(View& view) const;

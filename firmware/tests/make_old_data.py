@@ -10,9 +10,12 @@ expected.txt   `partition files SIZE`: the partition of partitions.csv and its b
                file. They come from what was written here, not from reading the flash. A name that starts with a dot
                is internal and not shown: `.new` is what a power cut left over, `.skipped-SITE` the marks of a site
 
-Stage 2: the site "garden" with plan.csv has a finished scan, a map made from it, and four walks; "yard" with
-plan-yard.csv is being scanned. What is in the recordings stands in `fill_flash`. The signals of the garden are those of
-the virtual receiver of the desktop program, those of the yard are made up here.
+Stage 3: days of work with the receiver in the hand, everything by its buttons and its USB disk. The garden (plan.csv)
+has a finished scan with one direction skipped, a map made from it, the same map corrected by a refresh walk and in use
+as map.bin, and four walks; the scan of the meadow was switched off in a measurement; the plan of the yard was only
+copied. The last copy was cut off by the battery. What happened, and what the recordings have to say, stands in
+`fill_flash`. The signals of the garden are those of the virtual receiver of the desktop program, those of the meadow
+are made up here.
 """
 import argparse
 import csv
@@ -24,6 +27,7 @@ import tempfile
 
 from build_host import build
 from conftest import TESTS, Host
+from test_receiver import S, tap
 from test_scan import at, frame, frames
 
 from lorasim.device_map import make_device_map, refresh_walk
@@ -35,11 +39,20 @@ from lorasim.virtual_receiver import simulate_scan, simulate_walk
 from lorasim.walk_recordings import WALK_HEADER, read_walk
 
 GARDEN = Site("garden", Settings(width_m=30.0, height_m=20.0, spacing_m=10.0), 3)
-YARD = Site("yard", Settings(width_m=20.0, height_m=10.0, spacing_m=10.0), 5)
+MEADOW = Site("meadow", Settings(width_m=20.0, height_m=10.0, spacing_m=10.0), 5)
+YARD = Site("yard", Settings(width_m=10.0, height_m=10.0, spacing_m=5.0), 2)
 WORLD = Settings(**REALISTIC_EFFECTS)  # of the virtual receiver
 ROUND = make_route(GARDEN, [(0, 0), (30, 0), (30, 20), (0, 20), (0, 5)])
 LINES = make_lines(GARDEN, 5)
 ZERO = at(1, 0)  # when cycle 0 of a walk begins
+
+# Buttons. In a list `down` goes to the next line, and a menu is opened with `down` too.
+SKIP_DIRECTION, SKIP_NODE = "down middle", "down down middle"
+REPEAT = "down down down middle"  # shows the measurement completed last
+FINISH_SCAN, FINISH_WHOLE_SCAN = "down down down down middle down", "down down middle down"
+WALK_BUTTONS = {"next": "middle", "same": "up", "skip": "down middle", "undo": "down down middle",
+                "finish": "down down middle down"}  # with one line above it
+LATE_MS = 300  # so much later than the virtual person the one with the buttons presses
 
 
 def text(lines):
@@ -57,8 +70,9 @@ def partition(name):
 def by_the_program(folder):
     """{name: content} of the plans and routes that the desktop program writes for the receiver."""
     save_plan(GARDEN, folder / "plan.csv")
-    save_plan(YARD, folder / "plan-yard.csv")
-    save_route(GARDEN, ROUND, folder / "Żółty ogród 2.csv")
+    save_plan(MEADOW, folder / "plan łąki.csv")
+    save_plan(YARD, folder / "plan podwórka.csv")
+    save_route(GARDEN, ROUND, folder / "trasa wokół domu.csv")
     save_route(GARDEN, LINES, folder / "refresh.csv")
     return {path.name: path.read_bytes() for path in folder.iterdir()}
 
@@ -81,129 +95,172 @@ def raw(rssi, snr):
     return tuple(map(int, numbers))
 
 
-def signal(cycle, station):
-    """RssiPkt and SnrPkt of a frame, made up; None when it is lost."""
-    if (3 * cycle + 5 * station) % 17 == 0:
+def made_up(number, station):
+    """RssiPkt and SnrPkt of a frame; None when it is lost."""
+    if (3 * number + 5 * station) % 17 == 0:
         return None
-    return 90 + 9 * station + 7 * cycle % 13, 40 - 2 * station - cycle % 5
+    return 90 + 9 * station + 7 * number % 13, 40 - 2 * station - number % 5
 
 
-def scan(host, plan, site, steps, signal=signal, power_cut=False):
-    """Plays the scan from a power-up on, and gives the rows it has to record. A step is `start N D`, which measures
-    this one to its end, or another command. `signal`: what is heard, by cycle and station. With `power_cut` the power
-    fails when the end of the last measurement is stored: only its start is left."""
-    cycle, events, rows = 0, [], []
+def signals_of_the_garden():
+    """{(place, seq, station): RssiPkt and SnrPkt} of the frames that the virtual receiver hears in its scan."""
+    rows = (row.split(",") for row in simulate_scan(GARDEN, WORLD))
+    return {(f"{node},{direction}", int(seq), int(station)): raw(*levels)
+            for node, direction, station, seq, *levels in rows if station != "0"}
+
+
+def signal_of_the_meadow(place, seq, station):
+    return made_up(int(place.replace(",", "")) + seq, station)
+
+
+def scan(host, site, opening, steps, signal):
+    """Plays a scan from the power-up on, and gives the rows it has to record. `opening`: the buttons from there to the
+    first measurement. A step is `N,D`, which starts this measurement and waits for its end, or buttons.
+    `N,D without S`: station S is not heard. `N,D off`, the last step: the receiver is switched off in the middle, and
+    only the start is left."""
+    events, rows, air, cycle = tap(100_000, *opening.split(" ")), [], {}, 1
     for step in steps:
-        command, *measurement = step.split(" ")
-        if command != "start":
-            events.append((at(cycle), step))
+        place, _, event = step.partition(" ")
+        if "," not in place:
+            events += tap(at(cycle), *step.split(" "))
             cycle += 1
             continue
-        events.append((at(cycle), command))
-        place = ",".join(measurement)
-        kept = len(rows) + 1
+        events += tap(at(cycle), "middle")
         rows.append(f"{place},0,0,,")
+        if event == "off":
+            events.append((at(cycle + 3), "off"))
+            continue
         for seq in range(1, site.frames_per_direction + 1):  # they begin with the next cycle
-            rows += [f"{place},{s},{seq},{heard[0] / -2},{heard[1] / 4}" for s in (1, 2, 3, 4)
-                     if (heard := signal(cycle + seq, s))]
+            for s in (1, 2, 3, 4):
+                heard = air[cycle + seq, s] = None if event == f"without {s}" else signal(place, seq, s)
+                if heard:
+                    rows.append(f"{place},{s},{seq},{heard[0] / -2},{heard[1] / 4}")
         rows.append(f"{place},0,{site.frames_per_direction},,")
         cycle += site.frames_per_direction + 1
-    events += [frame(c, s, *signal(c, s), site=site.id.upper()) for c in range(cycle + 1) for s in (1, 2, 3, 4)
-               if signal(c, s)]
-    lines = text(f"{time} {what}" for time, what in sorted(events))
-    start = host.flash.read_bytes()
-    operations = host.operations("scan", plan, data=lines)
-    if power_cut:
-        host.flash.write_bytes(start)
-        assert host.run("scan", plan, options=["--cut", operations], data=lines).returncode == 3
-        rows = rows[:kept]
+    for c in range(cycle + 3):
+        heard = [(s, air.get((c, s), made_up(c, s))) for s in (1, 2, 3, 4)]
+        events += [frame(c, s, *levels, site=site.id.upper()) for s, levels in heard if levels]
+    host.play("receiver", events=events, code=3 if steps[-1].endswith("off") else 0)
     return text(rows)
 
 
-def whole_scan(host):
-    """Plays the whole scan of the garden, in which the virtual receiver tells what is heard."""
-    count = GARDEN.frames_per_direction
-    heard = {}
-    for row in simulate_scan(GARDEN, WORLD):
-        node, direction, station, seq, *levels = row.split(",")
-        if station != "0":
-            measurement = 4 * (int(node) - 1) + int(direction) - 1
-            heard[measurement * (count + 1) + int(seq), int(station)] = raw(*levels)
-    steps = [f"start {node} {direction}" for node in range(1, len(GARDEN.nodes) + 1) for direction in (1, 2, 3, 4)]
-    return scan(host, "plan.csv", GARDEN, steps,
-                lambda cycle, station: heard.get((cycle, station)) if cycle % (count + 1) else signal(cycle, station))
-
-
-def walk(host, route, number, options, map_id="none", before=(), detour=(), power_cut=False):
+def walk(host, opening, route, number, options, map_id="none", mistake_at=None, skipped=None):
     """Plays walk `number` of the virtual receiver along the route in the garden, and gives the recording it has to
-    leave. `before`: events before the start. `detour`: more presses as (ms, command, row or None). With `power_cut` the
-    power fails in the middle, when the rows of an update are stored: those of the updates before are left."""
-    events = [*frames([0], site=GARDEN.id.upper()), *before, (at(0), "start")]
-    rows, pressed = [], None  # rows: (when it happens, row)
+    leave. `opening`: the buttons from the power-up to the screen before the walk. `mistake_at`: when checkpoint 2 is
+    pressed much too early, in ms, and taken back. `skipped`: the number of a checkpoint that cannot be reached."""
+    air, rows, presses = frames([0], site=GARDEN.id.upper()), [], []  # presses: (ms, command, row or None)
+    pressed = 0
     for row in simulate_walk(GARDEN, route, WORLD, number).rows:
         time, event, what, _, _, *levels = row.split(",")
-        moment = ZERO + int(time) * 1000
+        ms = int(time)
         if event == "frame":
-            moment, heard = frame(1 + int(time) // GARDEN.period_ms, int(what), *raw(*levels), site=GARDEN.id.upper())
-            events.append((moment, heard))
-        elif event == "point":
-            events.append((moment, "same" if what == pressed else "next"))
-            pressed = what
-        else:
-            events.append((moment, "finish"))
-            moment = float("inf")
-        rows.append((moment, row))
-    for time, command, row in detour:
-        events.append((ZERO + time * 1000, command))
-        rows += [(ZERO + time * 1000, f"{time},{row}")] if row else []
-    options = [*options, "--calculate", 800]
-    cut = []
-    if power_cut:
-        lines = text(f"{time} {what}" for time, what in sorted(events, key=lambda event: event[0]))
-        start = host.flash.read_bytes()
-        cut = ["--cut", host.operations("walk", *map(str, options), data=lines) // 2]
-        host.flash.write_bytes(start)
-    shown = host.play("walk", *options, events=events, before=cut, code=3 if cut else 0)
-    # The position is calculated with random numbers of the firmware, so its row can only be taken from the screen.
+            moment, heard = frame(1 + ms // GARDEN.period_ms, int(what), *raw(*levels), site=GARDEN.id.upper())
+            air.append((moment, heard))
+            rows.append((moment, row))
+        elif event == "point" and int(what) != skipped:
+            presses.append((ms + LATE_MS, "same" if int(what) == pressed else "next", row.partition(",")[2]))
+            pressed = int(what)
+        elif event == "point" and pressed < skipped:
+            presses.append((ms + LATE_MS, "skip", None))
+            pressed = skipped
+        elif event == "end":
+            presses.append((ms + 3000, "finish", "end,,,,,"))
+    if mistake_at:
+        early = next(row for _, _, row in presses if row and row.startswith("point,2,"))
+        presses += [(mistake_at, "next", early), (mistake_at + 1500, "undo", "undo,2,,,,")]
+    rows += [(ZERO + ms * 1000, f"{ms},{row}") for ms, _, row in presses if row]
+
+    # The position is calculated with random numbers of the firmware. The screen shows it only to 0.1 m, so it is taken
+    # from the same walk with `fwhost walk`, in a copy of the flash.
+    copy = Host(host.program, host.flash.with_suffix(".copy"))
+    copy.flash.write_bytes(host.flash.read_bytes())
+    timing = "--seed", number, "--calculate", 800
+    commands = [(at(0), "start"), *((ZERO + ms * 1000, command) for ms, command, _ in presses)]
+    shown = copy.play("walk", *options, *timing, events=[*air, *commands])
     positions = [(moment, what.split(" ")[1:]) for moment, what in shown if what.startswith("position ")]
     update = GARDEN.frames_per_update * GARDEN.period_ms
     rows += [(moment, f"{update * n},live,{heard},{x},{y},,") for n, (moment, (x, y, heard)) in enumerate(positions, 1)]
-    if cut:
-        rows = [(moment, row) for moment, row in rows if moment <= ZERO + len(positions) * update * 1000]
-    return walk_head(map_id) + text(row for _, row in sorted(rows, key=lambda row: row[0]))
+
+    buttons = tap(100_000, *opening.split(" ")) + tap(at(0), "middle")
+    for ms, command, _ in presses:
+        names = WALK_BUTTONS[command].split(" ")
+        buttons += tap(ZERO + ms * 1000 - 200_000 * (len(names) - 1), *names)  # the last one counts
+    host.play("receiver", *timing, events=[*air, *buttons])
+    rows.sort(key=lambda row: (row[1].endswith("end,,,,,"), row[0]))
+    return walk_head(map_id) + text(row for _, row in rows)
+
+
+def cable(folder, copied, deleted=()):
+    """The events from the power-up on: a computer copies these files to the disk, deletes some, and ejects it."""
+    events = [(S, "connect"), *((3 * S, f"delete {name}") for name in deleted), (4 * S, "eject")]
+    for number, (name, content) in enumerate(copied.items()):
+        path = folder / f"copied-{number}"
+        path.write_bytes(content)
+        events.append((2 * S + number, f"copy {name} {path}"))
+    return [*events, *tap(6 * S, "middle")]
+
+
+def map_id_of(content):
+    return f"{int.from_bytes(content[-4:], 'little'):08x}"
 
 
 def fill_flash(host, folder):
-    """{name: content}, written as a device does, and the map that the program makes last. The content of recordings and
-    marks is put together here, and must be what scans and walks have left."""
-    files = by_the_program(folder) | {"empty.txt": b"", "station.txt": b"3\n"}  # one flash for all devices
-    for name, data in files.items():
-        host.ok("put", name, data=data)
-    files["scan-001.csv"] = scan_head(GARDEN) + whole_scan(host)
-    files["map.bin"] = make_map(folder, files["scan-001.csv"])
-    host.ok("put", "map.bin", data=files["map.bin"])
-    files["walk-001.csv"] = walk(host, LINES, 1, ["--plan", "plan.csv", "--route", "refresh.csv"])
+    """{name: content}, and the map that is copied last. The content of recordings and marks is put together
+    here, and must be what the receiver has left."""
+    program = folder / "program"
+    program.mkdir()
+    files = by_the_program(program)
+    yard = files.pop("plan podwórka.csv")
+    files["opis działki.txt"] = "Dąb przy węźle 2.\n".encode()
+    host.play("receiver", events=cable(folder, files | {"stare notatki.txt": b"x\n"}))
 
-    map_id = f"{int.from_bytes(files['map.bin'][-4:], 'little'):08x}"
-    with_map = ["--map", "map.bin", "--plan", "plan.csv", "--route", "Żółty ogród 2.csv"]
-    # Ended before cycle 0 has begun, which leaves only the header. Then the walk, with checkpoint 2 skipped and 3
-    # pressed by mistake; after the undo 2 is the next one again.
-    too_short = [(at(0, 0.1), "start"), (at(0, 0.2), "finish")]
-    mistake = [(5000, "skip", None), (5500, "next", "point,3,30.0,20.0,,"), (6500, "undo", "undo,3,,,,")]
-    files["walk-002.csv"] = walk_head(map_id)
-    files["walk-003.csv"] = walk(host, ROUND, 5, [*with_map, "--seed", 5], map_id, too_short, mistake)
-    files["walk-004.csv"] = walk(host, ROUND, 3, [*with_map, "--seed", 9], map_id, power_cut=True)
+    # Two days. A tree stands in one direction of node 2, and at node 4 a station was not heard at first.
+    signals = signals_of_the_garden()
+    places = [f"{node},{direction}" for node in range(1, 13) for direction in (1, 2, 3, 4)]
+    days = ([*places[:6], SKIP_DIRECTION, *places[7:12], "4,1 without 4", f"{REPEAT} middle", *places[12:24],
+             FINISH_SCAN], [*places[24:], FINISH_WHOLE_SCAN])
+    parts = [scan(host, GARDEN, "middle down middle middle", steps, lambda *frame: signals.get(frame))
+             for steps in days]
+    files["scan-001.csv"] = scan_head(GARDEN) + b"\n".join(parts)  # a power-up ends a line that may be cut
 
-    yard = scan(host, "plan-yard.csv", YARD, ["start 1 1", "start 1 2", "skip direction", "start 1 4", "repeat 1 2",
-                                              "start 1 2", "skip node", "start 3 1"])
-    more = scan(host, "plan-yard.csv", YARD, ["start 3 2", "repeat 5 1", "start 5 1"], power_cut=True)
-    files["scan-002.csv"] = scan_head(YARD) + yard + b"\n" + more  # a power-up ends a line that may be cut
+    # A trial of a few seconds, which is deleted later, and the refresh walk.
+    refresh = "down middle down middle middle"
+    trial = [*tap(100_000, *refresh.split(" ")), *tap(at(0), "middle"), *tap(at(1), *WALK_BUTTONS["finish"].split(" "))]
+    host.play("receiver", events=[*trial, *frames(range(4), site=GARDEN.id.upper())])
+    assert "walk-001.csv" in host.files()
+    files["walk-002.csv"] = walk(host, refresh, LINES, 1, ["--plan", "plan.csv", "--route", "refresh.csv"],
+                                 mistake_at=10_000, skipped=6)
+
+    files["map.bin"] = first_map = make_map(folder, files["scan-001.csv"])
+    files["plan podwórka.csv"] = yard
+    files["opis działki.txt"] += "Pokrzywy przy żywopłocie.\n".encode()
+    copied = {name: files[name] for name in ("map.bin", "plan podwórka.csv", "opis działki.txt")}
+    host.play("receiver", events=cable(folder, copied, ["walk-001.csv", "stare notatki.txt"]))
+    along = ["--plan", "plan.csv", "--route", "trasa wokół domu.csv"]
+    to_maps = "down down middle down down middle"  # `Walk`, and the last plan
+    files["walk-003.csv"] = walk(host, f"{to_maps} down middle", ROUND, 5, ["--map", "map.bin", *along],
+                                 map_id_of(first_map), mistake_at=5000)
+
+    # The corrected map takes the place of the first one, which stays under another name.
+    files["mapa bez poprawki.bin"] = first_map
+    files["map.bin"] = make_map(folder, files["scan-001.csv"], files["walk-002.csv"])
+    copied = {name: files[name] for name in ("mapa bez poprawki.bin", "map.bin")}
+    host.play("receiver", events=cable(folder, copied))
+    files["walk-004.csv"] = walk(host, f"{to_maps} middle down middle", ROUND, 3, ["--map", "map.bin", *along],
+                                 map_id_of(files["map.bin"]), skipped=3)
+    files["walk-005.csv"] = walk(host, f"{to_maps} down down middle down middle", ROUND, 2, along)
+
+    # Another day, which ends when the receiver is switched off.
+    steps = ["1,1", "1,2", SKIP_DIRECTION, "1,4", f"{REPEAT} up up middle", "1,2", SKIP_NODE, "3,1", "3,2",
+             f"{REPEAT} down down down down middle", "4,2 off"]
+    files["scan-002.csv"] = scan_head(MEADOW) + scan(host, MEADOW, "middle down middle middle", steps,
+                                                     signal_of_the_meadow)
     # Marks: 4 bits for each node, direction 1 is the lowest.
     internal = {f".skipped-{site.id}": (b"#lorasim-skipped,1\n" + marks).ljust(513, b"\0")
-                for site, marks in ((GARDEN, b""), (YARD, b"\xF4"))}
+                for site, marks in ((GARDEN, b"\x40"), (MEADOW, b"\xF4"))}
     assert host.files() == files
     assert {name: host.ok("get-internal", name) for name in internal} == internal
-    return files | internal, make_map(folder, files["scan-001.csv"], files["walk-001.csv"])
+    return files | internal, first_map
 
 
 def scan_head(site):
@@ -215,13 +272,15 @@ def walk_head(map_id):
                  f"#update,{GARDEN.frames_per_update}", WALK_HEADER])
 
 
-def interrupt_replacing(host, name, new):
-    """Cuts the power in the last operation that still leaves the old file: `new` lies whole in the temporary file."""
+def interrupt_copying(host, folder, name, new):
+    """Copies the file over the USB and cuts the power in the last operation that still leaves the old one: `new` lies
+    whole in the temporary file."""
     start = host.flash.read_bytes()
     old = host.ok("get", name)
-    for cut in range(host.operations("put", name, data=new), 0, -1):
+    lines = text(f"{time} {what}" for time, what in sorted(cable(folder, {name: new})))
+    for cut in range(host.operations("receiver", data=lines), 0, -1):
         host.flash.write_bytes(start)
-        assert host.run("put", name, options=["--cut", cut], data=new).returncode == 3
+        assert host.run("receiver", options=["--cut", cut], data=lines).returncode == 3
         left = host.flash.read_bytes()  # every further command would tidy up
         if host.ok("get", name) == old:
             host.flash.write_bytes(left)
@@ -231,7 +290,7 @@ def interrupt_replacing(host, name, new):
 
 def main():
     parser = argparse.ArgumentParser(description="Make a flash of the present version for test_old_data.py.")
-    parser.add_argument("name", help="folder to create in old-data/, e.g. stage-2")
+    parser.add_argument("name", help="folder to create in old-data/, e.g. stage-3")
     folder = TESTS / "old-data" / parser.parse_args().name
     if folder.exists():
         sys.exit(f"{folder} exists already, and old data is never made anew.")
@@ -240,12 +299,10 @@ def main():
         host = Host(build(work / "build"), work / "flash.bin")
         _, size = partition("files")
         host.ok("format", str(size))
-        by_program = work / "by the program"
-        by_program.mkdir()
-        files, new_map = fill_flash(host, by_program)
-        interrupt_replacing(host, "map.bin", new_map)
+        files, last_map = fill_flash(host, work)
+        interrupt_copying(host, work, "map.bin", last_map)
         flash = host.flash.read_bytes()
-    files[".new"] = new_map
+    files[".new"] = last_map
     folder.mkdir(parents=True)
     (folder / "flash.bin.xz").write_bytes(lzma.compress(flash, preset=9))
     lines = [f"{len(data)} {hashlib.sha256(data).hexdigest()} {name}" for name, data in sorted(files.items())]

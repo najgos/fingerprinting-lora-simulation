@@ -5,13 +5,17 @@ How a set is made, and what its files say, stands in make_old_data.py.
 import hashlib
 import json
 import lzma
+import re
 
 import pytest
 from conftest import TESTS, Disk, Host
 from make_old_data import partition
+from test_receiver import tap
+from test_receiver_walks import finish
 from test_scan import at, frames, texts
 
 from lorasim.__main__ import main
+from lorasim.device_map import read_device_map
 from lorasim.recordings import read_scan
 from lorasim.simulation import Settings
 from lorasim.sites import Site, save_site
@@ -34,7 +38,8 @@ def open_set(fwhost, tmp_path, name):
 
 
 def test_there_is_old_data():
-    assert {"stage-0", "stage-1", "stage-2"} <= set(SETS)  # a set that is missing would be left out silently below
+    # A set that is missing would be left out silently below.
+    assert {"stage-0", "stage-1", "stage-2", "stage-3"} <= set(SETS)
 
 
 def test_the_files_stay_in_their_place():
@@ -239,3 +244,111 @@ def test_the_next_walk_of_stage_2_is_a_new_file(stage_2, tmp_path, field):
     (tmp_path / "map.bin").write_bytes(before["map.bin"])
     report = field("walk", "map.bin", "walk.csv")
     assert report["warnings"] == [] and report["updates"] == 10 and report["points_pressed"] == [1, 2]
+
+
+# --- stage 3 ---------------------------------------------------------------------------------------------------------
+# By the buttons. The lists show `plan podwórka.csv`, `plan łąki.csv`, `plan.csv`, then `map.bin`,
+# `mapa bez poprawki.bin`, then `refresh.csv`, `trasa wokół domu.csv`. The garden is that of stage 2.
+
+MEADOW_3 = Site("meadow", Settings(width_m=20.0, height_m=10.0, spacing_m=10.0), 5)
+YARD_3 = Site("yard", Settings(width_m=10.0, height_m=10.0, spacing_m=5.0), 2)
+
+
+@pytest.fixture
+def stage_3(fwhost, tmp_path):
+    """{name: content}"""
+    return open_set(fwhost, tmp_path, "stage-3").files()
+
+
+@pytest.fixture
+def by_hand(fwhost, tmp_path, stage_3):
+    """Presses these buttons from the power-up on, then plays the events. Gives the answers to `look`, and the files
+    that are new or have changed: {name: (content before, content after)}. It is the first program that opens the old
+    flash."""
+    def run(buttons, events):
+        host = open_set(fwhost, tmp_path, "stage-3")
+        shown = host.play("receiver", events=[*tap(100_000, *buttons.split(" ")), *events])
+        after = host.files()
+        assert set(stage_3) <= set(after)
+        return ([what.removeprefix("look ") for _, what in shown if what.startswith("look ")],
+                {name: (stage_3.get(name, b""), data) for name, data in after.items() if stage_3.get(name) != data})
+    return run
+
+
+def heard_at(site):
+    """The stations of the site, with the signal of `rows_of`."""
+    return frames(range(12), rssi=120, snr=40, site=site.id.upper())
+
+
+def test_the_finished_scan_of_stage_3(by_hand):
+    """One direction of the 12 nodes was skipped."""
+    shown, changed = by_hand("middle down down middle", [(at(0, 0), "look"), *tap(at(0), "middle"), (at(1), "look")])
+    assert shown == [f"SCAN|3.90V|garden|site {GARDEN_2.id}|nodes 12|left 0|room for all|back|start|other plan",
+                     "SCAN|3.90V|ALL MEASURED|skipped 1|2 direction 3|-|-|menu"]
+    assert changed == {}
+
+
+def test_the_scan_of_stage_3_goes_on_where_it_was_switched_off(by_hand, tmp_path):
+    """Of 24 measurements 5 are complete; 1 3 and node 2 were skipped, 1 2 repeated, 4 2 chosen by hand and broken
+    off. The nodes 1 to 3 are the row at y = 0 from the left, 4 to 6 the one at y = 10 from the right."""
+    shown, changed = by_hand("middle down middle", [
+        (at(0, 0), "look"), *tap(at(0), "middle"), *heard_at(MEADOW_3), (at(1), "look"), *tap(at(2), "middle"),
+        (at(8), "look")])
+    ready = "SCAN|3.90V|node {}|direction {}|x {}|y {}|1 -60|2 -60|3 -60|4 -60|-|START measuring|menu"
+    assert shown == [f"SCAN|3.90V|meadow|site {MEADOW_3.id}|nodes 6|left 14|room for all|back|start|other plan",
+                     ready.format(4, 2, "20.0", "10.0"), ready.format(3, 3, "20.0", "0.0")]
+    (name, (before, after)), = changed.items()
+    assert name == "scan-002.csv" and after == before + rows_of("4,2", 5).encode()
+    complete = {(1, 1), (1, 2), (1, 4), (3, 1), (3, 2)}
+    for content, measured in ((before, complete), (after, complete | {(4, 2)})):
+        (tmp_path / name).write_bytes(content)
+        assert set(read_scan(MEADOW_3, [tmp_path / name]).measurements) == measured
+
+
+def test_the_next_scan_of_stage_3_is_a_new_file(by_hand):
+    """The plan of the yard was only copied."""
+    shown, changed = by_hand("middle middle", [(at(0, 0), "look"), *tap(at(0), "middle"), *heard_at(YARD_3),
+                                               *tap(at(1), "middle"), (at(4), "look")])
+    assert shown[0] == f"SCAN|3.90V|yard|site {YARD_3.id}|nodes 9|left 36|room for all|back|start|other plan"
+    assert shown[1].startswith("SCAN|3.90V|node 1|direction 2|")
+    head = f"#lorasim-scan,1\n#site,{YARD_3.id}\nnode,direction,station,seq,rssi_dbm,snr_db"
+    assert changed == {"scan-003.csv": (b"", (head + rows_of("1,1", 2)).encode())}
+
+
+def test_the_next_walk_of_stage_3_uses_the_corrected_map(by_hand, tmp_path, field, stage_3):
+    (tmp_path / "map.bin").write_bytes(stage_3["map.bin"])
+    corrected = read_device_map(tmp_path / "map.bin", GARDEN_2)
+    assert corrected.refreshed
+    shown, changed = by_hand("down down middle down down middle middle down middle", [
+        (at(0, 0.48), "look"), *tap(at(0), "middle"), *heard_at(GARDEN_2), (at(2) - 1, "look"), *tap(at(2), "middle"),
+        *tap(at(4), "up"), *tap(at(6), "middle"), *finish(at(11)), (at(12), "look")])
+    before, begun, saved = shown
+    assert re.fullmatch(rf"WALK\|3.90V\|site {GARDEN_2.id}\|map {corrected.id}\|route 5 points\|room for \d+ h"
+                        r"\|back\|start\|other files", before)
+    assert re.fullmatch(r"WALK\|3.90V\|0:06\|next 1\|of 5\|heard 4\|x [\d.]+\|y [\d.]+\|1 -60\|2 -60\|3 -60\|4 -60"
+                        r"\|-\|CHECKPOINT 1\|menu", begun)
+    assert saved == "WALK|3.90V|SAVED|walk-006.csv|-|ok|-"  # 001 was deleted, 002 to 005 are there
+    (name, (_, walk)), = changed.items()
+    assert name == "walk-006.csv"
+    (tmp_path / name).write_bytes(walk)
+    report = field("walk", "map.bin", name)
+    assert report["warnings"] == [] and report["recorded_with"] == report["map"] == corrected.id
+    assert report["updates"] == 10 and report["points_pressed"] == [1, 2]
+
+
+def test_the_program_reads_the_files_of_stage_3(stage_3, tmp_path, field):
+    """Walk 2: the refresh walk, 6 skipped. 3: with the first map. 4: with the corrected one, 3 skipped. 5: without a
+    map. In 2 and 3 checkpoint 2 was pressed too early and taken back."""
+    for name, data in stage_3.items():
+        (tmp_path / name).write_bytes(data)
+    for name, site in (("plan.csv", GARDEN_2), ("plan łąki.csv", MEADOW_3), ("plan podwórka.csv", YARD_3)):
+        assert stage_3[name].decode().splitlines() == site.plan_lines()
+    assert len(read_scan(GARDEN_2, [tmp_path / "scan-001.csv"]).measurements) == 47
+    first, corrected = (read_device_map(tmp_path / name, GARDEN_2).id for name in ("mapa bez poprawki.bin", "map.bin"))
+    for number, map_id, points in ((2, None, [1, 2, 3, 4, 5, 7, 8]), (3, first, [1, 2, 3, 4, 5]),
+                                   (4, corrected, [1, 2, 4, 5]), (5, None, [1, 2, 3, 4, 5])):
+        report = field("walk", "map.bin", f"walk-00{number}.csv")
+        assert (report["recorded_with"], report["points_pressed"]) == (map_id, points)
+        assert (b",undo,2," in stage_3[f"walk-00{number}.csv"]) == (number in (2, 3))
+    field("map", "scan-001.csv", "--refresh", "walk-002.csv", "--out", "new.bin")
+    assert (tmp_path / "new.bin").read_bytes() == stage_3["map.bin"]

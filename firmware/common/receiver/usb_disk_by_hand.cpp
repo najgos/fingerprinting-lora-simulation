@@ -51,8 +51,11 @@ void UsbDiskByHand::happened(UsbEvent::Kind kind, int64_t time) {
         case UsbEvent::connected: return session_.connected(now);
         case UsbEvent::suspended: return session_.suspended(now);
         case UsbEvent::resumed: return session_.resumed(now);
-        case UsbEvent::ejected: return session_.ejected(now);
+        case UsbEvent::ejected:
+            is_used_ = true;
+            return session_.ejected(now);
         case UsbEvent::written:
+            is_used_ = true;
             result_.clear();
             return session_.written(now);
     }
@@ -89,6 +92,7 @@ void UsbDiskByHand::making_disk() {
 
 void UsbDiskByHand::show_disk() {
     state_ = State::there;
+    is_used_ = false;
     result_.clear();
     keeper_.drop_disk_messages();  // or, when this disk goes, the result of an earlier one would come first
     usb_.show_disk();
@@ -108,7 +112,7 @@ void UsbDiskByHand::hold_writes(bool held) {
 
 void UsbDiskByHand::saved(const std::vector<std::string>& kept) {
     usb_.saved(kept);
-    has_lost_copy_ = false;
+    if (is_used_) has_lost_copy_ = false;  // a sleeping computer lets an untouched disk go too
     Screen screen;
     screen.add("SAVED", Tone::good, Form::large);
     add_kept(screen, kept);
