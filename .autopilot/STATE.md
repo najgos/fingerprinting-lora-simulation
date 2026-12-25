@@ -10,8 +10,8 @@ Iteration: 4 / 12
 No progress: 0 / 2
 Passing: all of E0; all of E1; all of E2; all of E3
 Running: none
-Lock: cse_01YBX8EeGLkXehdB18gRbnXh, since 2026-12-25 18:19
-Waiting for: none
+Lock: none
+Waiting for: approval of contract 9 (stage 4), see QUESTIONS.md
 
 ## Now
 Stage 3 is done. Contract 9 (stage 4) went through 2 check reviews; the one blocking finding of the second is put in with the text and the check the reviewer had tried. It waits for the user's approval (QUESTIONS.md). Then: `contract --number 9` and the tasks.
