@@ -9,12 +9,13 @@ Stage: 2 / 5, contract 7 approved by the user on 2026-12-25
 Iteration: 4 / 12
 No progress: 0 / 2
 Passing: all of E0; all of E1; all of E2
-Running: builder, iteration 4
+Running: reviewer, iteration 4
 Lock: cse_01YBX8EeGLkXehdB18gRbnXh, since 2026-12-25 10:16
 Waiting for: none
 
 ## Now
-Iteration 4: cleanup, the entries of NOTES.md marked `cleanup` and the end of stdin of `fwhost scan`. Then check, review, commit, and closing the stage. After the push of iteration 3 look at GitHub Actions.
+Iteration 4 (cleanup) built and checked: 13/13, slow checks pass. Review runs; then commit, then closing the stage (old-data/stage-2, full verify.py, stage review). Actions of iteration 3 passed.
+- Sketches of the 15 screens for the contract of stage 3: scratchpad sketch/draw.py, sent to the user as a draft on 2026-12-25; the choice is asked with the contract of stage 3.
 - The user has no devices yet: trials on a board are postponed, not a condition for going on (NOTES.md).
 - No branch but this one may be pushed. Agents are agreed to by the user. Slow commands: run independent ones at the same time.
 - `pio run` cannot work in the container (api.registry.platformio.org is blocked by the user's decision); do not get round that. The storage of GitHub's artifacts is not reachable either.
