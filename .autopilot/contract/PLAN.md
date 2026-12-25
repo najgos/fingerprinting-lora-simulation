@@ -56,12 +56,20 @@ The whole receiver as the person holds it, on the computer: three buttons that b
 For the user to check: the pictures of all screens, made by the finished code. Whether they can be read outdoors and whether the buttons feel right shows only on a device.
 
 ## Stage 4: code for the real devices
-Transmitter and receiver images: radio, screen, buttons, battery, LED, USB, tasks and memory on the ESP32-S3. They compile in GitHub Actions, with ready images as artifacts. Logic is the tested one; only the thin hardware layer is new.
+The whole program of a station and of the receiver, with the code for the parts around the chip: radio, screen, buttons, battery, light, USB cable. The logic is the tested one of the stages 0 to 3. On the computer the same program and drivers run, and only the chips at the pins are played; the check reads every byte the program sends to them and compares it with the data sheets. In GitHub Actions the images are compiled and started in Espressif's emulator of the ESP32-S3, because no board exists yet.
+
+- **E4.K1** Stations and receiver set the radio alike and as the plan says: frequency, spreading factor, bandwidth, power, coding rate, preamble, header, checksum, sync word, antenna switch and clock supply, judged by the bytes that reach the chip. In a walk with a map its settings count. A map with impossible radio settings is refused.
+- **E4.K2** A station as a whole device: it sends in every cycle, at its moment within a fraction of a millisecond, however long the radio takes to begin, also while files are copied to it and saved. New files count at once. The light tells its number, that something is not saved yet, or a fault.
+- **E4.K3** The receiver as a whole device: scans and walks by hand as in stage 3, now through radio, buttons and screen at the pins, give the same recordings. The real screen gets exactly the pictures of stage 3, in at most a fifth of the time at the shortest period.
+- **E4.K4** Faults and side paths of the receiver: a radio that does not answer or has restarted, a battery voltage that jitters, dips for a moment or is really low, files through the serial port in place of the USB disk, also at a bad moment.
+- **E4.K5** After a power cut while a station saves its new files it goes on with the old or the new plan. Flashes of the stages 0 to 3 open in the whole devices with every file.
+- **E4.K6** GitHub Actions leaves the images `transmitter.bin`, `receiver.bin` and `usb-disk.bin`, with pinned libraries. Each one starts in the emulator and runs for half a minute without a fault or restart.
+- **E4.K7** In the emulator, with the real tasks, memory and flash of the ESP32-S3 and with a played radio, a station keeps sending, and the receiver does a whole scan and a walk with the live position by its buttons. The program accepts the recordings. Enough memory stays free.
+
+For the user to check: nothing before the boards are there. Only they show the real radio and its range, the picture and its direction, the true voltage, the speed of the chip and of its flash, Windows with the USB disk. Stage 5 makes the trial programs for that.
 
 ## Stage 5: trial programs and instructions
 Short trial programs for the first start: radio alone, screen alone, buttons alone, USB disk alone (from stage 0). `firmware/README.md`: wiring, flashing on Windows without PlatformIO, copying files, the first start step by step, what to do when a trial fails, licences.
 
 ## Open questions
-- Which TCXO voltage and which antenna switch levels does the maker state (1.8 V and "GPIO38 high to receive, DIO2 to send" come from Meshtastic only)? | before stage 4 | the user attaches the module data sheet, whose site is blocked here
-- RadioLib 7.8.1 or 8.0.0 (new interface)? | before stage 4 | read its release notes and compile both in GitHub Actions
 - May the root README and docs/device-files.md, which say that no firmware exists, be updated? | before stage 5 | ask the user with the exact new text

@@ -624,8 +624,9 @@ def actions():
             line = line.split(";")[0].strip()
             need(not line or line.startswith("${") or re.search(r"#([0-9a-f]{40}|v?\d+\.\d+\.\d+)$", line),
                  f"library without an exact version: {line}")
-    need(len(re.findall(r"uploaded\b", re.sub(r"#.*", "", text))) == 2,
-         "the folder 'uploaded' may appear only in the download and in the describing step")
+    downloads = len(re.findall(r"uses: actions/download-artifact@", text))
+    need(downloads and len(re.findall(r"uploaded\b", re.sub(r"#.*", "", text))) == 1 + downloads,
+         "the folder 'uploaded' may appear only in the downloads and in the describing step")
     number = finished_run("firmware.yml", "firmware", ".github/workflows/firmware.yml")
     r = run("gh", "api", f"repos/{REPOSITORY}/actions/runs/{number}/logs", timeout=120)
     need(r.returncode == 0, f"the log of run {number} cannot be read: {r.stderr.decode()[-200:]}")
@@ -659,12 +660,17 @@ def uploaded_facts(texts, digest):
     """What the run prints about the artifact after fetching it back.
 
     The storage of the artifacts cannot be reached from every place. So the steps must be: upload images/, fetch the
-    artifact into `uploaded`, describe the files there, with no other step between them. The digest of the artifact
+    artifact into `uploaded`, describe the files there, with no other step between them but a download that failed and
+    a pause before it is tried again. The digest of the artifact
     stands in the log of the upload and of the download, which ties both to the artifact that the user gets.
     """
     for text in texts:
         steps = re.split(r"^\S+Z ##\[group\]Run ", text, flags=re.M)
-        for upload, fetch, describe in zip(steps, steps[1:], steps[2:], strict=False):
+        for i in range(2, len(steps)):
+            fetch, describe, first = steps[i - 1], steps[i], i - 2
+            while first > 0 and re.match(r"actions/download-artifact@|sleep \d+\s", steps[first]):
+                first -= 1
+            upload = steps[first]
             if (upload.startswith("actions/upload-artifact@") and re.search(r"Z   path: images/\s*$", upload, re.M)
                     and digest.removeprefix("sha256:") in upload
                     and fetch.startswith("actions/download-artifact@") and digest.removeprefix("sha256:") in fetch
@@ -3226,7 +3232,7 @@ class Receiver:
                                         stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
         self.lines, self.rng, self.bounce = queue.Queue(), rng or random.Random(1), bounce
         threading.Thread(target=self._read, daemon=True).start()
-        self.now, self.log, self.shown = 0, [], []
+        self.now, self.log, self.shown, self.serial = 0, [], [], []
         self.air, self.k, self.coming, self.silent, self.more = air, 0, [], (), []
 
     def _read(self):
@@ -3277,6 +3283,9 @@ class Receiver:
             if line is None:
                 self._crashed()
             t, what, screen = line.rstrip("\n").split(" ", 2)
+            if what == "serial":
+                self.serial.append(bytes.fromhex(screen))
+                continue
             if what == "look":
                 need(int(t) == self.now, f"the answer to 'look' is of {t} instead of {self.now}")
                 if self.shown:
@@ -3684,8 +3693,9 @@ def map_id(raw):
 class Scanner:
     """Does a scan by what the screen says, and knows from the document what it has to say."""
 
-    def __init__(self, folder, seed, site, plan, ppm=0):
+    def __init__(self, folder, seed, site, plan, ppm=0, chips=False):
         self.site, self.rng, self.ppm = site, random.Random(f"by hand {seed}"), ppm
+        self.more = ["--chips", folder / "chips.txt"] if chips else []
         self.what = f"scan {seed}"
         self.flash = new_flash(folder, 512 * 1024, {"plan.csv": plan})
         self.model = folder / "model.bin"
@@ -3696,7 +3706,8 @@ class Scanner:
 
     def power(self):
         """Switches on, opens the scan."""
-        self.rx = Receiver(self.flash, "--ppm", self.ppm, air=Air(self.site, self.rng, loss=0.05), rng=self.rng)
+        self.rx = Receiver(self.flash, "--ppm", self.ppm, *self.more, air=Air(self.site, self.rng, loss=0.05),
+                           rng=self.rng)
         self.rx.look(self.rng.randrange(10_000, 900_000))
         self.enter()
 
@@ -3953,7 +3964,8 @@ def scan_by_hand():
 class Walker:
     """Walks by what the screen says. `fwhost walk` tells what has to stand in the file and on the screen."""
 
-    def __init__(self, folder, seed, site, content, kind, options=(), places=None):
+    def __init__(self, folder, seed, site, content, kind, options=(), places=None, chips=False):
+        self.more = ["--chips", folder / "chips.txt"] if chips else []
         self.site, self.rng, self.kind, self.options = site, random.Random(f"walk by hand {seed}"), kind, options
         self.what, self.places = f"{kind} {seed}", places
         self.flash = new_flash(folder, 1 << 20, content)
@@ -3963,7 +3975,8 @@ class Walker:
         self.answer = 560_000 if self.slow else 100_000
 
     def power(self, **air):
-        self.rx = Receiver(self.flash, *self.options, "--seed", 5, air=Air(self.site, self.rng, **air), rng=self.rng)
+        self.rx = Receiver(self.flash, *self.options, *self.more, "--seed", 5, air=Air(self.site, self.rng, **air),
+                           rng=self.rng)
         self.rx.look(self.rng.randrange(10_000, 900_000))
 
     def walk(self, steps, names, files_chosen):
@@ -4859,6 +4872,860 @@ def older_by_hand():
         screen = rx.tap("middle")[1]
         need(screen.title == "WALK" and screen.has("WAITING"), f"that walk does not begin: {screen.line!r}")
         rx.close()
+
+
+# --- stage 4 ---------------------------------------------------------------------------------------------------------
+# The whole programs of the devices with their drivers. The bytes they send to the chips are read here as the data
+# sheets of the SX1262 (command numbers in hex) and the ST7789 describe them.
+
+BANDWIDTHS = {125: 4, 250: 5, 500: 6}
+OPTIMAL_PA = """2 2 -5,2 1 0,1 1 3,1 2 0,1 1 6,1 2 3,2 2 2,4 1 6,1 1 11,2 1 11,1 1 14,2 1 14,1 1 20,1 1 22,2 2 11,
+3 1 21,1 2 17,4 2 13,1 2 20,1 2 22,2 2 21,3 2 21,1 4 19,1 4 20,3 3 20,2 5 19,1 6 22,2 5 22,3 5 22,3 6 22,
+4 6 22,4 7 22"""
+OPTIMAL_PA = [tuple(map(int, x.split())) for x in OPTIMAL_PA.replace("\n", "").split(",")]  # of RadioLib, from -9 dBm
+
+
+class Chips:
+    """What the log of `--chips` tells: `radio_at` for every begin of sending or listening, the light, the screen."""
+
+    def __init__(self, path, what, restarts=()):
+        self.what, self.buses, self.pins = what, {}, collections.defaultdict(list)
+        self.started, self.screen, last = [], [], 0  # started: (time, "send" or "listen", settings)
+        self.restarts = sorted(restarts)
+        self._forget()
+        for line in path.read_text().splitlines():
+            t, word, *rest = line.split(" ")
+            t = int(t)
+            need(t >= last, f"{what}: the log goes back in time: {line[:60]}")
+            last = t
+            while self.restarts and self.restarts[0] <= t:
+                self.restarts.pop(0)
+                self._forget(known=False)
+            if word == "bus":
+                self.buses[rest[0]] = list(map(int, rest[1:]))
+            elif word == "pin":
+                self.pins[int(rest[0])].append((t, int(rest[1])))
+                if rest == ["42", "0"]:
+                    self._forget()
+            elif word == "radio":
+                out, back = bytes.fromhex(rest[0]), bytes.fromhex(rest[1])
+                need(out and len(out) == len(back), f"{what}: a transfer with unequal sides: {line[:60]}")
+                self._command(t, out)
+            else:
+                need(word in ("command", "data"), f"{what}: a line of the log: {line[:60]}")
+                self.screen.append((t, word, bytes.fromhex(rest[0])))
+        need(self.buses.get("radio", [])[1:] == [0, 7, 8, 9, 41] and 1e6 <= self.buses["radio"][0] <= 16e6,
+             f"{what}: the bus of the radio: {self.buses.get('radio')}")
+
+    def _forget(self, known=True):
+        self.known, self.now, self.registers, self.buffer = known, {}, {}, bytearray(256)
+
+    def _command(self, t, out):
+        code, values = out[0], out[1:]
+        if code == 0x0D:
+            for i, value in enumerate(values[2:]):
+                self.registers[int.from_bytes(values[:2], "big") + i] = value
+        elif code == 0x0E:
+            for i, value in enumerate(values[1:]):
+                self.buffer[(values[0] + i) % 256] = value
+        elif code in (0x82, 0x83, 0xC5, 0x94):
+            now = dict(self.now, sync=bytes(self.registers.get(0x740 + i, b"\x14\x24"[i]) for i in range(2)),
+                       antenna=self.pins[38][-1][1] if self.pins[38] else 0, known=self.known, argument=values)
+            if code == 0x83:
+                first, count = self.now.get(0x8F, b"\0")[0], self.now.get(0x8C, bytes(6))[3]
+                now["bytes"] = bytes(self.buffer[(first + i) % 256] for i in range(count))
+            need(code in (0x82, 0x83), f"{self.what}: listens with breaks or sends a carrier: {out.hex()}")
+            self.started.append((t, "send" if code == 0x83 else "listen", now))
+        elif code in (0x8A, 0x8B, 0x8C, 0x8E, 0x95, 0x97, 0x9D, 0x98, 0x86, 0x08, 0x8F, 0x96):
+            self.now[code] = values
+
+    def judge_radio(self, site, since=0, until=UNPRESSED, sends=True):
+        """Every begin of sending and listening in this time has the settings of the site."""
+        s, found = site.settings, [x for x in self.started if since <= x[0] < until]
+        need(found, f"{self.what}: the radio does nothing between {since} and {until}")
+        for t, how, now in found:
+            if not now["known"]:
+                continue
+            where = f"{self.what}, {how} at {t}"
+            hz = round(int.from_bytes(now.get(0x86, b""), "big") * 32e6 / 2 ** 25)
+            need(abs(hz - site.frequency_hz) <= 100, f"{where}: frequency {hz} Hz instead of {site.frequency_hz}")
+            need(now.get(0x8A) == b"\x01", f"{where}: the packet type is not LoRa")
+            slow = 1 if 2 ** s.sf / s.bw_khz > 16 else 0
+            need(now.get(0x8B, b"")[:4] == bytes([s.sf, BANDWIDTHS[int(s.bw_khz)], 1, slow]),
+                 f"{where}: SF, bandwidth, coding rate, optimisation are {now.get(0x8B, b'').hex()}")
+            packet = now.get(0x8C, b"").ljust(6, b"\xff")
+            need(packet[:3] == b"\0\x08\0" and packet[4:6] == b"\x01\0" and
+                 (packet[3] == s.payload_bytes or how == "listen" and packet[3] >= s.payload_bytes),
+                 f"{where}: preamble, header, length, checksum, IQ are {packet.hex()}")
+            need(now["sync"] == b"\x14\x24", f"{where}: the sync word is {now['sync'].hex()}")
+            need(now.get(0x9D) == b"\x01", f"{where}: DIO2 does not switch the antenna")
+            need(now.get(0x97, b"")[:1] == b"\x02" and 1 <= int.from_bytes(now[0x97][1:4], "big") * 15.625 <= 20_000,
+                 f"{where}: the clock supply (DIO3) is {now.get(0x97, b'').hex()}, not 1.8 V")
+            need(now.get(0x96) == b"\x01", f"{where}: the DC-DC regulator is off")
+            band = now.get(0x98, b"\0\0")
+            need(len(band) == 2 and band[0] * 4e6 <= site.frequency_hz <= band[1] * 4e6,
+                 f"{where}: the image calibration is not for this band: {band.hex()}")
+            need(now["antenna"] == 1, f"{where}: GPIO38 is low")
+            irq = now.get(0x08, bytes(8))
+            both = int.from_bytes(irq[:2], "big") & int.from_bytes(irq[2:4], "big")
+            need(both & (1 if how == "send" else 2), f"{where}: DIO1 does not tell the end of a frame: {irq.hex()}")
+            if how == "listen":
+                need(now["argument"] == b"\xff\xff\xff", f"{where}: listens only for a time: {now['argument'].hex()}")
+            else:
+                power = math.floor(s.tx_dbm)
+                pa, ramp = now.get(0x95, b"").ljust(4, b"\xff"), now.get(0x8E, b"\x80")
+                level = ramp[0] - 256 if ramp[0] > 127 else ramp[0]
+                duty, high, value = OPTIMAL_PA[power + 9]
+                need(pa[2:] == b"\0\x01" and (pa[0], pa[1], level) in ((4, 7, power), (duty, high, value)),
+                     f"{where}: {power} dBm asked for, amplifier {pa.hex()}, level {level}")
+        need(not sends or any(how == "send" for _, how, _ in found), f"{self.what}: nothing is sent")
+
+    def light(self, since, until):
+        """What the light says in this time: `on`, `off`, `fast` or the number of blinks."""
+        changes = [(t, level) for t, level in self.pins[48] if t < until]
+        at_first = [level for t, level in changes if t <= since]
+        inside = [(t, level) for t, level in changes if t > since]
+        level, ups = at_first[-1] if at_first else 0, []
+        for t, new in inside:
+            if new and not level:
+                ups.append(t)
+            level = new
+        if len(ups) < 3:
+            return ("on" if level else "off") if not inside else f"{len(ups)} blinks in {(until - since) / 1e6} s"
+        gaps = [b - a for a, b in zip(ups, ups[1:], strict=False)]
+        if max(gaps) < 1.4 * min(gaps):
+            return "fast" if max(gaps) <= 334_000 else 1 if max(gaps) <= 3_000_000 else f"every {gaps[0]} us"
+        groups, count = [], 1
+        for gap in gaps:
+            if gap >= 1.5 * min(gaps):
+                groups.append(count)
+                count = 1
+            else:
+                count += 1
+        need(len(groups) >= 2 and len(set(groups[1:])) == 1 and groups[0] <= groups[-1],
+             f"{self.what}: the light blinks {groups} times between {since} and {until}")
+        return groups[-1]
+
+
+class Panel:
+    """The ST7789 with 240 x 240 visible of its 240 x 320 dots."""
+
+    def __init__(self, chips):
+        self.chips, self.at, self.next = chips, chips.what, 0
+        self.state, self.dots = {}, [bytearray(480) for _ in range(320)]  # as the program addresses them
+        self.command, self.values, self.window, self.x, self.y = None, b"", [0, 239, 0, 319], 0, 0
+        self.bytes, self.rest = [], b""
+
+    def play(self, until):
+        while self.next < len(self.chips.screen) and self.chips.screen[self.next][0] <= until:
+            t, word, raw = self.chips.screen[self.next]
+            self.next += 1
+            self.bytes.append((t, len(raw)))
+            if word == "data" and self.command == 0x2C:
+                self._write(raw)
+            elif word == "data":
+                self.values += raw
+                self._set()
+            for code in raw if word == "command" else b"":
+                self.command, self.values, self.rest = code, b"", b""
+                self.state[code] = b""
+                if code == 0x2C:
+                    self.x, self.y = self.window[0], self.window[2]
+                if code == 0x01:
+                    self.state = {}
+
+    def _set(self):
+        self.state[self.command] = self.values
+        if self.command in (0x2A, 0x2B) and len(self.values) == 4:
+            first = 0 if self.command == 0x2A else 2
+            self.window[first:first + 2] = struct.unpack(">HH", self.values)
+
+    def _write(self, raw):
+        raw, (x0, x1, y0, y1) = self.rest + raw, self.window
+        need(x0 <= x1 < 320 and y0 <= y1 < 320, f"{self.at}: a window that does not exist: {self.window}")
+        at, end = 0, len(raw) // 2 * 2
+        while at < end:
+            count = min(end - at, 2 * (x1 + 1 - self.x))
+            need(self.y <= y1, f"{self.at}: more dots than the window {self.window} has")
+            row = self.dots[self.y]
+            if len(row) < 640 and x1 >= 240:
+                row.extend(bytes(640 - len(row)))
+            row[2 * self.x:2 * self.x + count] = raw[at:at + count]
+            at += count
+            self.x += count // 2
+            if self.x > x1:
+                self.x, self.y = x0, self.y + 1
+        self.rest = raw[end:]
+
+    def picture(self):
+        """The visible dots, 565, as a person sees them: rows from the top, in the direction of the connector."""
+        need(all(c in self.state for c in (0x11, 0x29, 0x21)), f"{self.at}: the screen is asleep, off or not inverted")
+        need(self.state.get(0x3A, b"")[:1] in (b"\x55", b"\x05"), f"{self.at}: no 16 bits for a dot")
+        turn = self.state.get(0x36, b"\0")[0]
+        need(not turn & 0x08, f"{self.at}: red and blue are exchanged")
+        rows = []
+        for y in range(240):
+            row = bytearray()
+            for x in range(240):
+                a, b = (319 - y if turn & 0x80 else y), (239 - x if turn & 0x40 else x)
+                if turn & 0x20:  # rows and columns are exchanged
+                    a, b = b, a
+                row += self.dots[a][2 * b:2 * b + 2].ljust(2, b"\0")
+            rows.append(bytes(row))
+        return rows
+
+
+def turned(rows):
+    """The four ways to hold a picture."""
+    dots = [[row[i:i + 2] for i in range(0, 480, 2)] for row in rows]
+    for _ in range(4):
+        yield [b"".join(row) for row in dots]
+        dots = [list(row) for row in zip(*dots[::-1], strict=True)]
+
+
+def in_565(picture):
+    raw = picture.raw
+    dots = [((raw[i] >> 3) << 11 | (raw[i + 1] >> 2) << 5 | raw[i + 2] >> 3).to_bytes(2, "big")
+            for i in range(0, len(raw), 3)]
+    return [b"".join(dots[i:i + 240]) for i in range(0, len(dots), 240)]
+
+
+def play_station(flash, events, log, *options, before=(), ok=True):
+    """[(time, word, rest)] of what `fwhost transmitter` prints."""
+    text = "".join(f"{t} {what}\n" for t, what in sorted(events, key=lambda e: e[0]))
+    r = fw(*before, "transmitter", flash, *options, "--chips", log, data=text.encode(), ok=ok, timeout=120)
+    return [(int(t), word, " ".join(rest)) for t, word, *rest in
+            (line.split(" ") for line in r.stdout.decode().splitlines())]
+
+
+def judge_sender(what, site, number, air, shown, since, until, ppm=0, battery=185, slack=150):
+    """In every cycle that lies in this time the station has sent its frame, at its place."""
+    want = {}
+    for k in range(air.next_cycle(since), air.next_cycle(until) - 1):
+        want[k] = air.begin(k) + (2 * number - 1) * air.period // QUARTERS
+    need(len(want) >= 8, f"{what}: the check has too few cycles")
+    got = [(t, raw) for t, word, raw in shown if word == "sent" and since <= t < until - air.period]
+    limit = slack + abs(ppm) * air.period / 1e6
+    for k, end in want.items():
+        near = [(t, raw) for t, raw in got if abs(t - end) < air.period / 2]
+        need(len(near) == 1, f"{what}: {len(near)} frames in cycle {k}, at {end}")
+        need(abs(near[0][0] - end) <= limit, f"{what}: the frame of cycle {k} ends {near[0][0] - end} us off")
+        need(near[0][1].upper() == frame_hex(site, number, air.counter + k, battery),
+             f"{what}: cycle {k}: sent {near[0][1]}")
+
+
+@criterion("E4.K1", "stations and receiver set the radio alike and as the plan or map says, by the bytes to the chip")
+def radio_bytes():
+    kinds = [dict(FAST), dict(sf=12, bw_khz=125), dict(sf=11, bw_khz=250, tx_dbm=-3.5), dict(sf=7, bw_khz=500),
+             dict(sf=9, bw_khz=250, tx_dbm=18.9), dict(sf=10, payload_bytes=33, tx_dbm=0),
+             dict(sf=8, payload_bytes=255, sub_band="869.4-869.65")]
+    with tempfile.TemporaryDirectory(dir=TEMP) as folder:
+        folder = pathlib.Path(folder)
+
+        def one(i):
+            where = folder / f"r{i}"
+            where.mkdir()
+            radio = dict(kinds[i])
+            site, plan = make_site(f"radio {i}", width=20.0, height=10.0, frames=2, **radio)
+            other = {n: c for n, c in (("route.csv", route_of(site, [(1, 1), (9, 9)])[0]),)}
+            log = where / "station.txt"
+            flash = new_flash(where, 256 * 1024, {"plan.csv": plan, "station.txt": b"2\r\n"})
+            air = Air(site, random.Random(i), loss=0)
+            until = 14 * air.period
+            events = [(0, "battery 3700"), *air.frames(range(13), silent=(2,)), (until, "off")]
+            shown = play_station(flash, events, log, ok=False)
+            chips = Chips(log, f"station with {radio}")
+            chips.judge_radio(site)
+            at_pins = [(round(t + 300 + frame_us(site)), now["bytes"].hex()) for t, how, now in chips.started
+                       if how == "send"]
+            printed = [(t, raw.lower()) for t, word, raw in shown if word == "sent"]
+            need(len(printed) >= 4 and all(abs(a[0] - b[0]) <= 3 and a[1] == b[1]
+                                           for a, b in zip(at_pins, printed, strict=False)),
+                 f"{chips.what}: the pins say {at_pins[:2]}, printed is {printed[:2]}")
+
+            log = where / "receiver.txt"
+            rx = Receiver(new_flash(where, 512 * 1024, {"plan.csv": plan, **other}), "--chips", log, air=air)
+            screen = rx.look(300_000)
+            rx.open("Scan" if i % 2 else "Refresh walk")
+            begun = rx.now
+            screen = rx.look(2 * air.period + 1_100_000)
+            rx.tap("middle")
+            screen = rx.look(2 * air.period)
+            need(any(re.fullmatch(r"[1-4] -\d+.*", t) for t in screen.texts), f"{radio}: heard is {screen.line!r}")
+            rx.close()
+            Chips(log, f"receiver with {radio}").judge_radio(site, begun - 1_000_000, sends=False)
+
+        parallel(one, range(len(kinds)))
+
+        # A walk with a map: its settings count, not those of the only plan, which is of another site.
+        site, plan = make_site(width=20.0, height=10.0, frames=2, **FAST)
+        other = make_site("far away", width=30.0, height=20.0, sf=8)[1]
+        raw = map_with(map_of(folder, site), particles=100)
+        log = folder / "map.txt"
+        air = Air(site, random.Random(1), loss=0)
+        rx = Receiver(new_flash(folder, 512 * 1024, {"map.bin": raw}), "--chips", log, air=air)
+        rx.open("Walk")
+        begun = rx.now
+        need_signals(rx, site, rx.look(2_000_000))
+        rx.close()
+        Chips(log, "a walk with a map").judge_radio(site, begun - 1_000_000, sends=False)
+        need(other != plan, "the check itself is wrong")
+
+        # Impossible radio settings in a map with a right checksum
+        for change in ({"sf": 5}, {"sf": 13}, {"bandwidth": 0}, {"bandwidth": 62_500}, {"frequency": 915_000_000},
+                       {"frequency": 0}, {"payload": 9}, {"period": 0}, {"period": 60}):
+            flash = new_flash(folder, 512 * 1024, {"map.bin": map_with(raw, **change), "plan.csv": plan})
+            r = fw("map", flash, "map.bin", ok=False)
+            refusal(r, f"a map with {change}")
+            rx = Receiver(flash, "--chips", folder / "bad.txt")
+            rx.look(200_000)
+            screen = rx.pick("Walk")[1]
+            for _ in range(3):
+                if screen.title == "WHICH MAP?":
+                    screen = rx.pick("map.bin")[1]
+            need(screen.has("MAP REFUSED") and screen.is_message, f"a map with {change}: {screen.line!r}")
+            rx.close()
+
+
+@criterion("E4.K2", "a station as a whole device sends at its moment, also while files are saved; its light is right",
+           slow=True)
+def station_device():
+    with tempfile.TemporaryDirectory(dir=TEMP) as folder:
+        folder = pathlib.Path(folder)
+        site, plan = make_site(frames=2, **FAST)
+        slow_site, slow_plan = make_site("slow", sf=9)
+        faults = []
+
+        def place(name, **content):
+            where = folder / name
+            where.mkdir()
+            return where, new_flash(where, 512 * 1024, {n.replace("_", "."): c for n, c in content.items()})
+
+        def at_its_place(job):
+            number, delay, ppm, fast = job
+            its, its_plan = (site, plan) if fast else (slow_site, slow_plan)
+            name = f"station {number}, delay {delay}, {'fast' if fast else 'slow'}"
+            where, flash = place(name.replace(", ", "-"), plan_csv=its_plan, station_txt=f" {number}\n".encode())
+            air = Air(its, random.Random(str(job)), loss=0)
+            cycles = 60 if fast else 25
+            until = air.begin(cycles)
+            events = [(0, "battery 3700"), *air.frames(range(cycles), silent=(number,)), (until, "off")]
+            shown = play_station(flash, events, where / "log", "--send-delay", delay, "--ppm", ppm, "--seed", number,
+                                 ok=False)
+            judge_sender(name, its, number, air, shown, 9 * air.period, until, ppm)
+            chips = Chips(where / "log", name)
+            chips.judge_radio(its)
+            light = chips.light(5_000_000, until)
+            need(light == number, f"{name}: the light says {light}")
+
+        parallel(at_its_place, [(n, d, 0 if n == 1 else p, f) for n, d, p, f in (
+            (1, 0, 0, True), (2, 1000, 30, True), (3, 300, -30, True), (4, 700, 30, True), (1, 900, 0, False),
+            (4, 0, -30, False))])
+
+        # Files are copied to a sending station; the new ones count when they are saved.
+        def copied(job):
+            number, erase = job
+            name = f"copying to station {number}, erase {erase}"
+            where, flash = place(f"copy{number}", plan_csv=plan, station_txt=b"%d" % number,
+                                 **{f"old{i}_txt": bytes([i]) * 9000 for i in range(8)})
+            new = where / "new.csv"
+            new_site, new_plan = make_site("new place", width=70.0, frames=3, sf=8)
+            new.write_bytes(new_plan)
+            other = where / "other.txt"
+            other.write_bytes(random.Random(2).randbytes(60_000))
+            air = Air(site, random.Random(number), loss=0)
+            copy = air.begin(20)
+            events = [(0, "battery 3480"), *air.frames(range(200), silent=(number,)), (air.begin(12), "connect"),
+                      (copy, f"copy other.txt {other}"), (copy + 300_000, f"copy plan.csv {new}")]
+            saves = copy + 5_300_000
+            events = [e for e in events if e[0] < saves + 100_000]
+            later = Air(new_site, random.Random(number), start=saves + 2_000_000, loss=0)
+            events += later.frames(range(60), silent=(number,)) + [(later.begin(60), "eject"),
+                                                                    (later.begin(62), "off")]
+            shown = play_station(flash, events, where / "log", "--erase", erase, "--seed", 5, ok=False)
+            said = [(t, w) for t, w, _ in shown if w != "sent"]
+            need([w for _, w in said] in (["disk-on", "saved", "disk-off", "saved"], ["disk-on", "saved", "disk-off"]),
+                 f"{name}: {said}")
+            saved = said[1][0]
+            need(saves - 100_000 <= saved <= saves + 6_000_000, f"{name}: saved at {saved}, expected about {saves}")
+            judge_sender(name, site, number, air, shown, 9 * air.period, min(saves, saved), battery=174)
+            begin = max(later.start, saved) + 12 * later.period
+            need(not [t for t, w, raw in shown if w == "sent" and t > saved + 200_000
+                      and raw.lower().startswith(site.id)], f"{name}: frames of the old plan after saving")
+            judge_sender(name, new_site, number, later, shown, begin, later.begin(59), battery=174)
+            chips = Chips(where / "log", name)
+            chips.judge_radio(site, 0, copy)
+            chips.judge_radio(new_site, saved + 200_000, later.begin(59))
+            for a, b, want in ((2_000_000, copy, number), (copy + 1_000_000, saves - 500_000, "on"),
+                               (saved + 5_000_000, later.begin(59), number)):
+                if b - a > 1_500_000:
+                    light = chips.light(a, b)
+                    need(light == want or b - a < 4_000_000 and want == number, f"{name}: the light says {light}, "
+                                                                               f"not {want}, from {a} to {b}")
+            found = files(flash)
+            need(found["plan.csv"] == new_plan and found["other.txt"] == other.read_bytes() and len(found) == 11,
+                 f"{name}: the files are {sorted(found)}")
+
+        parallel(copied, [(1, 0), (2, 45), (4, 45)])
+
+        # Missing and wrong files, a radio that fails or restarts
+        def fault(job):
+            name, content, trouble = job
+            where, flash = place(name.replace(" ", "-"), **content)
+            air = Air(site, random.Random(name), loss=0)
+            good, number = where / "good", where / "number"
+            good.write_bytes(plan)
+            number.write_bytes(b"3")
+            events, back = [(0, "battery 3700")], 20_000_000
+            if trouble:
+                events += [(0 if trouble == "from the start" else 8_000_000,
+                            "radio restart" if trouble == "restart" else "radio off")]
+                events += [] if trouble == "restart" else [(back, "radio on")]
+                back = 8_000_000 if trouble == "restart" else back
+            else:
+                events += [(15_000_000, "connect"), (15_500_000, f"copy plan.csv {good}"),
+                           (15_600_000, f"copy station.txt {number}")]
+                back = 21_000_000
+            cycles = (back + 40_000_000) // air.period
+            until = air.begin(cycles)
+            events += [*air.frames(range(cycles), silent=(3,)), (until, "off")]
+            shown = play_station(flash, events, where / "log", ok=False)
+            restarts = [t for t, e in events if e in ("radio restart", "radio on")]
+            chips = Chips(where / "log", name, restarts)
+            judge_sender(name, site, 3, air, shown, back + 10_000_000 + 12 * air.period, until)
+            chips.judge_radio(site, back)
+            light = chips.light(back + 15_000_000, until)
+            need(light == 3, f"{name}: at the end the light says {light}")
+            if trouble != "restart":
+                begin = 5_000_000 if trouble in (None, "from the start") else 13_000_000
+                light = chips.light(begin, 14_900_000 if not trouble else 19_900_000)
+                need(light == "fast", f"{name}: during the fault the light says {light}")
+                quiet = [t for t, w, _ in shown if w == "sent" and begin - 4_800_000 < t < back]
+                need(not quiet, f"{name}: sends during the fault at {quiet[:3]}")
+
+        both = {"plan_csv": plan, "station_txt": b"3\n"}
+        for name, content, trouble in [
+                ("no files", {}, None), ("no number", {"plan_csv": plan}, None),
+                ("station 5", {"plan_csv": plan, "station_txt": b"5"}, None),
+                ("a cut plan", {"plan_csv": plan[:-40], "station_txt": b"3"}, None),
+                ("the radio fails", both, "later"), ("the radio is dead at first", both, "from the start"),
+                ("the radio restarts", both, "restart")]:
+            faults.append((name, content, trouble))
+        parallel(fault, faults)
+
+
+@criterion("E4.K3", "the receiver as a whole device: scan and walk through radio and pins, right pictures in time",
+           slow=True)
+def receiver_device():
+    with tempfile.TemporaryDirectory(dir=TEMP) as folder:
+        folder = pathlib.Path(folder)
+
+        def scan_one(seed):
+            where = folder / f"s{seed}"
+            where.mkdir()
+            site, plan = make_site(width=20.0, height=10.0, frames=20, **FAST)
+            person = Scanner(where, seed, site, plan, ppm=[0, 60, -60][seed % 3], chips=True)
+            person.work(24, 2)
+            same_files(person.flash, person.model, person.what)
+            field_scan(where, site, files(person.flash))
+
+        def walk_one(seed):
+            where = folder / f"w{seed}"
+            where.mkdir()
+            site, plan = make_site("fast", **FAST) if seed % 2 else make_site()
+            route, places = route_of(site, [(5, 5), (55, 5), (55.5, 20.25), (10, 35), (0, 0), (60, 40), (30, 20)])
+            content = {"plan.csv": plan, "map.bin": map_with(map_of(where, site), particles=100), "route.csv": route}
+            kind = "Refresh walk" if seed == 2 else "Walk"
+            names = ["--map", "map.bin"] if kind == "Walk" else ["--plan", "plan.csv"]
+            person = Walker(where, seed, site, content, kind, ["--ppm", 30, *(["--erase", 45, "--calculate", 1500]
+                                                                             if seed == 4 else [])], places, chips=True)
+            person.power(loss=0.1)
+            person.walk(14, [*names, "--route", "route.csv"], {})
+            person.rx.close()
+            same_files(person.flash, person.model, person.what)
+
+        parallel(lambda job: job[0](job[1]), [(walk_one, 1), (walk_one, 2), (walk_one, 4), (scan_one, 1), (scan_one, 2),
+                                              (scan_one, 3)])
+
+        # The pictures on the real screen are those of `shot`, and they come fast enough.
+        site, plan = make_site("fast", **FAST)
+        content = {"plan.csv": plan, "map.bin": map_with(map_of(folder, site), particles=100),
+                   "plan-2.csv": make_site()[1], "route.csv": route_of(site, [(5, 5), (55, 5), (30, 30)])[0]}
+        log, shots = folder / "log", folder / "shots"
+        shots.mkdir()
+        rx = Receiver(new_flash(folder, 1 << 20, content), "--chips", log, "--shots", shots,
+                      air=Air(site, random.Random(3), loss=0.02))
+        taken = []
+
+        def shot():
+            """At a moment when nothing changes any more."""
+            for _ in range(200):
+                line = rx.look(3000).line
+                count = len(rx.shown)
+                rx.look(12_000)
+                if len(rx.shown) == count:
+                    break
+            rx.send(rx.now + 1, f"shot p{len(taken)}")
+            taken.append((rx.now, f"p{len(taken)}", line))
+            rx.look(1)
+
+        rx.look(400_000)
+        shot()
+        rx.tap("down")
+        shot()
+        rx.pick("Scan")
+        shot()
+        rx.pick("plan.csv")
+        rx.look(1_500_000)
+        shot()
+        rx.tap("middle")
+        shot()
+        rx.tap("middle")
+        rx.until(lambda s: s.has("STAND STILL"), 3_000_000)
+        shot()
+        rx.tap("down")
+        shot()
+        rx.pick("Finish scan")
+        shot()
+        rx.tap("down")
+        rx.pick("Information")
+        shot()
+        rx.tap("middle")
+        rx.open("Walk", plan="plan.csv", map="map.bin", route="route.csv")
+        shot()
+        rx.look(1_000_000)
+        rx.tap("middle")
+        rx.until(lambda s: re.fullmatch(r"\d+:\d\d", s.texts[0]), 5_000_000)
+        walk_begins = rx.now
+        for i in range(12):
+            rx.look(2_300_000)
+            if i in (2, 5, 7):
+                rx.tap("middle")
+            shot()
+        walk_ends = rx.now
+        rx.close()
+        chips = Chips(log, "the screen")
+        speed, *rest = chips.buses.get("screen", [0])
+        need(rest == [3, 44, 43] and 1e6 <= speed <= 40e6, f"the bus of the screen: {chips.buses.get('screen')}")
+        panel, way = Panel(chips), None
+        for t, name, line in taken:
+            panel.play(t)
+            want = in_565(Picture(shots, name))
+            fits = [i for i, rows in enumerate(turned(panel.picture())) if rows == want]
+            need(fits, f"{name}, {line!r}: the screen has not got the picture of 'shot', {different(panel, want)}")
+            way = fits if way is None else [i for i in way if i in fits]
+            need(way, f"{name}: the picture is turned in another way than before")
+        panel.play(UNPRESSED)
+        need(panel.bytes[0][0] < 1_000_000, "the screen stays dark for more than 1 s after power-up")
+        used = sum(n for t, n in panel.bytes if walk_begins <= t < walk_ends) * 8 / speed
+        used /= (walk_ends - walk_begins) / 1e6
+        need(used <= 0.2, f"in a walk at the shortest period the screen takes {used:.0%} of the time")
+
+
+def different(panel, want):
+    least = min((sum(a != b for a, b in zip(rows, want, strict=True)) for rows in turned(panel.picture())))
+    return f"{least} rows are different"
+
+
+def request(number, text):
+    """A request of the serial fallback as it arrives."""
+    body = f"{number} {text}".encode()
+    return "serial " + (b"\n@%08x " % zlib.crc32(body) + body + b"\n").hex()
+
+
+def answers(lines):
+    """{number: [answers]} from the bytes of the device."""
+    found = {}
+    for line in lines.split(b"\n"):
+        whole = re.fullmatch(rb".*@([0-9a-fA-F]{8}) ((\d+) (.*?))\r?", line, re.S)
+        if whole and int(whole[1], 16) == zlib.crc32(whole[2]):
+            found.setdefault(int(whole[3]), []).append(whole[4].decode())
+    return found
+
+
+def putting(start, name, content):
+    """The requests that bring a file, numbered from `start`."""
+    import base64
+    parts = [content[i:i + 3072] for i in range(0, len(content), 3072)]
+    return [(start, f"put {len(content)} {zlib.crc32(content):08x} {name}"),
+            *((start + 1 + i, f"data {i * 3072} {base64.b64encode(p).decode()}") for i, p in enumerate(parts)),
+            (start + 1 + len(parts), "end")]
+
+
+@criterion("E4.K4", "faults and side paths of the receiver: radio, jittering or low battery, files by the serial port")
+def side_paths():
+    with tempfile.TemporaryDirectory(dir=TEMP) as folder:
+        folder = pathlib.Path(folder)
+        site, plan = make_site(width=20.0, height=10.0, frames=20, **FAST)
+        yard_plan = make_site("yard", width=30.0, height=10.0)[1]
+
+        def hold(name, content, air=True, at_first=()):
+            where = folder / name
+            where.mkdir()
+            flash = new_flash(where, 512 * 1024, content)
+            rx = Receiver(flash, "--chips", where / "log", air=Air(site, random.Random(name), loss=0) if air else None)
+            rx.flash, rx.path = flash, where / "log"
+            for text in at_first:
+                rx.send(0, text)
+            return rx
+
+        def weak(rx, seconds):
+            begin = len(rx.shown)
+            for _ in range(seconds * 2):
+                rx.look(500_000)
+            return any(s.has("BATTERY WEAK") for _, s in rx.shown[begin:])
+
+        def battery(_):
+            rx = hold("battery", {"plan.csv": plan}, air=False, at_first=["battery 3805"])
+            screen = rx.look(10_000_000)
+            need(abs(float(screen.volt[:-1]) - 3.805) <= 0.026, f"3.805 V: {screen.line!r}")
+            begin = len(rx.shown)
+            for i in range(300):
+                rx.send(rx.now + 200_000, f"battery {3795 + 20 * (i % 2)}")
+            rx.look(1)
+            need(len(rx.shown) - begin <= 13, f"a jittering voltage changes the screen {len(rx.shown) - begin} times "
+                                              "in 60 s")
+            rx.send(rx.now + 1, "battery 3300")
+            rx.send(rx.now + 100_000, "battery 3800")
+            need(not weak(rx, 30), "a dip of 0.1 s makes the battery weak")
+            rx.send(rx.now + 1, "battery 3440")
+            need(weak(rx, 60), "a voltage of 3.44 V is not reported within 60 s")
+            screen = rx.look()
+            need(screen.is_message and screen.says("receiver 3.4"), f"a weak battery: {screen.line!r}")
+            rx.ok()
+            rx.close()
+
+        def radio(_):
+            rx = hold("dead at first", {"plan.csv": plan}, at_first=["radio off"])
+            screen = rx.until(lambda s: s.is_message, 5_100_000)
+            need(screen.has("RADIO FAILED"), f"a dead radio at power-up: {screen.line!r}")
+            need(rx.ok().title == "RECEIVER", f"after RADIO FAILED: {rx.look().line!r}")
+            rx.send(rx.now + 1, "radio on")
+            on = [rx.now]
+            rx.open("Scan")
+            rx.look(10_000_000 + 2 * rx.air.period)
+            need_signals(rx, site, rx.look())
+            need(not any(s.has("RADIO FAILED") for t, s in rx.shown if t > on[0]), "RADIO FAILED comes twice")
+            # during a measurement
+            rx.tap("middle")
+            rx.tap("middle")
+            rx.until(lambda s: s.has("STAND STILL"), 3_000_000)
+            rx.send(rx.now + 1, "radio off")
+            screen = rx.look(1_000_000)
+            need(screen.title == "SCAN" and screen.has("STAND STILL"), f"the radio fails: {screen.line!r}")
+            screen = rx.until(lambda s: not s.has("STAND STILL"), 12_000_000)
+            screen = rx.until(lambda s: s.is_message, 5_100_000)
+            need(screen.has("RADIO FAILED"), f"after the measurement: {screen.line!r}")
+            screen = rx.ok()
+            need(screen.is_ready and screen.measurement == (1, 2), f"after RADIO FAILED the scan: {screen.line!r}")
+            rx.send(rx.now + 1, "radio on")
+            on.append(rx.now)
+            rx.look(10_000_000 + 2 * rx.air.period)
+            need_signals(rx, site, rx.look())
+            rx.send(rx.now + 1, "radio restart")
+            on.append(rx.now)
+            rx.look(10_000_000 + 2 * rx.air.period)
+            need_signals(rx, site, rx.look())
+            need(rx.look().title == "SCAN", f"a restarted radio: {rx.look().line!r}")
+            rx.off()
+            for i, t in enumerate(on):
+                Chips(rx.path, "after a fault", on).judge_radio(site, t, on[i + 1] if i + 1 < len(on) else UNPRESSED,
+                                                                sends=False)
+
+        def ask(rx, requests, after=30_000):
+            """Sends requests one after the other; the last answer to each."""
+            got, begin = [], len(rx.serial)
+            for number, text in requests:
+                rx.send(rx.now + after, request(number, text))
+                for _ in range(100):
+                    rx.look(5000)
+                    said = [a for a in answers(b"".join(rx.serial[begin:])).get(number, []) if a != "busy"]
+                    if said:
+                        break
+                need(said, f"no answer to {text[:40]!r}")
+                got.append(said[-1])
+            return got
+
+        def serial(_):
+            rx = hold("serial", {"plan.csv": plan})
+            rx.look(300_000)
+            free = rx.look().get(r"free (\d+\.\d) MB")
+            blob = random.Random(1).randbytes(150_000)
+            got = ask(rx, putting(1, "big.txt", blob))
+            need(got[-1] == "done" and set(got[:-1]) == {"go"}, f"a file by the serial port: {set(got)}")
+            now = rx.look(200_000).get(r"free (\d+\.\d) MB")
+            need(now and free and float(now[0]) <= float(free[0]) - 0.1, f"free {free} MB before, {now} after")
+            got = ask(rx, [(100, "delete plan.csv"), *putting(101, "neu.csv", yard_plan)])
+            need(got[0] == got[-1] == "done", f"another plan: {got}")
+            screen = rx.open("Scan")
+            need(screen.has("nodes 8"), f"the new plan does not count: {screen.line!r}")
+            got = ask(rx, [(200, f"put 5 {zlib.crc32(b'hello'):08x} no.txt"), (201, "delete big.txt"), (202, "list 0")])
+            need(got[0].startswith("error") and got[1].startswith("error") and got[2].startswith("data "),
+                 f"requests before a scan: {[g[:30] for g in got]}")
+            need(rx.look().title == "SCAN", f"requests before a scan: {rx.look().line!r}")
+            rx.tap("up")
+            need(rx.look(100_000).title == "RECEIVER", f"back: {rx.look().line!r}")
+
+            # The disk is there: it is taken over and goes.
+            pc = folder / "pc.txt"
+            pc.write_bytes(b"from the disk")
+            rx.send(rx.now + 1000, "connect")
+            need(rx.look(400_000).title == "USB DISK", f"connected: {rx.look().line!r}")
+            rx.send(rx.now + 1000, f"copy disk.txt {pc}")
+            rx.look(1_000_000)
+            got = ask(rx, putting(300, "serial.txt", b"from the port"))
+            need(got[-1] == "done", f"while the disk is there: {got}")
+            screen = rx.look(200_000)
+            if screen.is_message:
+                need(screen.has("SAVED"), f"after the disk: {screen.line!r}")
+                screen = rx.ok()
+            need(screen.title == "RECEIVER", f"after the disk: {screen.line!r}")
+            rx.off()
+            found = files(rx.flash)
+            need(sorted(found) == ["big.txt", "disk.txt", "neu.csv", "serial.txt"] and found["big.txt"] == blob
+                 and found["disk.txt"] == b"from the disk" and found["serial.txt"] == b"from the port",
+                 f"the files are {sorted(found)}")
+
+        parallel(lambda job: job(0), [battery, radio, serial])
+
+
+@criterion("E4.K5", "a station survives a power cut while it saves; flashes of the stages 0 to 3 open in both devices")
+def device_flashes():
+    with tempfile.TemporaryDirectory(dir=TEMP) as folder:
+        folder = pathlib.Path(folder)
+        site, plan = make_site(frames=2, **FAST)
+        new_site, new_plan = make_site("new place", frames=3, **FAST)
+        new = folder / "new.csv"
+        new.write_bytes(new_plan)
+        old = new_flash(folder, 256 * 1024, {"plan.csv": plan, "station.txt": b"2", "note.txt": b"n" * 5000})
+        events = [(0, "battery 3700"), (100_000, "connect"), (300_000, f"copy plan.csv {new}"),
+                  (7_000_000, "battery 3700")]
+        copy = folder / "copy.bin"
+        shutil.copy(old, copy)
+        text = "".join(f"{t} {e}\n" for t, e in events).encode()
+        total = operations("transmitter", copy, "--chips", folder / "log", data=text)
+        need(files(copy)["plan.csv"] == new_plan and total >= 3, f"copying needs {total} operations")
+
+        def cut(n):
+            flash, log = folder / f"cut{n}.bin", folder / f"cut{n}.txt"
+            shutil.copy(old, flash)
+            play_station(flash, events, log, before=("--cut", n), ok=False)
+            found = files(flash)
+            need(found["plan.csv"] in (plan, new_plan) and found["station.txt"] == b"2"
+                 and found["note.txt"] == b"n" * 5000 and len(found) == 3, f"cut {n}: files {sorted(found)}")
+            now = site if found["plan.csv"] == plan else new_site
+            air = Air(now, random.Random(n), loss=0)
+            events_after = [(0, "battery 3700"), *air.frames(range(30), silent=(2,)), (air.begin(30), "off")]
+            judge_sender(f"after cut {n}", now, 2, air, play_station(flash, events_after, log, ok=False),
+                         9 * air.period, air.begin(30))
+            flash.unlink()
+
+        parallel(cut, cuts(total, 40))
+
+        sets = sorted((ROOT / "firmware/tests/old-data").glob("stage-*"))
+        need([s.name for s in sets][:4] == [f"stage-{i}" for i in range(4)], "sets of old data are gone")
+        for one in sets:
+            flash = folder / f"{one.name}.bin"
+            flash.write_bytes(lzma.decompress((one / "flash.bin.xz").read_bytes()))
+            _, *rows = (one / "expected.txt").read_text().splitlines()
+            want = {n: (int(size), digest) for size, digest, n in (r.split(" ", 2) for r in rows)
+                    if not n.startswith(".")}
+            rx = Receiver(flash, "--chips", folder / "old.txt")
+            need(rx.look(300_000).title == "RECEIVER", f"{one.name}: {rx.look().line!r}")
+            rx.pick("Information")
+            rx.close()
+            play_station(flash, [(0, "battery 3700"), (3_000_000, "off")], folder / "old.txt", ok=False)
+            found = {n: (len(c), hashlib.sha256(c).hexdigest()) for n, c in files(flash).items()}
+            need(found == want, f"{one.name}: files {sorted(found)}")
+
+
+IMAGES = ["receiver.bin", "transmitter.bin", "usb-disk.bin"]
+
+
+def latest_logs():
+    """The logs of the run of firmware.yml on this version, and the digest of its artifact."""
+    number = finished_run("firmware.yml", "firmware", ".github/workflows/firmware.yml")
+    r = run("gh", "api", f"repos/{REPOSITORY}/actions/runs/{number}/logs", timeout=120)
+    need(r.returncode == 0, f"the log of run {number} cannot be read: {r.stderr.decode()[-200:]}")
+    logs = zipfile.ZipFile(io.BytesIO(r.stdout))
+    listed = json.loads(run("gh", "api", f"repos/{REPOSITORY}/actions/runs/{number}/artifacts").stdout)["artifacts"]
+    images = [a for a in listed if a["name"] == "firmware-images"]
+    need(images, f"no artifact firmware-images in run {number}")
+    return ([re.sub(r"\x1b\[[0-9;]*m", "", logs.read(n).decode(errors="replace")) for n in logs.namelist()],
+            max(images, key=lambda a: a["created_at"])["digest"])
+
+
+def emulated(texts, word):
+    """The values of the lines `emulator WORD ...`, each line once."""
+    found = []
+    for text in texts:
+        for line in re.findall(rf"^\S+Z emulator {word} (.*?)\s*$", text, re.M):
+            found += [line.split(" ")] if line.split(" ") not in found else []
+    return found
+
+
+@criterion("E4.K6", "GitHub Actions leaves the three images with pinned libraries, and each starts in the emulator")
+def device_images():
+    ini = (ROOT / "firmware/platformio.ini").read_text()
+    for name in ("transmitter", "receiver", "usb-disk"):
+        need(re.search(rf"^\[env:{name}\]", ini, re.M), f"platformio.ini has no environment {name}")
+    for library in ("jgromes/RadioLib", "adafruit/Adafruit-ST7735-Library", "adafruit/Adafruit-GFX-Library"):
+        need(re.search(rf"github\.com/{library}(\.git)?#", ini, re.I), f"platformio.ini does not pin {library}")
+    texts, digest = latest_logs()
+    facts = uploaded_facts(texts, digest)
+    listed = sorted(set(re.findall(r"^\S+Z image (\S+) \d+\s*$", facts, re.M)))
+    need(listed == IMAGES, f"the artifact holds {listed} instead of {IMAGES}")
+    for name in IMAGES:
+        check_image(facts, name)
+    ran = {name: list(map(int, rest)) for name, *rest in emulated(texts, "image")}
+    need(sorted(ran) == IMAGES, f"in the emulator ran {sorted(ran)}")
+    for name, (seconds, starts, faults) in ran.items():
+        need(seconds >= 30 and starts == 1 and faults == 0,
+             f"{name} in the emulator: {seconds} s, {starts} starts, {faults} faults")
+
+
+@criterion("E4.K7", "in the emulator, with real tasks and flash, a station sends, and scan and walk are accepted")
+def in_emulator():
+    import base64
+    need((ROOT / "firmware/tests/emulator.py").is_file(), "firmware/tests/emulator.py does not exist")
+    texts, _ = latest_logs()
+    held = {"receiver": {}, "transmitter": {}}
+    for device, name, *raw in emulated(texts, "file"):
+        held[device][name] = base64.b64decode(raw[0]) if raw else b""
+    ends = {device: list(map(int, rest)) for device, *rest in emulated(texts, "end")}
+    need(ends == {"receiver": [1, 0], "transmitter": [1, 0]}, f"starts and faults: {ends}")
+    memory = {device: int(free) for device, free in emulated(texts, "memory")}
+    need(sorted(memory) == ["receiver", "transmitter"] and min(memory.values()) >= 30_000, f"free memory: {memory}")
+    stacks = emulated(texts, "stack")
+    need({s[0] for s in stacks} == set(held) and all(int(s[2]) >= 800 for s in stacks), f"free stacks: {stacks}")
+
+    content = held["receiver"]
+    with tempfile.TemporaryDirectory(dir=TEMP) as folder:
+        folder = pathlib.Path(folder)
+        site, plan = make_site("emulator", width=10.0, height=10.0, frames=5, **FAST)
+        need(content.get("plan.csv") == plan, f"the receiver does not hold the plan of the site 'emulator': "
+                                              f"{sorted(content)}")
+        done = {tuple(m[:2]) for m in measurements(content, site) if m[2]}
+        need(done == set(every(site)), f"measured are {len(done)} of {len(every(site))}")
+        field_scan(folder, site, content)
+        rows = [m[3] for m in measurements(content, site) if m[2]]
+        share = sum(map(len, rows)) / (4 * site.frames_per_direction * len(rows))
+        need(share >= 0.98, f"only {share:.0%} of the frames are recorded")
+        walks = {n: c for n, c in content.items() if n.startswith("walk-")}
+        raw_map = next((c for c in content.values() if c.startswith(b"LMAP")), None)
+        need(len(walks) == 1 and raw_map, f"walks {sorted(walks)}, a map: {bool(raw_map)}")
+        walk = next(iter(walks.values()))
+        text = walk.decode()
+        need(len(re.findall(r"^\d+,live,", text, re.M)) >= 10, "a walk with fewer than 10 positions")
+        need(len(re.findall(r"^\d+,point,", text, re.M)) >= 2, "a walk with fewer than 2 presses")
+        need(re.search(r"^\d+,end,.*\n\Z", text, re.M), "the walk has no end")
+        field_walk(folder, walk, site, raw_map)
+    sent = [bytes.fromhex(x[0]) for x in emulated(texts, "sent")]
+    need(len(sent) >= 50, f"the station has sent {len(sent)} frames")
+    counters = [int.from_bytes(raw[5:9], "big") for raw in sent]
+    need(all(raw[:4] == sent[0][:4] and raw[4] == sent[0][4] for raw in sent), "frames of another site or station")
+    need(counters == sorted(counters) and counters[-1] - counters[0] <= len(counters) * 1.1,
+         f"the counters of the station: {counters[:5]} ... {counters[-3:]}")
 
 
 def main():
