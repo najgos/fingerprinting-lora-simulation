@@ -36,3 +36,7 @@
 - stage 1, stage review | for stage 2, first task: take opening, writing, committing, recovery and the room calculation of a recording out of `Scan` into a shared class, and `number_of`/`next_name` for `walk-` too, or they get copied
 - stage 1, stage review | verify.py: no criterion is marked slow; those of stage 1 take 33 to 100 s each
 - stage 1, stage review | for stage 4: with 5.7 MB of recordings and 40,000 nodes one `start` makes about 800 reads of 128 bytes, a skip 2,600, a power-up 33,000 (9 MB): measure on the board; a flash of a station joins old-data/stage-4
+- contract 7 | the first task (taking the recording out of `Scan`) ends with E1.K3, K4, K6 and K7 run by `--only`: they are marked slow and do not run with `--stage 2`
+- contract 7 | E2.K1 (11 s), K3 (23 s) and K7 (18 s) are slow: mark K1 and K7 so from stage 3 on
+- contract 7 | not noticed by the checks, tried with a reference program: an `end` earlier than a late frame, and `fits` that forgets the 100 presses, and a live position not limited to the area once more after rounding: the reviewer of the walk looks at them in the code
+- contract 7 | for stage 3: a walk shows site id, map id and the number of checkpoints; after a refused map no older one is taken without asking
