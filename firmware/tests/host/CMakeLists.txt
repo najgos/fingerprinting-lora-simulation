@@ -10,8 +10,7 @@ set(CMAKE_CXX_STANDARD_REQUIRED ON)
 set(CMAKE_CXX_EXTENSIONS OFF)
 add_compile_options(-O2 -g)  # no build type: those define NDEBUG, and the checks inside littlefs must stay on
 
-add_library(littlefs STATIC ${DEPS}/littlefs/lfs.c ${DEPS}/littlefs/lfs_util.c)
-target_include_directories(littlefs SYSTEM PUBLIC ${DEPS}/littlefs)
+add_library(littlefs STATIC ${FIRMWARE}/common/littlefs/lfs.c ${FIRMWARE}/common/littlefs/lfs_util.c)
 target_compile_definitions(littlefs PRIVATE LFS_NO_DEBUG LFS_NO_WARN LFS_NO_ERROR)  # they would print on stdout
 
 set(FATFS ${DEPS}/esp-idf/components/fatfs)
@@ -24,7 +23,6 @@ target_include_directories(fatfs SYSTEM PUBLIC ${FATFS}/src ${FATFS}/diskio esp-
 
 add_executable(fwhost
     main.cpp
-    littlefs_files.cpp
     scan_player.cpp
     session_player.cpp
     simulated_flash.cpp
@@ -35,6 +33,7 @@ add_executable(fwhost
     ${FIRMWARE}/common/disk_session.cpp
     ${FIRMWARE}/common/fat_volume.cpp
     ${FIRMWARE}/common/frame.cpp
+    ${FIRMWARE}/common/littlefs_files.cpp
     ${FIRMWARE}/common/measurements.cpp
     ${FIRMWARE}/common/plan.cpp
     ${FIRMWARE}/common/radio_settings.cpp
@@ -50,3 +49,13 @@ add_executable(fwhost
 target_include_directories(fwhost PRIVATE ${FIRMWARE}/common)
 target_compile_options(fwhost PRIVATE -Wall -Wextra)
 target_link_libraries(fwhost PRIVATE littlefs fatfs)
+
+# Random use of the store, see test_histories.py.
+add_executable(store_histories
+    store_histories.cpp
+    simulated_flash.cpp
+    ${FIRMWARE}/common/littlefs_files.cpp
+    ${FIRMWARE}/common/store.cpp)
+target_include_directories(store_histories PRIVATE ${FIRMWARE}/common)
+target_compile_options(store_histories PRIVATE -Wall -Wextra)
+target_link_libraries(store_histories PRIVATE littlefs fatfs)

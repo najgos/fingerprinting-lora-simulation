@@ -100,6 +100,7 @@ private:
     Status commit();
     Status free_blocks(uint32_t& blocks);
     Status check_room();
+    uint32_t fitting(uint32_t free) const;
     uint32_t measurement_bytes() const;
     std::string row(uint8_t station, uint32_t seq) const;
 
@@ -115,7 +116,7 @@ private:
 
     std::string name_, next_name_;    // of the recording, empty while there is none; and of a new one
     uint32_t size_ = 0;               // of the recording
-    std::unique_ptr<Writer> writer_;  // of the recording, from the first measurement on
+    std::unique_ptr<Writer> writer_;  // of the recording
     bool needs_line_end_ = true;      // the last line of the recording may be cut
     bool uncommitted_ = false;
 

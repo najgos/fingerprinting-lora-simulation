@@ -24,9 +24,11 @@ bool SimulatedFlash::save() const {
     return file.good();
 }
 
-void SimulatedFlash::read(uint32_t address, void* data, uint32_t size) const {
+bool SimulatedFlash::read(uint32_t address, void* data, uint32_t size) {
+    if (is_off_) return false;
     check(address, size);
     std::memcpy(data, &bytes_[address], size);
+    return true;
 }
 
 bool SimulatedFlash::begin(FlashOperation operation) {
@@ -34,7 +36,8 @@ bool SimulatedFlash::begin(FlashOperation operation) {
     return ++operations_ == cut_at_;
 }
 
-void SimulatedFlash::program(uint32_t address, const void* data, uint32_t size) {
+bool SimulatedFlash::program(uint32_t address, const void* data, uint32_t size) {
+    if (is_off_) return false;
     check(address, size);
     const bool cut = begin(FlashOperation::program);
     const auto* from = static_cast<const uint8_t*>(data);
@@ -45,10 +48,12 @@ void SimulatedFlash::program(uint32_t address, const void* data, uint32_t size) 
         }
     }
     std::copy_n(from, cut ? size / 2 : size, bytes_.begin() + address);
-    if (cut) power_off();
+    if (cut) fail();
+    return !cut;
 }
 
-void SimulatedFlash::erase(uint32_t address) {
+bool SimulatedFlash::erase(uint32_t address) {
+    if (is_off_) return false;
     check(address, BLOCK_BYTES);
     const bool cut = begin(FlashOperation::erase);
     const auto block = bytes_.begin() + address;
@@ -56,8 +61,20 @@ void SimulatedFlash::erase(uint32_t address) {
     if (cut) {
         std::mt19937 random(cut_at_);  // the same bytes in every run
         std::generate_n(block + BLOCK_BYTES / 2, BLOCK_BYTES / 2, random);
-        power_off();
+        fail();
     }
+    return !cut;
+}
+
+void SimulatedFlash::fail() {
+    if (path_.empty()) is_off_ = true;
+    else power_off();
+}
+
+void SimulatedFlash::power_on(uint32_t cut_at) {
+    is_off_ = false;
+    operations_ = 0;
+    cut_at_ = cut_at;
 }
 
 void SimulatedFlash::check(uint32_t address, uint32_t size) const {

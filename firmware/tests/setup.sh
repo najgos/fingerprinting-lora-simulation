@@ -33,8 +33,6 @@ fetch() {
     git -C "$folder" -c advice.detachedHead=false checkout --quiet --force "$3"
 }
 
-# littlefs 2.11.3 (BSD-3-Clause): the version inside esp_littlefs 1.23.1, which the Arduino core 3.3.13 brings
-fetch littlefs https://github.com/littlefs-project/littlefs 6cb4e86540eca0d9ba62500a298385c9d863c8be
 # FatFs R0.15 with the changes of Espressif (licence of ChaN, BSD-like with one clause; the files around it Apache-2.0),
 # from the commit of ESP-IDF the Arduino core 3.3.13 was built from
 fetch esp-idf https://github.com/espressif/esp-idf a45de8ccca14543ede6e6342f1e16931a9c601ac components/fatfs

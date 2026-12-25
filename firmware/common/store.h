@@ -28,6 +28,10 @@ public:
     // again. A replaced file is complete with it: only now the new content takes the place of the old one.
     Status commit();
 
+    // For a recording that is not empty, before its room is calculated: from now on only its content takes free
+    // blocks, as long as no other file is written.
+    Status prepare_room();
+
 private:
     friend class Store;
     Writer(Store& store, std::unique_ptr<OpenFile> file, std::string replaces);

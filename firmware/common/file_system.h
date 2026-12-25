@@ -1,11 +1,12 @@
-// What the store needs from the file system below it. On the board this is the littlefs of the Arduino core, on a
-// computer littlefs itself on a simulated flash.
+// What the store needs from the file system below it, which is littlefs (littlefs_files.h).
 #pragma once
 
 #include <cstdint>
 #include <memory>
 #include <string>
 #include <vector>
+
+#include "flash.h"
 
 // `interrupted`: the computer has not finished copying to the USB disk.
 enum class Status { ok, not_found, no_space, bad_name, damaged_disk, interrupted, failed };
@@ -25,9 +26,11 @@ public:
     virtual Status seek(uint32_t position) = 0;  // where the next `read` begins; behind the end it reads nothing
     virtual Status write(const void* data, uint32_t size) = 0;
     virtual Status sync() = 0;  // when it returns ok, everything written so far survives a power cut
+    virtual Status leave_folder() = 0;  // a file that is not empty, opened to append: it has blocks of its own then
 };
 
-// Files in one folder, with their exact names. A power cut leaves each operation done or not done, never half done.
+// Files in one folder, with their exact names. The folder has blocks too, and the content of small files is in them.
+// A power cut leaves each operation done or not done, never half done.
 // An open file cannot be renamed, replaced or removed: close it first.
 class FileSystem {
 public:
@@ -37,6 +40,8 @@ public:
     virtual Status rename(const std::string& from, const std::string& to) = 0;  // replaces an existing `to` at once
     virtual Status remove(const std::string& name) = 0;
     virtual Status free_blocks(uint32_t& blocks) = 0;  // of BLOCK_BYTES each
-};
 
-constexpr uint32_t BLOCK_BYTES = 4096;  // the smallest part of the flash that can be erased
+    // The folder takes the blocks now that it would take one day because of what is in it. Afterwards it only grows
+    // with new names and with files in it that get longer.
+    virtual Status arrange_folder() = 0;
+};

@@ -97,6 +97,7 @@ public:
     }
     Status write(const void*, uint32_t) override { return Status::failed; }
     Status sync() override { return Status::failed; }
+    Status leave_folder() override { return Status::failed; }
 
 private:
     std::ifstream file_;

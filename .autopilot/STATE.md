@@ -9,12 +9,12 @@ Stage: 1 / 5, contract 6 approved by the user on 2026-12-24
 Iteration: 4 / 12
 No progress: 0 / 2
 Passing: all of E0; E1.K1 to E1.K8
-Running: builder, iteration 4
+Running: none
 Lock: cse_01YBX8EeGLkXehdB18gRbnXh, since 2026-12-24 21:54
 Waiting for: none
 
 ## Now
-Iteration 3 done, verdict FIX. Iteration 4: the three BLOCKING tasks, builder at work.
+Iteration 4 done, verdict OK. Next: iteration 5, cleanup.
 - The user has no devices yet: trials on a board are postponed, not a condition for going on (NOTES.md).
 - No branch but this one may be pushed. Agents are agreed to by the user. Slow commands: run independent ones at the same time.
 - `pio run` cannot work in the container (api.registry.platformio.org is blocked by the user's decision); do not get round that. The storage of GitHub's artifacts is not reachable either.
@@ -23,9 +23,9 @@ Iteration 3 done, verdict FIX. Iteration 4: the three BLOCKING tasks, builder at
 - [x] plan and frame: reading and refusing plans, station.txt, frame, time on air, radio settings; `fwhost plan` and `station` (E1.K2)
 - [x] stations: the logic of a transmitter and the fake radio; `fwhost stations` (E1.K1)
 - [x] scan with its storage: internal files, one replacement beside an appended file, time of flash operations; clock, measurements, order, repeat, skip, power-up; `fwhost scan` (E1.K3, E1.K4, E1.K5)
-- [ ] BLOCKING: replacing or renaming a file (also creating a recording) can silently overwrite another file: while littlefs moves `.new` to another directory pair it hides the file after it, and its blocks count as free (review 3, scripts in scratchpad s1r3: damage.py, damage7.py, real1.py, ren.cpp)
-- [ ] BLOCKING: `fits K` promises too much with a few small files, when the folder grows during the scan (s1r3: repro.py, full2.py)
-- [ ] BLOCKING: `fits` is 0 with one free block beyond the reserve, though 8 measurements follow (s1r3: misc.py)
+- [x] BLOCKING: replacing or renaming a file (also creating a recording) can silently overwrite another file: while littlefs moves `.new` to another directory pair it hides the file after it, and its blocks count as free (review 3, scripts in scratchpad s1r3: damage.py, damage7.py, real1.py, ren.cpp)
+- [x] BLOCKING: `fits K` promises too much with a few small files, when the folder grows during the scan (s1r3: repro.py, full2.py)
+- [x] BLOCKING: `fits` is 0 with one free block beyond the reserve, though 8 measurements follow (s1r3: misc.py)
 - [ ] cleanup
 
 ## What failed

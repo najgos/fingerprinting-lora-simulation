@@ -9,8 +9,12 @@ Status status_of(int result) {
     return Status::failed;
 }
 
-SimulatedFlash& flash_of(const lfs_config* config) {
-    return *static_cast<SimulatedFlash*>(config->context);
+Flash& flash_of(const lfs_config* config) {
+    return *static_cast<Flash*>(config->context);
+}
+
+int result_of(bool good) {
+    return good ? LFS_ERR_OK : LFS_ERR_IO;
 }
 
 class LittlefsFile : public OpenFile {
@@ -38,6 +42,14 @@ public:
         return status_of(lfs_file_write(&lfs_, &file_, data, size));
     }
     Status sync() override { return status_of(lfs_file_sync(&lfs_, &file_)); }
+    Status leave_folder() override {
+        // A write lets the file go when it is longer than `inline_max`.
+        const lfs_size_t longest = lfs_.inline_max;
+        lfs_.inline_max = 0;
+        const Status status = write("", 0);
+        lfs_.inline_max = longest;
+        return status == Status::ok ? sync() : status;
+    }
 
 private:
     lfs_t& lfs_;
@@ -49,42 +61,50 @@ private:
 
 }  // namespace
 
-LittlefsFiles::LittlefsFiles(SimulatedFlash& flash) {
-    config_.context = &flash;
-    config_.read = [](const lfs_config* c, lfs_block_t block, lfs_off_t offset, void* data, lfs_size_t size) {
-        flash_of(c).read(block * c->block_size + offset, data, size);
-        return 0;
+lfs_config littlefs_config(Flash& flash, uint32_t lookahead_bytes) {
+    lfs_config config{};
+    config.context = &flash;
+    config.read = [](const lfs_config* c, lfs_block_t block, lfs_off_t offset, void* data, lfs_size_t size) {
+        return result_of(flash_of(c).read(block * c->block_size + offset, data, size));
     };
-    config_.prog = [](const lfs_config* c, lfs_block_t block, lfs_off_t offset, const void* data, lfs_size_t size) {
-        flash_of(c).program(block * c->block_size + offset, data, size);
-        return 0;
+    config.prog = [](const lfs_config* c, lfs_block_t block, lfs_off_t offset, const void* data, lfs_size_t size) {
+        return result_of(flash_of(c).program(block * c->block_size + offset, data, size));
     };
-    config_.erase = [](const lfs_config* c, lfs_block_t block) {
-        flash_of(c).erase(block * c->block_size);
-        return 0;
+    config.erase = [](const lfs_config* c, lfs_block_t block) {
+        return result_of(flash_of(c).erase(block * c->block_size));
     };
-    config_.sync = [](const lfs_config*) { return 0; };
-    // The values of the ESP32-S3 in the Arduino core 3.3.13 (sdkconfig, CONFIG_LITTLEFS_...).
-    config_.read_size = 128;
-    config_.prog_size = 128;
-    config_.cache_size = 512;
-    config_.lookahead_size = 128;
-    config_.block_cycles = 512;
-    config_.block_size = BLOCK_BYTES;
-    config_.block_count = flash.size() / BLOCK_BYTES;
+    config.sync = [](const lfs_config*) { return 0; };
+    // The values of the Arduino core 3.3.13 for the ESP32-S3, with which the first flashes were written.
+    config.read_size = 128;
+    config.prog_size = 128;
+    config.cache_size = 512;  // the largest file without a block of its own, too
+    config.lookahead_size = lookahead_bytes;
+    config.block_cycles = 512;
+    config.compact_thresh = BLOCK_BYTES / 2;  // for `arrange_folder`
+    config.block_size = BLOCK_BYTES;
+    config.block_count = flash.size() / BLOCK_BYTES;
+    return config;
 }
 
-LittlefsFiles::~LittlefsFiles() {
+void LittlefsFiles::unmount() {
     if (mounted_) lfs_unmount(&lfs_);
+    mounted_ = false;
 }
 
 Status LittlefsFiles::format() {
+    unmount();
+    config_ = littlefs_config(flash_, lookahead_bytes_);
     return status_of(lfs_format(&lfs_, &config_));
 }
 
 Status LittlefsFiles::mount() {
+    unmount();
+    config_ = littlefs_config(flash_, lookahead_bytes_);
     const Status status = status_of(lfs_mount(&lfs_, &config_));
     mounted_ = status == Status::ok;
+    // Finishes a rename that a power cut has interrupted: until then littlefs hides another file (its issue 1227).
+    // After an error in this the next calls report it.
+    if (mounted_) lfs_fs_mkconsistent(&lfs_);
     return status;
 }
 
@@ -111,7 +131,7 @@ Status LittlefsFiles::open(const std::string& name, OpenMode mode, std::unique_p
     return status;
 }
 
-// The board refuses to rename, replace and remove open files (EBUSY of esp_littlefs), littlefs itself does not.
+// littlefs itself does not refuse this for open files.
 Status LittlefsFiles::rename(const std::string& from, const std::string& to) {
     if (open_.count(from) + open_.count(to) > 0) return Status::failed;
     return status_of(lfs_rename(&lfs_, from.c_str(), to.c_str()));
@@ -119,9 +139,6 @@ Status LittlefsFiles::rename(const std::string& from, const std::string& to) {
 
 Status LittlefsFiles::remove(const std::string& name) {
     if (open_.count(name) > 0) return Status::failed;
-    lfs_info info;  // the board looks for the file first, and calls `lfs_remove` only when there is one
-    const int found = lfs_stat(&lfs_, name.c_str(), &info);
-    if (found < 0) return status_of(found);
     return status_of(lfs_remove(&lfs_, name.c_str()));
 }
 
@@ -130,4 +147,10 @@ Status LittlefsFiles::free_blocks(uint32_t& blocks) {
     const uint32_t all = config_.block_count;
     blocks = used >= 0 && static_cast<uint32_t>(used) < all ? all - used : 0;  // blocks may be counted twice
     return status_of(used);
+}
+
+// littlefs writes a pair of blocks of the folder anew when it is full, and divides it if more than half a block is still
+// valid. `lfs_fs_gc` does it now, with every pair of which more than half a block is written.
+Status LittlefsFiles::arrange_folder() {
+    return status_of(lfs_fs_gc(&lfs_));
 }

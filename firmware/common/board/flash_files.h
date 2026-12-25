@@ -1,11 +1,31 @@
-// The files in the flash of the board: littlefs of the Arduino core, through its POSIX calls. Its classes `File` and
-// `FS` hide errors.
+// The files in the flash of the board, in the partition `files`.
 #pragma once
 
-#include "file_system.h"
+#include <esp_partition.h>
 
-class FlashFiles : public FileSystem {
+#include "littlefs_files.h"
+
+class Partition : public Flash {
 public:
+    bool find(const char* label);  // to be called first; false when there is none
+
+    uint32_t size() const override { return partition_->size; }
+    bool read(uint32_t address, void* data, uint32_t size) override;
+    bool program(uint32_t address, const void* data, uint32_t size) override;
+    bool erase(uint32_t address) override;
+
+private:
+    bool check(esp_err_t error);
+
+    const esp_partition_t* partition_ = nullptr;
+    bool has_failed_ = false;
+};
+
+// All calls come from one task: nothing here has a lock.
+class FlashFiles : private Partition, public LittlefsFiles {
+public:
+    FlashFiles() : LittlefsFiles(static_cast<Partition&>(*this)) {}
+
     enum class Start {
         ok,
         formatted,     // ok too: the partition was new, or held something else
@@ -16,14 +36,8 @@ public:
     Start start();
     bool format();  // deletes all files; after Start::unreadable
 
-    uint32_t size() const { return size_; }  // of the partition, in bytes
-
-    Status list(std::vector<FileInfo>& found) override;
-    Status open(const std::string& name, OpenMode mode, std::unique_ptr<OpenFile>& file) override;
-    Status rename(const std::string& from, const std::string& to) override;
-    Status remove(const std::string& name) override;
-    Status free_blocks(uint32_t& blocks) override;
+    using Partition::size;  // in bytes
 
 private:
-    uint32_t size_ = 0;
+    bool has_littlefs();
 };

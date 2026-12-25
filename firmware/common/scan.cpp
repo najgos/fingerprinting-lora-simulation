@@ -142,7 +142,9 @@ void Scan::read_on() {
         state_ = State::closed;
         return show(ScanNews::failed);
     }
-    if (name_.empty()) create_recording();  // without room for it `start` and `skip` say so
+    // Without room for it `start` and `skip` say so.
+    if (name_.empty()) create_recording();
+    if (!name_.empty()) open_recording();
     std::optional<Measurement> target = reader_->interrupted();
     if (!target || skipped_.has(*target)) target = first_open();
     reader_.reset();
@@ -254,7 +256,13 @@ Status Scan::open_recording() {
         const Status status = create_recording();
         if (status != Status::ok) return status;
     }
-    return store_.append(name_, writer_);
+    uint32_t free = 0;
+    Status status = free_blocks(free);
+    if (status == Status::ok && free == 0) status = Status::no_space;
+    if (status == Status::ok) status = store_.append(name_, writer_);
+    if (status == Status::ok) status = writer_->prepare_room();
+    if (status != Status::ok) writer_.reset();
+    return status;
 }
 
 Status Scan::write(const std::string& text) {
@@ -319,14 +327,23 @@ uint32_t Scan::measurement_bytes() const {
     return start + STATIONS * plan_.frames * frame + end;
 }
 
-// Whether the whole measurement fits. While the last block of a file grows, its older version stays: one block more.
+// How many whole measurements fit into so many free blocks. The recording is open, so it has at least one block.
+uint32_t Scan::fitting(uint32_t free) const {
+    // When a pair of blocks of the folder has been written very often, littlefs once takes two more, but only while more
+    // than an eighth of the flash is free.
+    if (free > 32) free -= 2;
+    if (!writer_ || free == 0) return 0;
+    // While the last block of a file grows, its older version stays: that is the block that is not counted.
+    const uint32_t blocks = std::max<uint32_t>(file_blocks(size_), 1) + free - 1;
+    return (bytes_in_blocks(blocks) - size_) / measurement_bytes();
+}
+
 Status Scan::check_room() {
     uint32_t free = 0;
     const Status status = free_blocks(free);
     if (status != Status::ok) return status;
-    uint32_t needed = file_blocks(size_ + measurement_bytes()) - file_blocks(size_) + 1;
-    if (skipped_.has(*target_)) needed = std::max(needed, file_blocks(marks_bytes(skipped_)));
-    return needed <= free ? Status::ok : Status::no_space;
+    const bool marks_fit = !skipped_.has(*target_) || file_blocks(marks_bytes(skipped_)) <= free;
+    return marks_fit && fitting(free) > 0 ? Status::ok : Status::no_space;
 }
 
 void Scan::tell_what_fits() {
@@ -337,9 +354,6 @@ void Scan::tell_what_fits() {
         }
     }
     uint32_t free = 0;
-    if (!name_.empty() && free_blocks(free) == Status::ok && free > 1) {
-        const uint32_t room = bytes_in_blocks(file_blocks(size_) + free - 1) - size_;
-        news.fitting = std::min(news.left, room / measurement_bytes());
-    }
+    if (free_blocks(free) == Status::ok) news.fitting = std::min(news.left, fitting(free));
     view_.show(news);
 }

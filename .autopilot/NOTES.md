@@ -38,3 +38,6 @@
 - stage 1, review 3 | `fits` does not count the room for skip marks (40,000 nodes: 10330 became 10295 after the first skip)
 - stage 1, review 3 | marks of sites no longer used stay in the flash, up to 20 kB each, invisible to the user
 - stage 1, review 3 | scan.cpp `write`: after a failed commit `size_` counts the lost bytes, so `check_room` can be one block off
+- stage 1, review 4 | board/flash_files.cpp `start()`: when reading the flash itself fails it answers `unreadable`, and the trial then advises `format`, which deletes everything; answer `failed` when `has_failed_` is set
+- stage 1, review 4 | test_scan.py `play_case`: `except AssertionError` also hides a crash of `fwhost scan`; catch only the `put`
+- stage 1, review 4 | the damage by a rename could be reported in littlefs issue 1227; that is for the user to decide

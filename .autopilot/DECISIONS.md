@@ -11,7 +11,7 @@ Commands (Linux; run in the repository root):
 ## Technology
 - **pioarduino 55.03.313** (Arduino 3.3.13, ESP-IDF 5.5.6, Apache-2.0), pinned by its release URL, with PlatformIO Core 6.2.0 from PyPI. Its compiler, core and tools have fixed addresses on GitHub, so a build can be repeated (only some small Python helpers of the build are taken in open ranges). The official platform offers Arduino 2.0.17 (old) or 4.x (just out). Changing later touches only `platformio.ini`.
 - **Compiling in the cloud container:** `pio run` does not work there, because PlatformIO Core 6.2.0 fetches `platformio/tool-scons` from api.registry.platformio.org, which the user keeps blocked. This is not got round, also not with the copy on github.com/pioarduino/registry: GitHub Actions is the only build with PlatformIO. In the container the sources are only compiled as a quick check, with the compiler and the core from github.com and the core's own flag files, by a script outside the project (scratchpad).
-- **Libraries** are pinned by git tag or commit, with licences listed in `firmware/README.md`: Adafruit ST7735 and ST7789 Library 1.12.0, Adafruit GFX 1.13.0 (BSD), Adafruit BusIO 1.17.4 (MIT), RadioLib 7.8.1 or 8.0.0 (MIT, see open questions). The core brings littlefs, FatFs and TinyUSB.
+- **Libraries** are pinned by git tag or commit, with licences listed in `firmware/README.md`: Adafruit ST7735 and ST7789 Library 1.12.0, Adafruit GFX 1.13.0 (BSD), Adafruit BusIO 1.17.4 (MIT), RadioLib 7.8.1 or 8.0.0 (MIT, see open questions). The core brings FatFs and TinyUSB; littlefs is our own copy (see "File store").
 - **One `firmware/platformio.ini`** with one environment per image.
 - **Hardware-free logic, thin hardware layer.** Everything but pins, SPI, radio chip, USB and flash driver compiles with `g++` on Linux and does not include `Arduino.h`; the screen code draws on an `Adafruit_GFX` object, on the computer on its `GFXcanvas16`. Proven with a sample on 2026-12-24: GFX canvas to PNG, littlefs on a simulated flash, FAT image read by mtools and fsck.fat. Logic gets the time as an argument and never reads a clock itself.
 - **Host tests**: C++ built with CMake, driven by pytest, with `lorasim` as the reference.
@@ -48,13 +48,13 @@ Commands (Linux; run in the repository root):
 - Measured in Espressif's emulator: 3.6 kB of stack for an import with names of 240 characters. About 1 MB of PSRAM is left beside the disk image.
 
 ## File store (`firmware/common/store.*`, `file_system.h`)
-- `FileSystem`/`OpenFile` is the boundary: littlefs on the simulated flash here, the file API of the Arduino core on the board (it does not expose littlefs itself). `Store` holds all shared logic and compiles without exceptions and RTTI.
+- `FileSystem`/`OpenFile` is littlefs on the computer and on the board alike (`littlefs_files.*`); `Flash` (`flash.h`: read, write, erase) is the only part that differs. `Store` holds all shared logic and compiles without exceptions and RTTI. After one flash error every further call fails until the restart, because going on may damage files (littlefs issues 1228, 1229).
 - `Store::replace` and `append` give a `Writer`, one at a time. `commit()` means "survives a power cut", for a replaced file also the moment of the swap. Errors stick, because littlefs reports success for a sync after a failed write.
-- On the board `FileSystem` is built on the POSIX calls of the mount path (`open`, `write`, `fsync`, `rename`, `unlink` with errno), not on the `File`/`FS` classes, whose `flush()` hides errors; free blocks come from `LittleFS.totalBytes()` and `usedBytes()`. A file that is open cannot be renamed, replaced or removed there (EBUSY).
-- 4 blocks stay in reserve before a new name is written: on a flash full of small files littlefs stops the program with an assertion. The `Store` constructor lets littlefs finish a rename that a power cut interrupted, or it would hide an untouched file.
+- On the board `Flash` is the partition `files`. The littlefs of the Arduino core and its file API are no longer used (until iteration 4 of stage 1 they were).
+- 4 blocks stay in reserve before a new name is written: on a flash full of small files littlefs stops the program with an assertion. A rename that a power cut interrupted is finished when the flash is opened, or it would hide an untouched file.
 - `Store` keeps the names in memory. Case is compared with `ff_wtoupper` of FatFs, as on the disk.
 - Names that start with a dot are internal (`.new` is the temporary file). Names Windows cannot show are refused.
-- The host uses littlefs 2.11.3 (BSD-3-Clause, commit 6cb4e865) with the settings of Arduino core 3.3.13.
+- Our own littlefs 2.11.3 (BSD-3-Clause, commit 6cb4e865) in `firmware/common/littlefs`, with one change: the search for free blocks counts every stored name as used, whatever move is pending. Without it a rename between two pairs of folder blocks can overwrite the file after the old name (upstream issue 1227 knows only the hiding, not the damage). Rejected: repairing the hiding as pull requests 1232 and 1233 do, which leaves a second gap; `lfs_fs_gc` before the rename, which only makes the damage rarer.
 
 ## Shared code for plan and radio (`firmware/common/`)
 - `read_plan(OpenFile&, Plan&)` returns the reason of a refusal, or an empty text; it takes any open file. `Plan` keeps the number of nodes and the file position of every 64th node (2.5 kB for 40,000); `read_node` goes through at most 64 lines and fails when the file no longer matches.
@@ -70,7 +70,7 @@ Commands (Linux; run in the repository root):
 - Skip marks: one internal file per site, `.skipped-SITEID`, one bit per node and direction (at most 20 kB), always replaced whole; removed before a new recording is created.
 - A new recording appears only with its whole head (temporary file, then rename). The line end after a power-up is written with the first start, so a power-up without a measurement changes no recording.
 - Rows: 10 bytes per cycle in memory, written every 64 rows right after a frame, the rest with the row of the end. A measurement broken off still gets its rows.
-- Room is calculated from the block layout of littlefs, on top of the reserve of 4 blocks; walks need the same.
+- Room is calculated from the block layout of littlefs, on top of the reserve of 4 blocks; walks need the same. `fits` and `check_room` share one rule (`Scan::fitting`). Opening a scan gives the recording its own blocks and lets the folder take what it will need; 2 more blocks are held back when more than 32 are free.
 - `fwhost scan` also prints `failed` when the flash cannot be read or written. `fwhost radio` also answers `clock`, `heard` and `cycle`, for tests.
 - On the ESP32 `int32_t` is `long`: write `std::max<int32_t>(x, 0)`, or it compiles only on the computer.
 

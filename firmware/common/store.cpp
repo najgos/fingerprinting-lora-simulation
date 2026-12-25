@@ -104,12 +104,12 @@ Status Writer::commit() {
     return status_;
 }
 
+Status Writer::prepare_room() {
+    if (status_ == Status::ok) status_ = file_ ? file_->leave_folder() : Status::failed;
+    return status_ == Status::ok ? store_.files_.arrange_folder() : status_;
+}
+
 Store::Store(FileSystem& files) : files_(files) {
-    // When the power fails while a file is renamed, littlefs 2.11.3 hides another file until the first writing call,
-    // and only then finishes the renaming. This call changes nothing itself, but makes littlefs finish. `remove` is not
-    // enough: on the board (esp_littlefs 1.23.1, `vfs_littlefs_unlink`) it first looks for the file with `lfs_stat`,
-    // which only reads, and returns when there is none. `vfs_littlefs_rename` calls `lfs_rename` in any case.
-    files_.rename(TEMPORARY, TEMPORARY);
     files_.remove(TEMPORARY);
 }
 

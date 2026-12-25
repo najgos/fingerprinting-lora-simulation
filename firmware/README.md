@@ -124,12 +124,11 @@ Everything has a fixed version.
 
 | Part | Version | Licence |
 |---|---|---|
-| [pioarduino platform](https://github.com/pioarduino/platform-espressif32), which brings the parts below and the compiler | 55.03.313 | Apache-2.0 |
+| [pioarduino platform](https://github.com/pioarduino/platform-espressif32), which brings the compiler and the parts below except littlefs | 55.03.313 | Apache-2.0 |
 | [Arduino core for ESP32](https://github.com/espressif/arduino-esp32) | 3.3.13 | LGPL-2.1-or-later |
 | [ESP-IDF](https://github.com/espressif/esp-idf) | 5.5.6 (`a45de8ccca1`) | Apache-2.0 |
 | [TinyUSB](https://github.com/hathach/tinyusb) | `ad7c83db8` | MIT |
-| [esp_littlefs](https://github.com/joltwallet/esp_littlefs) | 1.23.1 | MIT |
-| [littlefs](https://github.com/littlefs-project/littlefs) | 2.11.3 | BSD-3-Clause |
+| [littlefs](https://github.com/littlefs-project/littlefs), not the copy of the Arduino core | 2.11.3 with [one change](common/littlefs/README.md) | BSD-3-Clause |
 | [FatFs](http://elm-chan.org/fsw/ff/) by ChaN, changed by Espressif | R0.15 | its own, like BSD with one clause |
 
 Only used as tools, not part of the image: [PlatformIO Core](https://github.com/platformio/platformio-core) 6.2.0 (Apache-2.0), [esptool](https://github.com/espressif/esptool) 5.6.0 (GPL-2.0-or-later), [pyserial](https://github.com/pyserial/pyserial) 3.5 (BSD-3-Clause).
@@ -138,7 +137,7 @@ Only used as tools, not part of the image: [PlatformIO Core](https://github.com/
 
 `sh firmware/tests/setup.sh` and `.venv/bin/python -m pytest -q firmware/tests` run the tests on Debian or Ubuntu, without a board. `pio run -d firmware` with PlatformIO Core 6.2.0 compiles; the merged image is `firmware/.pio/build/usb-disk/firmware.factory.bin`.
 
-- `common/`: what all programs share; `common/board/` needs the board, the rest also runs in the tests
+- `common/`: what all programs share; `common/board/` needs the board, the rest also runs in the tests. `common/littlefs/` is littlefs with a change that keeps files from being overwritten: do not replace it without reading its README
 - `bringup/`: the trial program and the serial tool
 - `partitions.csv`: 1.25 MB for the program, 6.7 MB for files. All programs must keep it, so that the files survive a change of the program
 - The disk is announced when the program starts, in the constructor of `UsbDriver`. The class `USBMSC` of the Arduino core must not be used beside it

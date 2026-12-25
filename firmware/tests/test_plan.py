@@ -49,6 +49,12 @@ def with_line(number, text):
     return b"".join(lines)
 
 
+def larger_plan(nodes, frames=2):
+    head = PLAN[:PLAN.index(b"node,")].replace(b"#area,20.0", b"#area,40000.0")
+    return (head.replace(b"#frames,2", b"#frames,%d" % frames) + b"node,x_m,y_m\n" +
+            b"".join(b"%d,%d.0,0.0\n" % (i, i) for i in range(1, nodes + 1)))
+
+
 def refused(host, content):
     host.ok("put", "plan.csv", data=content)
     (reason,) = re.fullmatch(r"error: (.+)\n", host.refused("plan", "plan.csv")).groups()

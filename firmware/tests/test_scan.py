@@ -7,7 +7,7 @@ import re
 
 import pytest
 from conftest import Host
-from test_plan import PLAN
+from test_plan import PLAN, larger_plan
 
 from lorasim.recordings import read_scan
 from lorasim.simulation import Settings
@@ -423,6 +423,48 @@ def test_a_full_flash(host):
     assert texts(host, [(1000, "start"), (2000, "skip node"), (3000, "finish")]) == [
         "fits 0 of 24", "next 1 1", "full", "full", "closed"]
     assert set(host.files()) == {"plan.csv", "map.bin", "more.bin"}
+
+
+def how_much_fits(fwhost, flash, files, sessions):
+    """`fits` of the first power-up and the measurements really done until the flash is full, with the longest rows.
+
+    `files`: the sizes of the others. With `sessions` the receiver is switched off after every third measurement.
+    """
+    host = Host(fwhost, flash)
+    host.ok("format", "262144")
+    host.ok("put", "plan.csv", data=larger_plan(100, frames=5))
+    for name, size in files.items():
+        host.ok("put", name, data=b"x" * size)
+    fits, done = None, 0
+    while True:
+        count = 3 if sessions else 100
+        events = [*frames(range(8 * count + 3), rssi=255, snr=-127), *((at(1 + 8 * i), "start") for i in range(count))]
+        shown = texts(host, events)
+        if fits is None:
+            fits = int(shown[0].split()[1])
+        done += sum(what.startswith("done") for what in shown)
+        if "full" in shown:
+            return fits, done
+
+
+def test_what_fits_with_a_folder_that_grows(fwhost, tmp_path):
+    """The folder takes blocks too. With 3 to 12 small files, as a person has them, it will need more or has them."""
+    cases = [({**{f"route-{i}.csv": 400 for i in range(small)}, "map.bin": 1024 * large}, sessions)
+             for small in (0, 1, 2, 3, 4, 5, 6, 8, 12) for large in (188, 204, 208, 212) for sessions in (False, True)]
+
+    def play_case(numbered):
+        number, (files, sessions) = numbered
+        try:
+            return how_much_fits(fwhost, tmp_path / str(number), files, sessions)
+        except AssertionError:
+            return 0, 0  # the files alone do not fit
+    with concurrent.futures.ThreadPoolExecutor(4) as pool:
+        results = list(pool.map(play_case, enumerate(cases)))
+    wrong = [(len(files) - 1, files["map.bin"], sessions, fits, done)
+             for (files, sessions), (fits, done) in zip(cases, results, strict=True)
+             if not 0.6 * done - 3 <= fits <= done]
+    assert wrong == []
+    assert sum(done > 0 for _, done in results) > 40
 
 
 def test_marks_of_a_large_plan_need_a_block(fwhost, tmp_path):

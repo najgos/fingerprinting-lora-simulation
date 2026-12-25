@@ -6,6 +6,8 @@
 #include <string>
 #include <vector>
 
+#include "flash.h"
+
 enum class FlashOperation { program, erase };
 
 // Lets time pass while the flash is busy.
@@ -15,10 +17,11 @@ public:
     virtual void before(FlashOperation operation) = 0;  // may switch the power off: then the operation does not happen
 };
 
-class SimulatedFlash {
+class SimulatedFlash : public Flash {
 public:
     // cut_at: the operation (program or erase, counted from 1) during which the power fails, 0 for never. Then the
-    // flash is saved as it is and the program ends with exit code 3.
+    // flash is saved as it is and the program ends with exit code 3. With an empty path the flash is only in memory:
+    // the program goes on, and all further calls fail until `power_on`.
     SimulatedFlash(std::string path, uint32_t cut_at) : path_(std::move(path)), cut_at_(cut_at) {}
 
     bool load();
@@ -27,22 +30,29 @@ public:
 
     void set_timer(FlashTimer* timer) { timer_ = timer; }
 
-    uint32_t size() const { return bytes_.size(); }
+    uint32_t size() const override { return bytes_.size(); }
     uint32_t operations() const { return operations_; }
 
-    void read(uint32_t address, void* data, uint32_t size) const;
-    void program(uint32_t address, const void* data, uint32_t size);
-    void erase(uint32_t address);  // one block
+    bool read(uint32_t address, void* data, uint32_t size) override;
+    bool program(uint32_t address, const void* data, uint32_t size) override;
+    bool erase(uint32_t address) override;
 
     [[noreturn]] void power_off() const;  // like a cut, between two operations
 
+    // Only for a flash in memory: begins to count the operations anew.
+    void power_on(uint32_t cut_at);
+    bool is_off() const { return is_off_; }
+    const std::vector<uint8_t>& bytes() const { return bytes_; }
+
 private:
     bool begin(FlashOperation operation);  // whether the power fails during it
+    void fail();
     void check(uint32_t address, uint32_t size) const;
 
     std::string path_;
     uint32_t cut_at_;
     uint32_t operations_ = 0;
+    bool is_off_ = false;
     FlashTimer* timer_ = nullptr;
     std::vector<uint8_t> bytes_;
 };
