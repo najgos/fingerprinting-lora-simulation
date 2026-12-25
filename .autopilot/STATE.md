@@ -4,17 +4,17 @@ Program folder: repository root
 Branch: claude/eager-rubin-72mxgf
 Push: yes
 Conversation language: Polish
-Phase: closing
+Phase: contract
 Stage: 2 / 5, contract 7 approved by the user on 2026-12-25
 Iteration: 4 / 12
 No progress: 0 / 2
 Passing: all of E0; all of E1; all of E2
-Running: reviewer, stage mode, stage 2
+Running: none
 Lock: cse_01YBX8EeGLkXehdB18gRbnXh, since 2026-12-25 10:16
 Waiting for: none
 
 ## Now
-Closing stage 2: old-data/stage-2 by a builder, then check-contract + verify.py without option, stage review, commit "Stage 2 closed", then the contract of stage 3. After the push of iteration 4 look at GitHub Actions.
+Stage 2 is closed (full verify.py 23 criteria, stage review OK). Now the contract of stage 3 (number 8), drafted in scratchpad stage3-draft.md; the user approves it together with the result of stage 2 and asked to see it as soon as it is ready.
 - Sketches of the 15 screens for the contract of stage 3: scratchpad sketch/draw.py, sent to the user as a draft on 2026-12-25; the choice is asked with the contract of stage 3.
 - The user has no devices yet: trials on a board are postponed, not a condition for going on (NOTES.md).
 - No branch but this one may be pushed. Agents are agreed to by the user. Slow commands: run independent ones at the same time.
@@ -22,11 +22,5 @@ Closing stage 2: old-data/stage-2 by a builder, then check-contract + verify.py 
 - The reference program of the check review (scratchpad check7 and c7) is never shown to builders nor copied into the project.
 
 ## Tasks
-- [x] shared recording: opening, writing, committing, recovery, room and numbering of a recording out of `Scan`, for scan and walk (guards E1.K3, K4, K5, K6, K7)
-- [x] map and routes: reading and refusing; `fwhost map` and `route` (E2.K1)
-- [x] live position: the particle filter; `fwhost position` (E2.K2, E2.K3)
-- [x] walk: clock, rows, presses, position while receiving, power cuts; `fwhost walk` (E2.K4, E2.K5, E2.K6)
-- [x] ends of a walk: button, full flash, 24 hours, too short; `fits` (E2.K7)
-- [x] cleanup
 
 ## What failed

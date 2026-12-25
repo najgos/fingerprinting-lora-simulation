@@ -47,3 +47,13 @@
 - stage 2, review 4 | recording.cpp:26: on a flash of up to 1 MB with about 36 or fewer blocks free littlefs may take 2 blocks that `fits` does not hold back; seen once with wear made 64 times more frequent, nothing lost; the board has 7 MB
 - stage 2, review 4 | for stage 4: a random `Store::rename` stopped with `Assertion 'pdir' failed` (littlefs, lfs.c:2267), only with block_cycles 8 instead of 512; probably a rename that empties a pair of blocks just when the other is moved for wear. Beside lfs.c:263
 - contract of stage 3 | the user asked what "same, I walk on" means; proposed to them: "LEAVING 2 now", with the number of the latest press that counts, and a dash while none does
+- stage 2, stage review | stage 3 first: read-only getters on `Scan` and `Walk` (latest measurement, whether a measurement is complete or skipped, how many are left, progress of reading, number of the latest press that counts), and commands that carry the measurement the person saw
+- stage 2, stage review | the clock of the cycles may go on across scan and walks only while site id AND period are the same; with a new site or period a new `CycleClock`
+- stage 2, stage review | the site id does not cover the period: an old map can have another period than the stations; the document demands no check, a warning before the walk is cheap
+- stage 2, stage review | a press must be reported at its first contact, in the order of the frames: no debouncing that waits for a stable level
+- stage 2, stage review | `DiskSession::start_measurement` must succeed before `Scan` or `Walk` is opened, because opening already writes to the flash
+- stage 2, stage review | PSRAM: image 7,274,496, largest map 820,000, screen 115,200 of 8,388,608 bytes, about 179 kB are left: reserve once at power-up. If the map shares the memory of the image, `finish_measurement` only after `needs_map()` is false
+- stage 2, stage review | no shared function tells which files are plans, maps or routes; the menus need one
+- stage 2, stage review | a walk without a single frame shows only `saved`, but the program refuses it: the screen must make silent stations obvious
+- stage 2, stage review | for stage 4: `WalkFiles` drops the plan's radio settings, which a walk without a map needs
+- stage 2, stage review | for the old data of stage 3: a corrected map in use as `map.bin`
