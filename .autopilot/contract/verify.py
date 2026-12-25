@@ -5094,6 +5094,7 @@ def play_station(flash, events, log, *options, before=(), ok=True):
     """[(time, word, rest)] of what `fwhost transmitter` prints."""
     text = "".join(f"{t} {what}\n" for t, what in sorted(events, key=lambda e: e[0]))
     r = fw(*before, "transmitter", flash, *options, "--chips", log, data=text.encode(), ok=ok, timeout=120)
+    need(r.returncode in (0, 3), f"fwhost transmitter: {(r.stdout[-200:] + r.stderr[-200:]).decode(errors='replace')}")
     return [(int(t), word, " ".join(rest)) for t, word, *rest in
             (line.split(" ") for line in r.stdout.decode().splitlines())]
 
