@@ -21,7 +21,7 @@ Przejścia z odbiornikiem: z pozycją na żywo oraz przejścia odświeżające, 
 
 Do wiedzy:
 - Oba rodzaje przejść mają wspólną numerację plików: walk-001.csv, walk-002.csv itd.
-- Dziewięć wolnych sprawdzeń (osiem z etapów 0 i 1, jedno z etapu 2) nie rusza przy każdej poprawce, tylko przy zamknięciu etapu i gdy zmiana ich dotyczy.
+- Siedem wolnych sprawdzeń z etapów 0 i 1 nie rusza przy każdej poprawce, tylko przy zamknięciu etapu i gdy zmiana ich dotyczy.
 
 ## Pytania na później
 - Przed etapem 3: co dokładnie pokazuje ekran. Tam też wchodzi ostrzeżenie o słabej baterii (3,5 V).
