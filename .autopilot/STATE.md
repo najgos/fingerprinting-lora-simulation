@@ -6,15 +6,15 @@ Push: yes
 Conversation language: Polish
 Phase: loop
 Stage: 1 / 5, contract 6 approved by the user on 2026-12-24
-Iteration: 4 / 12
+Iteration: 5 / 12
 No progress: 0 / 2
 Passing: all of E0; E1.K1 to E1.K8
-Running: none
+Running: builder, iteration 5
 Lock: cse_01YBX8EeGLkXehdB18gRbnXh, since 2026-12-24 21:54
 Waiting for: none
 
 ## Now
-Iteration 4 done, verdict OK. Next: iteration 5, cleanup.
+Iteration 5: cleanup, builder at work.
 - The user has no devices yet: trials on a board are postponed, not a condition for going on (NOTES.md).
 - No branch but this one may be pushed. Agents are agreed to by the user. Slow commands: run independent ones at the same time.
 - `pio run` cannot work in the container (api.registry.platformio.org is blocked by the user's decision); do not get round that. The storage of GitHub's artifacts is not reachable either.
