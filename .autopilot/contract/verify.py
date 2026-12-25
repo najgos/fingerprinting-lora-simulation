@@ -4,24 +4,31 @@ verify.py [--stage N | --only E0.K1]   exit code 0: everything that ran has pass
 """
 import argparse
 import concurrent.futures
+import dataclasses
 import hashlib
 import io
 import json
 import lzma
+import math
+import multiprocessing
 import os
 import pathlib
 import random
 import re
 import shlex
 import shutil
+import struct
 import subprocess
 import sys
 import tempfile
 import time
 import traceback
 import zipfile
+import zlib
+from statistics import NormalDist, fmean, variance
 
 ROOT = pathlib.Path(__file__).resolve().parents[2]
+sys.path.insert(0, str(ROOT))  # the desktop program
 START = "03816565e0b8faed8e9f0ce00e90d37f0e21b456"  # main when this work began
 REPOSITORY = "najgos/fingerprinting-lora-simulation"
 WORKERS = 4
@@ -271,7 +278,7 @@ def break_chain(image, name):
     need(run("fsck.fat", "-n", image).returncode != 0, "the check could not damage the disk")
 
 
-@criterion("E0.K4", "the USB disk shows the files of the flash, and changes made on it come back safely")
+@criterion("E0.K4", "the USB disk shows the files of the flash, and changes made on it come back safely", slow=True)
 def usb_disk():
     for tool in ("mcopy", "fsck.fat"):
         need(shutil.which(tool), f"{tool} is missing: run the install command")
@@ -491,7 +498,7 @@ p.wait()
 """
 
 
-@criterion("E0.K6", "the serial fallback copies files both ways and never takes over a damaged transfer")
+@criterion("E0.K6", "the serial fallback copies files both ways and never takes over a damaged transfer", slow=True)
 def serial_fallback():
     tool = ROOT / "firmware/bringup/serial_files.py"
     need(tool.is_file(), "firmware/bringup/serial_files.py does not exist")
@@ -1008,7 +1015,7 @@ def judge_stations(site, frames, since, whole_since, until, stations=(1, 2, 3, 4
     return begins
 
 
-@criterion("E1.K1", "the four stations find one common cycle, and each sends one right frame per cycle")
+@criterion("E1.K1", "the four stations find one common cycle, and each sends one right frame per cycle", slow=True)
 def stations_in_step():
     sites = [make_site(), make_site(**FAST), make_site(payload_bytes=30, sf=12)]
     with tempfile.TemporaryDirectory(dir=TEMP) as folder:
@@ -1177,7 +1184,7 @@ def scan_files(flash):
     return {n: c for n, c in files(flash).items() if n != "plan.csv"}
 
 
-@criterion("E1.K3", "a scan records exactly the frames of its cycles, and the program accepts it")
+@criterion("E1.K3", "a scan records exactly the frames of its cycles, and the program accepts it", slow=True)
 def scan_records():
     small = make_site(width=20.0, height=10.0, spacing=10.0, frames=3)
     site = small[0]
@@ -1356,7 +1363,8 @@ def odd_recordings(site, rng):
     return content
 
 
-@criterion("E1.K4", "the receiver always shows the right next measurement: repeats, skips, several files, power-ups")
+@criterion("E1.K4", "the receiver always shows the right next measurement: repeats, skips, several files, power-ups",
+           slow=True)
 def scan_order():
     small = make_site(width=30.0, height=10.0, spacing=10.0, frames=3)
     site = small[0]
@@ -1554,7 +1562,7 @@ def scan_power_cuts():
         parallel(anew, [*(("cut", n, 1) for n in range(1, total + 1)), *(("off", t, 60) for t in times)])
 
 
-@criterion("E1.K6", "the receiver tells what still fits, and a full flash loses nothing")
+@criterion("E1.K6", "the receiver tells what still fits, and a full flash loses nothing", slow=True)
 def scan_full():
     site_plan = make_site()
     site = site_plan[0]
@@ -1611,7 +1619,8 @@ def scan_full():
         need(time.time() - begin < 20, f"the largest plan takes {time.time() - begin:.0f} s")
 
 
-@criterion("E1.K7", "no frame is lost while the flash is erased, and a start is stored before its first cycle")
+@criterion("E1.K7", "no frame is lost while the flash is erased, and a start is stored before its first cycle",
+           slow=True)
 def scan_stalls():
     fast, normal = make_site(**FAST), make_site()
     need(fast[0].period_ms == 207 and normal[0].period_ms == 4122, "the check has other periods")
@@ -1709,6 +1718,1434 @@ def old_data_and_board():
     for source in sorted((ROOT / "firmware/common").rglob("*.cpp")):
         name = re.escape(source.relative_to(ROOT / "firmware").as_posix())
         need(re.search(rf"Compiling \.pio/build/\S+/{name}\.o", text), f"{source.name} is not compiled for the board")
+
+
+# --- stage 2 ---------------------------------------------------------------------------------------------------------
+# Again the world is played here. `Follower` is the clock of a walk, written from the document alone; `Reference` is the
+# calculation of the live position, one particle after the other, also written from the document.
+
+MAP_HEADER = struct.Struct("<4sHHIIff8fHHBBHIIBBHI7f20x")
+MAP_FIELDS = ("magic version header size site width height sx1 sy1 sx2 sy2 sx3 sy3 sx4 sy4 nx ny usable flags "
+              "particles frequency bandwidth sf payload frames period correlation noise offset offset_sd body1 body2 "
+              "leg").split()
+NOT_A_MAP, NEWER = "this is not a map", "the map has a newer format, the firmware is too old for it"
+CUT, DAMAGED = "the map is damaged: it was cut or is too long", "the map is damaged"
+NUMBERS, OTHER_SITE = "the map holds numbers that are not allowed", "the map is of another site"
+TOO_LARGE = "the map is too large for this receiver"
+WALK_HEAD = "time_ms,event,number,x_m,y_m,rssi_dbm,snr_db"
+
+
+def f32(value):
+    return struct.unpack("<f", struct.pack("<f", value))[0]
+
+
+def with_crc(body):
+    return body + zlib.crc32(body).to_bytes(4, "little")
+
+
+def map_fields(raw):
+    return dict(zip(MAP_FIELDS, MAP_HEADER.unpack_from(raw), strict=True))
+
+
+def map_with(raw, **changes):
+    """The map with other numbers in its header, and the right checksum."""
+    fields = map_fields(raw) | changes
+    return with_crc(MAP_HEADER.pack(*(fields[f] for f in MAP_FIELDS)) + raw[MAP_HEADER.size:-4])
+
+
+def grid_map(raw, nx, ny, **changes):
+    """A map with other grids, made up: smooth, and different for every station."""
+    cells = nx * ny
+    rssi = [-5000 - 1000 * s - (7 * c) % 3000 for s in range(4) for c in range(cells)]
+    variance = [400 + 100 * s + (3 * c) % 900 for s in range(4) for c in range(cells)]
+    body = struct.pack(f"<{4 * cells}h", *rssi) + struct.pack(f"<{4 * cells}H", *variance)
+    fields = map_fields(raw) | {"nx": nx, "ny": ny, "size": 132 + 16 * cells} | changes
+    return with_crc(MAP_HEADER.pack(*(fields[f] for f in MAP_FIELDS)) + body)
+
+
+def scanned(folder, site, seed=1, **settings):
+    """The scan of a site in the world of the desktop program, as it reads it."""
+    from lorasim.recordings import read_scan
+    from lorasim.virtual_receiver import save_scan, simulate_scan
+    path = folder / f"scan-of-{site.id}-{seed}.csv"
+    save_scan(site, simulate_scan(site, dataclasses.replace(site.settings, seed=seed, **settings)), path)
+    return read_scan(site, [path])
+
+
+def map_of(folder, site, seed=1):
+    from lorasim.device_map import make_device_map
+    return make_device_map(site, scanned(folder, site, seed))
+
+
+def route_of(site, points):
+    """A route as the program writes it, and its checkpoints as they stand there: [(x, y)]."""
+    from lorasim.routes import make_route, save_route
+    with tempfile.TemporaryDirectory(dir=TEMP) as folder:
+        path = pathlib.Path(folder) / "route.csv"
+        save_route(site, make_route(site, points), path)
+        raw = path.read_bytes()
+    return raw, [tuple(line.split(",")[1:]) for line in raw.decode().splitlines()[3:]]
+
+
+def refusal(result, what, reason=None):
+    text = result.stdout.decode(errors="replace").splitlines()
+    need(result.returncode == 1 and text and text[0].startswith("error: "), f"{what}: not refused, {text[:2]}")
+    need(reason is None or text[0] == f"error: {reason}", f"{what}: says {text[0]!r} instead of {reason!r}")
+
+
+# The clock of a walk
+
+class Follower:
+    """What the receiver has to record and to show, from the section "The clock of a walk" and those below it. Its own
+    clock runs `ppm` too fast. Times are in us of its clock, inside a walk from the beginning of cycle 0."""
+
+    def __init__(self, period_us, frames, usable=(1, 2, 3, 4), route=None, with_map=True, ppm=0):
+        self.period, self.frames, self.usable, self.route = period_us, frames, usable, route
+        self.with_map, self.rate = with_map, 1 + ppm / 1e6
+        self.began = self.counter = None  # the running cycle: when it began, and its counter
+        self.waiting = self.walking = False
+        self.words, self.walks, self.risky = [], [], set()
+
+    def advance(self, now):
+        while self.began is not None and now >= self.began + self.period:
+            self.next_cycle()
+
+    def next_cycle(self):
+        self.began += self.period
+        self.counter += 1
+        if self.walking:
+            self.c += 1
+            if self.c % self.frames == 0:
+                self.close_update()
+        elif self.waiting:
+            self.waiting, self.walking, self.c, self.base = False, True, 0, self.counter
+            self.words.append("begin")
+            self.show_next()
+
+    def show_next(self):
+        if self.route:
+            self.words.append(f"checkpoint {self.next}" if self.next <= len(self.route) else "route finished")
+
+    def close_update(self):
+        levels = [self.levels.get(s) for s in range(1, 5)]
+        self.levels = {}
+        means = [sum(x) / len(x) if x else None for x in levels]
+        heard = sum(m is not None and s in self.usable for s, m in enumerate(means, 1))
+        self.walk["updates"].append(means)
+        if self.with_map and (heard or self.walk["live"]):
+            at = self.c * self.period // 1000
+            self.walk["live"].append((at, heard, len(self.walk["updates"]) - 1))
+            self.words.append(f"position {heard}")
+            self.latest = max(self.latest, at)
+
+    def time(self, now):
+        """The time of a row in whole ms, never smaller than that of an earlier press or live position."""
+        at = int((self.c * self.period + min(max(now - self.began, 0), self.period - 1000)) // 1000)
+        self.latest = max(self.latest, at)
+        return self.latest
+
+    def frame(self, now, station, counter, raw):
+        turn = (2 * station - 1) * self.period // QUARTERS
+        if not self.walking:
+            self.began, self.counter = now - turn, counter
+            return
+        n = (counter - self.base + 2 ** 31) % 2 ** 32 - 2 ** 31
+        if abs(n - self.c) > 1:
+            t = self.c * self.period + (now - self.began) - turn
+            share = t / self.period % 1
+            if not 0.05 < share < 0.95:
+                self.risky.add(self.event)
+            n = int(t // self.period) + 1
+            self.base = counter - n
+        if n == self.c + 1:
+            self.next_cycle()
+        self.began, self.counter = now - turn + (self.c - n) * self.period, counter + self.c - n
+        if n < 0 or (n, station) in self.walk["frames"]:
+            return
+        self.walk["frames"][n, station] = raw[0] / -2, raw[1] / 4
+        if n // self.frames == self.c // self.frames:
+            self.levels.setdefault(station, []).append(raw[0] / -2)
+
+    def press(self, now, what):
+        if self.began is not None:
+            p = (now - self.began) % self.period
+            if not 8000 < p < self.period - 8000:
+                self.risky.add(self.event)
+        if what == "start":
+            if self.walking or self.waiting:
+                self.words.append("refused")
+                return
+            self.waiting, self.next, self.counting, self.latest, self.levels = True, 1, [], 0, {}
+            self.walk = {"frames": {}, "presses": [], "live": [], "updates": [], "end": None}
+            self.walks.append(self.walk)
+            self.words.append("waiting")
+        elif what == "finish":
+            if self.waiting:
+                self.waiting = False
+                self.words += ["too short", "closed"]
+            elif self.walking:
+                rows = [(n * self.period + (2 * s - 1) * self.period // QUARTERS) // 1000 for n, s in
+                        self.walk["frames"]]
+                self.walk["end"] = max([self.time(now), *rows])
+                self.words += [*(["too short"] if self.c < self.frames else []), "saved"]
+                self.walking = False
+            else:
+                self.words.append("refused")
+        elif not self.walking or not self.route or (what in ("same", "undo") and not self.counting):
+            self.words.append("refused")
+        elif what in ("next", "skip") and self.next > len(self.route):
+            self.words.append("route finished")
+        else:
+            number = self.next if what in ("next", "skip") else self.counting[-1]
+            if what in ("next", "same"):
+                self.counting.append(number)
+                self.walk["presses"].append((self.time(now), "point", number, *self.route[number - 1]))
+            elif what == "undo":
+                self.counting.pop()
+                self.walk["presses"].append((self.time(now), "undo", number, "", ""))
+            if what in ("next", "skip"):
+                self.next = number + 1
+            elif what == "undo":
+                self.next = self.counting[-1] + 1 if self.counting else 1
+            self.words.append({"next": "pressed", "same": "pressed", "skip": "skipped", "undo": "undone"}[what]
+                              + f" {number}")
+            self.show_next()
+
+    def play(self, events):
+        """`events`: [(us, text)] as for fwhost, in their order."""
+        for self.event, (t, text) in enumerate(events):
+            now = t * self.rate
+            self.advance(now)
+            what, *cells = text.split(" ")
+            if what == "frame":
+                raw = bytes.fromhex(cells[0])
+                if cells[0].startswith(self.site.upper()) and 1 <= raw[4] <= 4 and len(raw) == self.size:
+                    self.frame(now, raw[4], int.from_bytes(raw[5:9], "big"), (int(cells[1]), int(cells[2])))
+            elif what != "damaged":
+                self.press(now, what)
+        return self
+
+
+def follow(site, events, frames=None, route=None, with_map=True, usable=(1, 2, 3, 4), ppm=0):
+    """(events, Follower) without the events that lie too close to the border of a cycle to have one right result."""
+    events = sorted(events, key=lambda e: e[0])
+    while True:
+        one = Follower(site.period_ms * 1000, frames or site.frames_per_update, usable, route, with_map, ppm)
+        one.site, one.size = site.id, site.settings.payload_bytes
+        one.play(events)
+        if not one.risky:
+            return events, one
+        # A frame is taken as not received, a press comes a little later.
+        events = [e if i not in one.risky else (e[0] + 20_011, e[1]) for i, e in enumerate(events)
+                  if i not in one.risky or not e[1].startswith("frame")]
+        events.sort(key=lambda e: e[0])
+
+
+# Playing walks
+
+def play_walk(flash, events, *options, before=(), ok=True, timeout=60):
+    """The lines the receiver shows as (time, text), and the exit code."""
+    text = "".join(f"{t} {what}\n" for t, what in sorted(events, key=lambda e: e[0]))
+    r = fw(*before, "walk", flash, *options, data=text.encode(), ok=ok, timeout=timeout)
+    shown = [line.split(" ", 1) for line in r.stdout.decode().splitlines() if line and not line.startswith("error")]
+    need(all(len(x) == 2 and x[0].isdigit() for x in shown), f"lines that are not 'US WORD...': {shown[:3]}")
+    shown = [(int(t), what) for t, what in shown]
+    need([t for t, _ in shown] == sorted(t for t, _ in shown), "the lines are not in the order of their times")
+    if r.returncode == 0 or shown and r.returncode == 3:
+        need(shown and re.fullmatch(r"fits \d+", shown[0][1]), f"the first line is {shown[:1]} instead of 'fits S'")
+        need(sum(w.startswith("fits") for _, w in shown) == 1, "'fits' stands there more than once")
+    return shown, r.returncode
+
+
+def short(shown):
+    """The texts without `fits`, and of a position only the number of stations."""
+    return [re.sub(r"^position \S+ \S+ ", "position ", w) for _, w in shown
+            if not w.startswith("fits") and w != "other site"]
+
+
+def walks_of(flash):
+    return {n: c for n, c in files(flash).items() if n.startswith("walk-")}
+
+
+def header_of(site, map_id, frames):
+    return [f"#lorasim-walk,1\n#site,{site.id}\n#map,{map_id}\n#period,{site.period_ms}\n#update,{frames}\n"
+            f"{WALK_HEAD}\n"][0].encode()
+
+
+def rows_of(raw, header, what):
+    """The rows of a walk by event, every one judged by its form: {event: [cells]}, in the order of the file."""
+    need(raw.startswith(header), f"{what}: the header is {raw[:120]!r}")
+    need(raw.endswith(b"\n"), f"{what}: the last line has no line end")
+    found = {"frame": [], "press": [], "live": [], "end": []}
+    lines = raw[len(header):].decode().splitlines()
+    forms = {"frame": r"\d+,frame,[1-4],,,-?\d+\.\d+,-?\d+\.\d+", "point": r"\d+,point,\d+,[\d.]+,[\d.]+,,",
+             "undo": r"\d+,undo,\d+,,,,", "live": r"\d+,live,[0-4],\d+(\.\d{1,3})?,\d+(\.\d{1,3})?,,",
+             "end": r"\d+,end,,,,,"}
+    latest = 0
+    for i, line in enumerate(lines):
+        event = line.split(",")[1] if "," in line else ""
+        need(event in forms and re.fullmatch(forms[event], line), f"{what}: a row is not as in the document: {line!r}")
+        cells = line.split(",")
+        found["press" if event in ("point", "undo") else event].append(cells)
+        if event in ("point", "undo", "end"):
+            need(int(cells[0]) >= latest, f"{what}: the time goes back at {line!r}")
+        if event in ("point", "undo", "live"):
+            latest = max(latest, int(cells[0]))
+        need(event != "end" or i == len(lines) - 1, f"{what}: rows below the end")
+    return found
+
+
+def judge_walk(raw, site, walk, follower, header, what, positions=None, slack=3):
+    """The recording holds exactly the rows of the model. `slack`: ms by which the time of a press may differ."""
+    found = rows_of(raw, header, what)
+    period = site.period_ms
+    got = {}
+    for t, _, s, _, _, rssi, snr in found["frame"]:
+        n = int(t) // period
+        need((n, int(s)) not in got, f"{what}: station {s} stands twice in cycle {n}")
+        need(abs(int(t) - n * period - (2 * int(s) - 1) * period / QUARTERS) <= 1.01,
+             f"{what}: the frame of station {s} at {t} ms does not stand at the turn of its cycle")
+        got[n, int(s)] = float(rssi), float(snr)
+    want = walk["frames"]
+    need(got == want, f"{what}: {len(got)} frames instead of {len(want)}; missing "
+                      f"{sorted(set(want.items()) - set(got.items()))[:3]}, wrong "
+                      f"{sorted(set(got.items()) - set(want.items()))[:3]}")
+    presses = [(c[1], int(c[2]), c[3], c[4]) for c in found["press"]]
+    need(presses == [p[1:] for p in walk["presses"]], f"{what}: the presses are {presses[-4:]} instead of "
+                                                      f"{[p[1:] for p in walk['presses']][-4:]}")
+    for cells, (t, *_) in zip(found["press"], walk["presses"], strict=True):
+        need(abs(int(cells[0]) - t) <= slack, f"{what}: a press stands at {cells[0]} ms instead of {t}")
+    live = sorted((int(c[0]), int(c[2])) for c in found["live"])
+    need(live == [x[:2] for x in walk["live"]], f"{what}: live rows {live[:5]} instead of "
+                                                f"{[x[:2] for x in walk['live']][:5]} ({len(live)}, "
+                                                f"{len(walk['live'])})")
+    if positions is not None:
+        at = {int(c[0]): (float(c[3]), float(c[4])) for c in found["live"]}
+        for t, _, update in walk["live"]:
+            need(math.dist(at[t], positions[update]) < 0.02, f"{what}: the position at {t} ms is {at[t]}, from the "
+                 f"mean RSSI of the update comes {positions[update]}")
+    ends = [int(c[0]) for c in found["end"]]
+    need(len(ends) == (walk["end"] is not None), f"{what}: {len(ends)} rows of an end")
+    need(not ends or abs(ends[0] - walk["end"]) <= slack, f"{what}: the end is {ends} instead of {walk['end']}")
+    return found
+
+
+def field_walk(folder, raw, site, device_map=None, end=True, refused=False):
+    """The desktop program reads the walk: without any remark, except checkpoints that were not pressed."""
+    from lorasim.walk_recordings import read_walk
+    path = folder / f"read-{hashlib.sha256(raw).hexdigest()[:12]}.csv"
+    path.write_bytes(raw)
+    try:
+        walk = read_walk(path, site, device_map)
+    except ValueError as e:
+        need(refused, f"the program refuses the walk: {e}")
+        return None
+    left = [w for w in walk.warnings if "not pressed" not in w and (end or "has no end" not in w)]
+    need(not left, f"the program reports: {left[:2]}")
+    return walk
+
+
+def positions(folder, raw_map, updates, *options):
+    """[(x, y) or None] and the stations heard, from `fwhost position`."""
+    path = folder / f"map-{hashlib.sha256(raw_map).hexdigest()[:12]}.bin"
+    fresh = pathlib.Path(tempfile.mkstemp(dir=folder)[1])  # others may be reading the same map
+    fresh.write_bytes(raw_map)
+    fresh.replace(path)
+    text = "".join(" ".join("-" if r is None else repr(float(r)) for r in one) + "\n" for one in updates)
+    lines = fw("position", path, *options, data=text.encode()).stdout.decode().splitlines()
+    need(len(lines) == len(updates), f"position: {len(lines)} lines for {len(updates)} updates")
+    cells = [line.split(" ") for line in lines]
+    return [None if c[0] == "none" else (float(c[0]), float(c[1])) for c in cells], [int(c[-1]) for c in cells]
+
+
+# The live position
+
+class Tape:
+    """Random numbers for the reference, all exact in 32 bits, and the list of those used."""
+
+    def __init__(self, seed=None):
+        self.rng, self.used = random.Random(seed), []
+        self.fixed = seed is None
+
+    def u(self):
+        self.used.append(0.5 if self.fixed else self.rng.getrandbits(24) / 2 ** 24)
+        return self.used[-1]
+
+    def z(self):
+        self.used.append(0.0 if self.fixed else f32(self.rng.gauss(0, 1)))
+        return self.used[-1]
+
+    def save(self, path):
+        path.write_bytes(struct.pack(f"<{len(self.used)}f", *self.used))
+        return path
+
+
+class Reference:
+    """Steps 0 to 5 of the document. A particle is a list: x y direction speed turn offset half logw error[4] var[4].
+    `calls`: the same random numbers in the order in which the desktop program asks for them."""
+
+    def __init__(self, raw, tape, particles=None):
+        self.m = m = map_fields(raw)
+        cells = m["nx"] * m["ny"]
+        self.rssi = struct.unpack_from(f"<{4 * cells}h", raw, 128)
+        self.variance = struct.unpack_from(f"<{4 * cells}H", raw, 128 + 8 * cells)
+        self.cells, self.tape, self.calls = cells, tape, []
+        self.usable = [bool(m["usable"] >> s & 1) for s in range(4)]
+        self.stations = [(m[f"sx{s}"], m[f"sy{s}"]) for s in range(1, 5)]
+        t = m["frames"] * m["period"] / 1000
+        self.steps = min(60, math.ceil(t / 5))
+        self.dt = min(t / self.steps, 5)
+        self.p_leg, self.p_stand = 1 - math.exp(-self.dt / m["leg"]), 1 - math.exp(-self.dt / 17)
+        self.root = math.sqrt(self.dt)
+        self.first = particles is None
+        self.p = particles or self.step0()
+
+    def step0(self):
+        m, u, z = self.m, self.tape.u, self.tape.z
+        particles, drawn = [], []
+        for _ in range(m["particles"]):
+            x, y, turned, stands = u(), u(), u(), u()
+            pace = u() if stands >= 0.1 else 0.5
+            turn, off, half = z(), z(), z() if m["flags"] & 1 else u()
+            drawn.append((x, y, turned, stands, pace, turn, off, half))
+            particles.append([m["width"] * x, m["height"] * y, (2 * turned - 1) * math.pi,
+                              0.0 if stands < 0.1 else 0.5 + pace, math.radians(20) * turn,
+                              m["offset"] + m["offset_sd"] * off,
+                              0.5 * abs(m["body1"] + m["body2"] * half) if m["flags"] & 1
+                              else 0.5 * (m["body1"] + (m["body2"] - m["body1"]) * half), 0.0, *[0.0] * 8])
+        self.calls += map(list, zip(*drawn, strict=True))
+        return particles
+
+    def walk(self, p, step):
+        m, u, z, dt = self.m, self.tape.u, self.tape.z, self.dt
+        w, h = m["width"], m["height"]
+        x, y, direction, speed = p[:4]
+        walks, z1, z2 = speed > 0, 0.0, 0.0
+        if walks:
+            z1, z2 = z(), z()
+            direction += 0.03 * self.root * z1
+            speed = min(max(speed + 0.03 * self.root * z2, 0.5), 1.5)
+        vx, vy = speed * math.cos(direction), speed * math.sin(direction)
+        x1, y1 = x + dt * vx, y + dt * vy
+        event, ended = u(), None
+        if (walks and (event < self.p_leg or not (0 <= x1 <= w and 0 <= y1 <= h))) or (
+                not walks and event < self.p_stand):
+            ended = [u(), 0.5, 0.5, 0.5, 0.5]
+            part = dt * ended[0]
+            cx, cy = min(max(x + part * vx, 0), w), min(max(y + part * vy, 0), h)
+            if walks:
+                ended[1] = u()
+            if not walks or ended[1] >= 0.3:
+                ended[2:] = u(), u(), u()
+                direction = math.atan2(h * ended[3] - cy, w * ended[2] - cx)
+                speed = 0.5 + ended[4]
+            else:
+                speed = 0.0
+            x1 = cx + (dt - part) * speed * math.cos(direction)
+            y1 = cy + (dt - part) * speed * math.sin(direction)
+        z3 = z4 = 0.0
+        if speed > 0:
+            z3, z4 = z(), z()
+            x1, y1 = x1 + 0.15 * self.root * z3, y1 + 0.15 * self.root * z4
+        p[:4] = min(max(x1, 0.0), w), min(max(y1, 0.0), h), direction, speed
+        step.append((z1, z2, event, ended, z3, z4))
+
+    def update(self, rssi):
+        """((x, y), stations heard) after steps 1 to 5."""
+        m, particles = self.m, self.p
+        steps = [[] for _ in range(self.steps)]
+        heard = [s for s in range(4) if rssi[s] is not None and self.usable[s]]
+        for p in particles:
+            x0, y0 = p[:2]
+            if not self.first:
+                for step in steps:
+                    self.walk(p, step)
+            i = math.floor(p[0] / m["width"] * (m["nx"] - 1) + 0.5)
+            j = math.floor(p[1] / m["height"] * (m["ny"] - 1) + 0.5)
+            c = j * m["nx"] + i
+            variance = [self.variance[s * self.cells + c] / 100 for s in range(4)]
+            if self.first:
+                p[12:] = variance
+            else:
+                a = math.exp(-math.hypot(p[0] - x0, p[1] - y0) / m["correlation"])
+                for s in range(4):
+                    p[8 + s] *= a
+                    p[12 + s] = a * a * p[12 + s] + (1 - a * a) * variance[s]
+            facing = p[2] + p[4]
+            for s in heard:
+                dx, dy = self.stations[s][0] - p[0], self.stations[s][1] - p[1]
+                dist = math.hypot(dx, dy)
+                body = p[6] * (dx * math.cos(facing) + dy * math.sin(facing)) / dist if dist else 0.0
+                surprise = rssi[s] - (self.rssi[s * self.cells + c] / 100 + p[5] + body + p[8 + s])
+                total = p[12 + s] + m["noise"]
+                gain = p[12 + s] / total
+                p[8 + s] += gain * surprise
+                p[12 + s] *= 1 - gain
+                p[7] -= 0.5 * (surprise * surprise / total + math.log(total))
+        if not self.first:
+            for step in steps:
+                ends = [e for *_, e, _, _ in step if e]
+                z1, z2, event, _, z3, z4 = map(list, zip(*step, strict=True))
+                self.calls += [z1, z2, event, *(list(x) for x in (zip(*ends, strict=True) if ends else [[]] * 5)),
+                               z3, z4]
+        self.first = False
+        top = max(p[7] for p in particles)
+        for p in particles:
+            p[7] -= top
+        weights = [math.exp(p[7]) for p in particles]
+        total = sum(weights)
+        place = (min(sum(w * p[0] for w, p in zip(weights, particles, strict=True)) / total, m["width"]),
+                 min(sum(w * p[1] for w, p in zip(weights, particles, strict=True)) / total, m["height"]))
+        if total * total < 0.5 * len(particles) * sum(w * w for w in weights):
+            self.copy(weights, total)
+        return place, len(heard)
+
+    def copy(self, weights, total):
+        particles, n = self.p, len(self.p)
+        u = self.tape.u()
+        k, reach, count = 0, 0.0, []
+        for w in weights:
+            reach += w
+            count.append(0)
+            while k < n and (k + u) * (total / n) < reach:
+                count[-1] += 1
+                k += 1
+        count[-1] += n - k
+        free = 0
+        for i in range(n):
+            while count[i] > 1:
+                while count[free]:
+                    free += 1
+                particles[free] = list(particles[i])
+                count[free] = 1
+                count[i] -= 1
+        jitter = [(self.tape.z(), self.tape.z(), self.tape.z()) for _ in particles]
+        for p, (z1, z2, z3) in zip(particles, jitter, strict=True):
+            p[7], p[5], p[6], p[4] = 0.0, p[5] + 0.1 * z1, abs(p[6] + 0.1 * z2), p[4] + 0.02 * z3
+        self.calls += [[u], *map(list, zip(*jitter, strict=True))]
+
+
+class Replay:
+    """Gives the desktop program the numbers that the reference has used."""
+
+    def __init__(self, calls):
+        self.calls = iter(calls)
+
+    def random(self, n, dtype):
+        import numpy as np
+        numbers = next(self.calls)
+        need(len(numbers) == n, "the check itself is wrong: the program asks for other random numbers")
+        return np.array(numbers, dtype)
+
+    standard_normal = random
+
+
+def same_places(got, want, limit, what):
+    need(len(got) == len(want), f"{what}: {len(got)} positions instead of {len(want)}")
+    for i, (a, b) in enumerate(zip(got, want, strict=True)):
+        need(a is not None and math.dist(a, b) <= limit, f"{what}: position {i + 1} is {a} instead of {b}")
+
+
+@criterion("E2.K1", "map and routes are read as the program writes them, and refused with the reason of the document")
+def maps_and_routes():
+    from lorasim.device_map import parse_device_map
+    with tempfile.TemporaryDirectory(dir=TEMP) as folder:
+        folder = pathlib.Path(folder)
+        site, plan = make_site()
+        other, other_plan = make_site("other", width=70.0)
+        good = map_of(folder, site)
+        cells = map_fields(good)["nx"] * map_fields(good)["ny"]
+        flash = new_flash(folder, 4 << 20, {"plan.csv": plan, "other.csv": other_plan})
+
+        def shown(raw, *options):
+            fw("put", flash, "Map 2.bin", data=raw)
+            return fw("map", flash, "Map 2.bin", *options, ok=False)
+
+        def lines(raw):
+            m = parse_device_map(raw)
+            return [f"site {m.site_id}", f"map {m.id}", f"cells {m.rssi.shape[2]} {m.rssi.shape[1]}",
+                    f"particles {m.particles}", f"frames {m.frames}", f"period {m.period_ms}",
+                    f"radio {m.frequency_hz} {m.sf} {m.bandwidth_hz} {m.payload_bytes}",
+                    f"refreshed {'yes' if m.refreshed else 'no'}",
+                    "usable " + " ".join(str(i + 1) for i in range(4) if m.usable[i])]
+
+        fast = make_site(**FAST)[0]
+        accepted = {"small site": good, "another radio": map_of(folder, fast),
+                    "largest": grid_map(good, 100, 100, particles=10_000), "smallest": grid_map(good, 50, 50,
+                                                                                                particles=100),
+                    "long": grid_map(good, 2, 5000), "narrow": grid_map(good, 1250, 2),
+                    "one station": map_with(good, usable=0b0100), "bits to ignore": map_with(good, usable=0xF5,
+                                                                                             flags=0xFF),
+                    "zeros": map_with(good, offset_sd=0.0, body1=0.0, body2=0.0),
+                    "last bytes": with_crc(good[:108] + b"\xff" * 20 + good[128:-4])}
+        for name, raw in accepted.items():
+            r = shown(raw)
+            need(r.returncode == 0 and r.stdout.decode().splitlines() == lines(raw),
+                 f"map '{name}': {r.stdout.decode()[:300]!r} instead of {lines(raw)}")
+        need(shown(good, "--plan", "plan.csv").returncode == 0, "the map is refused beside the plan of its site")
+        need_bytes = 66 * 2000 + 16 * cells
+        need(shown(good, "--memory", need_bytes + 1000).returncode == 0, "the map is refused though the memory is "
+                                                                         "enough")
+        nan, inf = float("nan"), float("inf")
+        floats = "width height sx1 sy4 correlation noise offset offset_sd body1 body2 leg".split()
+        numbers = [{"header": 124}, {"header": 132}, {"nx": 1}, {"ny": 1}, {"usable": 0}, {"usable": 0xF0},
+                   {"particles": 99}, {"particles": 10_001}, {"frames": 0}, {"period": 0}, {"width": 0.0},
+                   {"width": -60.0}, {"height": -0.0}, {"correlation": 0.0}, {"noise": 0.0}, {"noise": -1.0},
+                   {"leg": 0.0}, {"offset_sd": -0.1}, {"body1": -0.1}, {"body2": -0.1},
+                   {"nx": map_fields(good)["nx"] + 1}, *({f: x} for f in floats for x in (nan, inf, -inf))]
+        refused = [(good[:0], NOT_A_MAP), (b"LMA", NOT_A_MAP), (plan, NOT_A_MAP), (b"lmap" + good[4:], NOT_A_MAP),
+                   (map_with(good, magic=b"LMAQ", version=2), NOT_A_MAP), (b"LMAP", CUT), (good[:5], CUT),
+                   (good[:4] + b"\2\0", NEWER), (map_with(good, version=2), NEWER), (map_with(good, version=0), NEWER),
+                   (map_with(good, version=257)[:300], NEWER), (map_with(good, version=2, size=5), NEWER),
+                   (good[:6], CUT), (good[:131], CUT), (good[:-1], CUT), (good + b"\0", CUT), (good[:-4], CUT),
+                   (good[:4096], CUT), (map_with(good, size=len(good) + 1, usable=0), CUT),
+                   (map_with(good, size=2 ** 32 - 1), CUT),
+                   *((good[:i] + bytes([good[i] ^ 4]) + good[i + 1:], DAMAGED) for i in
+                     (12, 60, 62, 110, 128, 5000, len(good) - 5, len(good) - 1)),
+                   (map_with(good, usable=0)[:-4] + b"abcd", DAMAGED),
+                   *((map_with(good, **change), NUMBERS) for change in numbers),
+                   (grid_map(good, 49, 51), NUMBERS), (grid_map(good, 101, 100), NUMBERS),
+                   (grid_map(good, 1, 2500), NUMBERS),
+                   (with_crc(good[:-4] + b"\0" * 16)[:8] + (len(good) + 16).to_bytes(4, "little"), CUT)]
+        for i, (raw, reason) in enumerate(refused):
+            refusal(shown(raw), f"wrong map {i} ({len(raw)} bytes)", reason)
+        longer = bytearray(good[:-4] + b"\0" * 16)
+        longer[8:12] = (len(good) + 16).to_bytes(4, "little")
+        refusal(shown(with_crc(bytes(longer))), "a map with 16 bytes too many", NUMBERS)
+        refusal(shown(good, "--plan", "other.csv"), "a map beside the plan of another site", OTHER_SITE)
+        refusal(shown(map_with(good, usable=0), "--plan", "other.csv"), "wrong numbers and another site", NUMBERS)
+        refusal(shown(good, "--memory", need_bytes - 1), "too little memory", TOO_LARGE)
+        refusal(shown(good, "--memory", 1000, "--plan", "other.csv"), "another site and too little memory", OTHER_SITE)
+        refusal(fw("map", flash, "none.bin", ok=False), "a map that is not there")
+
+        # A walk does not begin with a wrong map, and the file stays as it is.
+        for raw, options in ((good[:-1], ()), (map_with(good, usable=0), ()), (good, ("--plan", "other.csv"))):
+            fw("put", flash, "map.bin", data=raw)
+            shown_walk, code = play_walk(flash, [(5, "start")], "--map", "map.bin", *options, ok=False)
+            need(code == 1 and not shown_walk, "a walk begins with a wrong map")
+            need(fw("get", flash, "map.bin").stdout == raw and not walks_of(flash), "a refused map leaves traces")
+
+        # Routes
+        points = [(0, 0), (60, 0), (60, 40), (0.001, 39.999), (12.5, 7), (0, 0)]
+        route, places = route_of(site, points)
+        many, many_places = route_of(site, [(i % 60, 20 * (i % 2)) for i in range(999)])
+
+        def read(raw, site_id=site.id):
+            fw("put", flash, "route.csv", data=raw)
+            return fw("route", flash, "route.csv", "--site", site_id, ok=False)
+
+        for raw, want in ((route, places), (many, many_places)):
+            r = read(raw)
+            need(r.returncode == 0 and r.stdout.decode().splitlines() == [
+                f"points {len(want)}", *(f"point {i} {x} {y}" for i, (x, y) in enumerate(want, 1))],
+                f"a route of {len(want)} checkpoints: {r.stdout.decode()[:200]!r}")
+        rows = route.decode().splitlines()
+
+        def change(number, text):
+            return ("\n".join([*rows[:number], *([] if text is None else [text]), *rows[number + 1:]]) + "\n").encode()
+
+        bad = {f"cut after byte {i}": route[:i] for i in range(len(route))
+               if not (route[:i].endswith(b"\n") and route[:i].count(b"\n") > 4)}
+        bad |= {f"line {i + 1} missing": change(i, None) for i in range(len(rows) - 1)}
+        bad |= {f"line {i + 1}: {text!r}": change(i, text) for i, text in (
+            (0, "#lorasim-route,2"), (0, "#lorasim-route,10"), (0, "#lorasim-walk,1"), (0, "#lorasim-route,1 "),
+            (0, "\ufeff#lorasim-route,1"), (0, "#lorasim-route,1\r"), (1, f"#site,{other.id}"), (1, "#site,"),
+            (2, "point,x,y"), (3, "0,0.0,0.0"), (4, "3,60.0,0.0"), (4, "1,60.0,0.0"), (4, "2,60.0"), (4, ""),
+            (4, "2,60.0,0.0,1"), (4, "2,sixty,0.0"), (4, "2,,0.0"), (4, "2,nan,0.0"))}
+        bad["1000 checkpoints"] = many + b"1000,5.0,5.0\n"
+        for name, raw in bad.items():
+            refusal(read(raw), f"wrong route, {name}")
+        refusal(read(route, other.id), "a route of another site")
+        fw("put", flash, "map.bin", data=good)
+        fw("put", flash, "route.csv", data=route_of(other, points)[0])
+        for options in (("--map", "map.bin"), ("--plan", "plan.csv")):
+            shown_walk, code = play_walk(flash, [(5, "start")], *options, "--route", "route.csv", ok=False)
+            need(code == 1 and not shown_walk, "a walk begins with the route of another site")
+
+
+def own_numbers(folder, good):
+    """The random numbers of the firmware's own generator: the particles of step 0 and their first walking."""
+    import numpy as np
+    raw = map_with(good, particles=10_000, flags=1, offset=0.0, offset_sd=1.0, body1=100.0, body2=1.0, period=1000,
+                   leg=1e9)
+
+    def particles(updates):
+        dump = folder / f"own{updates}.bin"
+        positions(folder, raw, [[None] * 4] * updates, "--seed", 1, "--dump", dump)
+        return np.fromfile(dump, "<f4").reshape(-1, 16).astype(float)
+
+    first, second, third = (particles(n) for n in (1, 2, 3))
+    need(len(first) == 10_000, "--dump does not hold all particles")
+    walks = first[:, 3] > 0
+    # Far from the edges nobody turns, so the direction changes by 0.03 Z() alone.
+    inside = (walks & (first[:, 0] > 4) & (first[:, 0] < 96) & (first[:, 1] > 4) & (first[:, 1] < 56)
+              & (second[:, 0] > 2) & (second[:, 0] < 98) & (second[:, 1] > 2) & (second[:, 1] < 58))
+    one, two = (second - first)[inside, 2] / 0.03, (third - second)[inside, 2] / 0.03
+
+    def even(v):
+        return v
+
+    normal = np.vectorize(NormalDist().cdf)
+    for name, values, share in (
+            ("x", first[:, 0] / 100, even), ("y", first[:, 1] / 60, even),
+            ("direction", (first[:, 2] / math.pi + 1) / 2, even), ("speed", first[walks, 3] - 0.5, even),
+            ("turn", first[:, 4] / math.radians(20), normal), ("offset", first[:, 5], normal),
+            ("half", first[:, 6] * 2 - 100, normal), ("straying in direction", one, normal)):
+        values = np.sort(values)
+        n, below = len(values), share(values)
+        far = max(np.max(np.arange(1, n + 1) / n - below), np.max(below - np.arange(n) / n)) * math.sqrt(n)
+        need(far < 2.5, f"{name} of new particles is not distributed as in the document ({far:.1f})")
+    need(abs(1 - walks.mean() - 0.1) < 0.015, f"{1 - walks.mean():.1%} of the new particles stand still")
+    for name, a, b in (("turn and offset", first[:, 4], first[:, 5]), ("offset and half", first[:, 5], first[:, 6]),
+                       ("x and y", first[:, 0], first[:, 1]), ("one update and the next", one, two)):
+        need(abs(np.corrcoef(a, b)[0, 1]) * math.sqrt(len(a)) < 4.5, f"{name} depend on each other")
+    need(abs(one[0] - two[0]) > 1e-3, "every update draws the same random numbers")
+
+
+@criterion("E2.K2", "the live position is that of the document and of the program, with the same random numbers")
+def live_position():
+    from lorasim.device_map import parse_device_map
+    from lorasim.live_position import LivePosition
+    with tempfile.TemporaryDirectory(dir=TEMP) as folder:
+        folder = pathlib.Path(folder)
+        site = make_site(width=100.0, height=60.0)[0]
+        good = map_of(folder, site)
+
+        # The worked example of the document
+        nx, ny = 101, 51
+        grids = [[0] * (4 * nx * ny) for _ in range(2)]
+        for c, values in {1209: (-66.25, -57, -72, 12, 7.5, 11), 2054: (-63, -64.5, -70, 9, 8, 10)}.items():
+            for s in range(3):
+                grids[0][s * nx * ny + c], grids[1][s * nx * ny + c] = int(values[s] * 100), int(values[3 + s] * 100)
+        fields = map_fields(good) | dict(
+            nx=nx, ny=ny, size=132 + 16 * nx * ny, width=100.0, height=50.0, sx1=0.0, sy1=0.0, sx2=100.0, sy2=0.0,
+            sx3=0.0, sy3=50.0, sx4=100.0, sy4=50.0, usable=7, correlation=20.0, noise=6.0, leg=50.0, frames=2,
+            period=2000)
+        example = with_crc(MAP_HEADER.pack(*(fields[f] for f in MAP_FIELDS)) + struct.pack(f"<{4 * nx * ny}h",
+                           *grids[0]) + struct.pack(f"<{4 * nx * ny}H", *grids[1]))
+        half = folder / "numbers.bin"
+        dump = folder / "dump.bin"
+        start = [[30, 20, 0, 1, 0.2, 2, 3, 0, 1, -2, 0.5, 0, 3, 4, 5, 0],
+                 [98.5, 10, 0, 1.5, -0.3, -1, 5, -0.5, 0, 1, -1, 0, 2, 3, 4, 0]]
+        # In the order of the document: Z Z U and Z Z for particle 1; Z Z U, U U U U U and Z Z for particle 2.
+        half.write_bytes(struct.pack("<15f", 0, 0, .5, 0, 0, 0, 0, .5, .5, .5, .5, .5, .5, 0, 0))
+        (folder / "particles.bin").write_bytes(b"".join(struct.pack("<16f", *p) for p in start))
+        given = "--numbers", half, "--particles", folder / "particles.bin", "--dump", dump
+        update = [[-60.5, -62.0, None, -70.0]]
+        got, heard = positions(folder, example, update, *given)
+        need(heard == [2], f"the worked example: {heard} stations heard instead of 2")
+        same_places(got, [(56.7853, 16.6488)], 0.001, "the worked example")
+        left = [struct.unpack_from("<16f", dump.read_bytes(), 64 * i) for i in range(2)]
+        want = [[34, 20, 0, 1, 0.2, 2, 3, 0, 1.9604, -1.8741, 0.4094, 0, 2.7207, 2.8194, 6.6484],
+                [98.0843, 10.5747, 2.8501, 1, -0.3, -1, 5, -0.5947, 0.9033, 0.4384, -0.9652, 0, 1.8548, 2.1324,
+                 4.4793]]
+        for i, (a, b) in enumerate(zip(left, want, strict=True), 1):
+            need(all(abs(x - y) < 0.001 for x, y in zip(a, b, strict=False)), f"particle {i} is {a} instead of {b}")
+        half.write_bytes(half.read_bytes()[:-4])
+        need(fw("position", folder / f"map-{hashlib.sha256(example).hexdigest()[:12]}.bin", *given,
+                data=b"-60.5 -62.0 - -70.0\n", ok=False).returncode == 1, "missing random numbers are not noticed")
+
+        # Step 5 of the document: five particles that stand still, no station heard
+        five = [[10 * i, 10, 0, 0, 0, i, 1, math.log(w) if w else -500, *[0] * 8] for i, w in
+                enumerate((0.1, 1, 0, 0.3, 0.1), 1)]
+        (folder / "particles.bin").write_bytes(b"".join(struct.pack("<16f", *p) for p in five))
+        jitter = [0, 0, 0, 1, 0, 0, 0, -15, 0, 0, 0, 1, 0, 0, 0]  # offset, half and turn of every particle
+        half.write_bytes(struct.pack("<21f", *[.5] * 6, *jitter))
+        got, heard = positions(folder, example, [[None] * 4], *given)
+        need(heard == [0], "without a frame a station counts as heard")
+        same_places(got, [(sum(10 * i * w for i, w in enumerate((0.1, 1, 0, 0.3, 0.1), 1)) / 1.5, 10)], 0.001,
+                    "the example of step 5")
+        left = [struct.unpack_from("<16f", dump.read_bytes(), 64 * i) for i in range(5)]
+        want = [(20, 0, 2, 1, 0), (20, 0, 2.1, 1, 0), (20, 0, 2, 0.5, 0), (40, 0.02, 4, 1, 0), (20, 0, 2, 1, 0)]
+        for i, (p, w) in enumerate(zip(left, want, strict=True), 1):
+            mine = p[0], p[4], p[5], p[6], p[7]
+            need(all(abs(a - b) < 1e-4 for a, b in zip(mine, w, strict=True)),
+                 f"step 5: particle {i} has x, turn, offset, half, logw = {mine} instead of {w}")
+
+        # Whole walks against the reference and against the program, all with the same numbers
+        def compare(case):
+            name, raw, updates = case
+            tape = Tape(name)
+            reference = Reference(raw, tape)
+            rng = random.Random(f"{name} rssi")
+            m = map_fields(raw)
+            x, y, frames = m["width"] / 3, m["height"] / 3, []
+            for k in range(updates):
+                x = min(max(x + rng.uniform(-3, 5), 0), m["width"])
+                y = min(max(y + rng.uniform(-3, 4), 0), m["height"])
+                c = round(y / m["height"] * (m["ny"] - 1)) * m["nx"] + round(x / m["width"] * (m["nx"] - 1))
+                silent = k in (0, 7, 8, 9) and "silent" in name
+                frames.append([None if silent or rng.random() < 0.15 else
+                               round(2 * reference.rssi[s * reference.cells + c] / 100 + rng.gauss(0, 6)) / 2
+                               for s in range(4)])
+            want = [reference.update(one) for one in frames]
+            numbers = tape.save(folder / f"{name}.bin")
+            got, heard = positions(folder, raw, frames, "--numbers", numbers)
+            need(heard == [h for _, h in want], f"{name}: the stations heard are {heard[:9]}")
+            program = LivePosition(parse_device_map(raw), Replay(reference.calls))
+            theirs = [program.update([float("nan") if r is None else r for r in one]) for one in frames]
+            same_places(theirs, [p for p, _ in want], 0.01, f"the check itself is wrong, {name}: the program")
+            same_places(got, theirs, 0.01, f"{name}, against the program")
+
+        parallel(compare, [
+            ("plainer", map_with(good, particles=300), 40), ("silent", map_with(good, particles=200), 40),
+            ("refreshed", map_with(good, particles=200, flags=1, offset=2.5, offset_sd=1.0, body1=8.0, body2=2.0), 30),
+            ("small loss", map_with(good, particles=200, flags=1, body1=1.0, body2=4.0), 30),
+            ("long updates", map_with(good, particles=100, period=12_000), 25),
+            ("very long updates", map_with(good, particles=100, period=100_000, frames=4), 6),
+            ("two stations", map_with(good, particles=200, usable=0b1010), 30),
+            ("short legs", map_with(good, particles=200, leg=3.0, frames=3), 30),
+            ("grid", grid_map(good, 100, 100, particles=150), 30)])
+
+        # Numbers that break the calculation: no position, no crash; the largest map is calculated
+        broken = map_with(good, noise=1e-38, correlation=1e-38, offset=3e38, offset_sd=3e38)
+        got, _ = positions(folder, broken, [[-60.0] * 4] * 3)
+        need(all(p is None or all(math.isfinite(v) for v in p) for p in got), "a position that is not a number")
+        need(None in got, "absurd numbers in the map still give a position")
+        got, _ = positions(folder, grid_map(good, 100, 100, particles=10_000), [[-60.0, -70.0, None, -80.0]] * 5)
+        need(all(p and 0 <= p[0] <= 100 and 0 <= p[1] <= 60 for p in got), "the largest map")
+        same = [positions(folder, good, [[-60.0, -70.0, -65.0, -80.0]] * 5, "--seed", s)[0] for s in (1, 1, 2)]
+        need(same[0] == same[1] != same[2], "--seed does not choose the random numbers")
+        own_numbers(folder, good)
+
+
+@criterion("E2.K3", "on whole walks the live position is as good as the program's, also with a refresh walk", slow=True)
+def as_good():
+    from lorasim.device_map import make_device_map, refresh_walk
+    from lorasim.routes import make_lines, make_route
+    from lorasim.virtual_receiver import save_walk, simulate_walk
+    from lorasim.walk_recordings import read_walk
+    with tempfile.TemporaryDirectory(dir=TEMP) as folder:
+        folder = pathlib.Path(folder)
+
+        def walked(site, route, number, settings):
+            path = folder / f"{site.id}-{number}-{settings.seed}.csv"
+            save_walk(site, simulate_walk(site, route, settings, number), path)
+            return read_walk(path, site)
+
+        cases = []
+        for seed, options in enumerate(({}, {"spacing": 20.0}, FAST), 1):
+            site = make_site(f"site {seed}", width=100.0, height=100.0, **options)[0]
+            settings = dataclasses.replace(site.settings, seed=seed, body_loss_db=6.0, rssi_offset_db=3.0,
+                                           time_sigma_db=1.0)
+            scan_read = scanned(folder, site, seed, body_loss_db=6.0)
+            line = refresh_walk(scan_read, walked(site, make_lines(site, 20.0), 50, settings))
+            for i, refresh in enumerate((None, line)):
+                route = make_route(site, [(5, 5), (95, 10), (90, 90), (50, 50), (10, 90), (5, 50), (60, 20)])
+                walk = walked(site, route, i, settings)
+                cases.append((f"site {seed}{', refreshed' if refresh else ''}",
+                              make_device_map(site, scan_read, refresh), walk.rssi, walk.known, walk.time_s))
+
+        def mine(job):
+            (_, raw, rssi, known, time_s), seed = job
+            updates = [[None if math.isnan(r) else float(r) for r in one] for one in rssi]
+            return walk_error(positions(folder, raw, updates, "--seed", seed)[0], known, time_s)
+
+        # Many runs, because chance moves the mean error of a single one by more than a metre.
+        ours = parallel(mine, [(case, 100 + i) for case in cases for i in range(60)])
+        with concurrent.futures.ProcessPoolExecutor(WORKERS, multiprocessing.get_context("fork")) as pool:
+            theirs = list(pool.map(program_error, [(*case[1:], i) for case in cases for i in range(20)]))
+        more = []
+        for i, (name, *_) in enumerate(cases):
+            a, b = ours[60 * i:60 * (i + 1)], theirs[20 * i:20 * (i + 1)]
+            spread = math.sqrt(variance(a) / len(a) + variance(b) / len(b))
+            more.append(fmean(a) - fmean(b))
+            need(more[-1] <= max(0.4, 5 * spread),
+                 f"{name}: mean error {fmean(a):.2f} m, that of the program {fmean(b):.2f} m")
+        need(fmean(more) <= 0.3, f"on average the error is {fmean(more):.2f} m larger than that of the program")
+
+
+def walk_error(places, known, time_s):
+    """The mean distance in m from the known positions, without the first minute."""
+    import numpy as np
+    places = np.array([(np.nan, np.nan) if p is None else p for p in places])
+    return float(np.nanmean(np.hypot(*(places - known).T)[time_s > 60]))
+
+
+def program_error(job):
+    import numpy as np
+
+    from lorasim.device_map import parse_device_map
+    from lorasim.virtual_receiver import live_positions
+    raw, rssi, known, time_s, seed = job
+    return walk_error(live_positions(parse_device_map(raw), rssi, np.random.default_rng([seed, 5])), known, time_s)
+
+
+# Recording a walk
+
+SLOW_SITE = {"sf": 8, "sub_band": "869.4-869.65"}  # a period of 722 ms, 3 frames in an update
+
+
+def random_walk(site, rng, route, with_map=True, usable=(1, 2, 3, 4), jumps=0, frames=None):
+    """(events, Follower, ppm) of one or two walks with everything that happens outdoors. `frames`: of an update."""
+    ppm = rng.choice([-40, 0, 40, 100])
+    period = site.period_ms * 1000
+    cycles = rng.randrange(30, 60) * (1 if site.frames_per_update == 1 else 2)
+    events, t = [], rng.randrange(1000, 3 * period)
+    parts = sorted(rng.sample(range(5, cycles - 5), jumps)) + [cycles]
+    done = 0
+    for part in parts:
+        air = Air(site, rng, t, loss=rng.choice([0, 0.1, 0.4]))
+        if rng.random() < 0.3:
+            air.counter = 2 ** 32 - rng.randrange(1, 20)
+        gone = rng.sample([1, 2, 3, 4], rng.choice([0, 0, 1]))
+        quiet_from = rng.randrange(part - done)
+        silent = range(quiet_from, quiet_from + rng.randrange(0, 12)) if rng.random() < 0.6 else ()
+        events += [e for k in range(part - done) if k not in silent for e in air.frames([k], gone)]
+        t = air.begin(part - done) + rng.randrange(0, 3 * period)
+        done = part
+    over = t
+    for _ in range(rng.randrange(6)):
+        s, at = rng.randrange(1, 5), rng.randrange(over)
+        text = frame_hex(site, s, rng.randrange(5000))
+        events.append((at, rng.choice([f"damaged {text} 90 20", "frame {} 90 20".format(
+            ("00000000" if rng.random() < 0.5 else "FFFFFFFF") + text[8:]),
+            f"frame {text[:8]}{rng.choice(['00', '05', 'FF'])}{text[10:]} 90 20", f"frame {text[:-2]} 90 20",
+            f"frame {text}00 90 20"])))
+    if rng.random() < 0.5:  # the same frame arrives twice
+        at, text = rng.choice([e for e in events if e[1].startswith("frame " + site.id.upper())])
+        events.append((at + 7, text))
+    begin = rng.randrange(over // 4)
+    ends = rng.randrange(over * 3 // 4, over)
+    names = ["next"] * 8 + ["same"] * 4 + ["skip"] * 2 + ["undo"] * 4 + ["start"]
+    events += [(begin, "start"), (ends, "finish"), (over + period, "finish")]
+    events += [(rng.randrange(over), rng.choice(names)) for _ in range(25)]
+    if rng.random() < 0.4:  # a second walk in the same session
+        middle = (begin + ends) // 2
+        events += [(middle, "finish"), (middle + rng.randrange(1000, period), "start")]
+    times = {}
+    for at, text in events:  # one event per moment
+        while at in times:
+            at += 1
+        times[at] = text
+    events, model = follow(site, list(times.items()), frames, route, with_map, usable, ppm)
+    return events, model, ppm
+
+
+def judge_session(folder, name, site, events, model, options, raw_map=None, content=None):
+    """Plays the session with the seed 7 and compares everything it shows and records with the model."""
+    from lorasim.device_map import parse_device_map
+    flash = folder / f"{name}.bin"
+    fw("format", flash, 1 << 20)
+    content = content or {}
+    for n, data in content.items():
+        fw("put", flash, n, data=data)
+    shown, _ = play_walk(flash, events, "--seed", 7, *options)
+    got, want = short(shown), model.words
+    for i, (a, b) in enumerate(zip([*got, None], [*want, None], strict=False)):
+        need(a == b, f"{name}: line {i + 1} is {a!r} instead of {b!r}, after {want[max(0, i - 3):i]}")
+    need(len(got) == len(want), f"{name}: {len(got)} lines instead of {len(want)}: {got[-3:]}, {want[-3:]}")
+    after = files(flash)
+    number = max([int(m[1]) for n in content if (m := re.fullmatch(r"walk-(\d+)\.csv", n))], default=0)
+    names = [f"walk-{number + 1 + i:03d}.csv" for i in range(len(model.walks))]
+    need(sorted(after) == sorted([*content, *names]), f"{name}: the files are {sorted(after)}")
+    need(all(after[n] == content[n] for n in content), f"{name}: another file has changed")
+    device_map = raw_map and parse_device_map(raw_map)
+    header = header_of(site, device_map.id if raw_map else "none", model.frames)
+    live_lines = [w.split(" ") for _, w in shown if w.startswith("position")]
+    for i, (file, walk) in enumerate(zip(names, model.walks, strict=True)):
+        places = None
+        if raw_map and walk["updates"]:
+            places = positions(folder, raw_map, walk["updates"], "--seed", 7 + i)[0]
+        rows = judge_walk(after[file], site, walk, model, header, f"{name}, {file}", places)
+        mine, live_lines = live_lines[:len(walk["live"])], live_lines[len(walk["live"]):]
+        need([c[1:] for c in mine] == [[c[3], c[4], c[2]] for c in sorted(rows["live"], key=lambda c: int(c[0]))],
+             f"{name}: the positions shown are not those of the live rows")
+        heard = any(m is not None for u in walk["updates"] for m in u)
+        reading = field_walk(folder, after[file], site, device_map, refused=not heard)
+        if reading and walk["end"] is not None:
+            counting = []
+            for _, event, number_, *_ in walk["presses"]:
+                counting = counting[:-1] if event == "undo" else [*counting, number_]
+            need([p.number for p in reading.presses] == counting, f"{name}: the program counts other presses")
+    return after, names
+
+
+@criterion("E2.K4", "a walk records every frame, press and position by the rules of its clock; the program reads it")
+def walk_records():
+    route_points = [(5, 5), (55, 5), (55.5, 20.25), (10, 35), (0, 0), (60, 40)]
+    with tempfile.TemporaryDirectory(dir=TEMP) as folder:
+        folder = pathlib.Path(folder)
+        sites = [make_site(), make_site("fast", **FAST), make_site("long", payload_bytes=12, **SLOW_SITE)]
+        need([(s.period_ms, s.frames_per_update) for s, _ in sites] == [(4122, 1), (207, 10), (825, 2)],
+             "the check has other periods")
+        maps = [map_of(folder, s) for s, _ in sites]
+
+        def one(case):
+            i, with_map, with_route, jumps = case
+            rng = random.Random(f"walk {case}")
+            (site, plan), raw_map = sites[i % 3], maps[i % 3]
+            usable = (1, 2, 3, 4)
+            if i % 4 == 1:
+                raw_map, usable = map_with(raw_map, usable=0b0101), (1, 3)
+            raw_map, frames = map_with(raw_map, particles=100), None
+            if with_map and i % 6 in (2, 3):  # the map decides, not the period and not the plan
+                frames = site.frames_per_update + 1
+                raw_map = map_with(raw_map, frames=frames)
+                plan = re.sub(rb"#period,\d+", b"#period,5000", plan)
+            route, places = route_of(site, route_points)
+            content = {"plan.csv": plan, "map.bin": raw_map, "Refresh route.csv": route}
+            if i % 2:
+                content |= {"walk-007.csv": b"old", "walk-2.csv": b"older", "scan-012.csv": SCAN}
+            events, model, ppm = random_walk(site, rng, places if with_route else None, with_map, usable, jumps,
+                                             frames)
+            options = ["--ppm", ppm, *(["--map", "map.bin"] if with_map else []),
+                       *(["--plan", "plan.csv"] if not with_map or i % 3 else []),
+                       *(["--route", "Refresh route.csv"] if with_route else [])]
+            judge_session(folder, f"walk{i}", site, events, model, options, raw_map if with_map else None, content)
+
+        parallel(one, [(i, i % 5 != 0, i % 7 != 0, i % 4) for i in range(60)])
+
+        # The example of the document: cycle 10 has lasted 2780 ms when station 2 appears with a new counter.
+        site, plan = sites[0]
+        air = Air(site, random.Random(3), 1_000_000, 700, loss=0)
+        events = [*air.frames(range(8)), (air.begin(0) + 2_000_000, "start")]
+        zero = air.begin(1)
+        jump = zero + (41_220 + 2780) * 1000
+        events += [(jump, f"frame {frame_hex(site, 2, 0)} 100 20"),
+                   (jump + 2 * 4_122_000, f"frame {frame_hex(site, 2, 2)} 101 20"),
+                   (jump + 3 * 4_122_000, "finish")]
+        events, model = follow(site, events, with_map=False)
+        need(events[-1][1] == "finish" and (11, 2) in model.walks[0]["frames"], "the check has another example")
+        after, names = judge_session(folder, "jump", site, events, model, ["--plan", "plan.csv"], None,
+                                     {"plan.csv": plan})
+        need(b"\n46887,frame,2,,," in after[names[0]], "the example of the jump: not 46,887 ms")
+
+        # A frame sets the clock back by 41 ms between two presses: no press stands before the one made earlier.
+        route, places = route_of(site, route_points)
+        air = Air(site, random.Random(4), 5_000_000, 10, loss=0)
+        turn = air.begin(104) + 515_250
+        events = [*air.frames(range(4)), (air.begin(0) + 2_000_000, "start"), (turn - 5000, "next"),
+                  *air.frames([104], (2, 3, 4)), (turn + 5000, "next"), (turn + 9000, "undo"),
+                  (turn + 1_000_000, "finish")]
+        flash = new_flash(folder, 256 * 1024, {"plan.csv": plan, "route.csv": route})
+        play_walk(flash, events, "--plan", "plan.csv", "--route", "route.csv", "--ppm", 100)
+        raw = walks_of(flash)["walk-001.csv"]
+        rows = rows_of(raw, header_of(site, "none", 1), "a clock set back")
+        at = 103 * 4122 + 510 + (turn - air.begin(3) - 3_606_750) / 1e7  # 0.1 ms too much in every second
+        need([c[1:3] for c in rows["press"]] == [["point", "1"], ["point", "2"], ["undo", "2"]]
+             and abs(int(rows["press"][0][0]) - at) <= 2 and len({c[0] for c in rows["press"]}) == 1,
+             f"a clock set back between presses: {rows['press']}, all should stand at {at:.0f} ms")
+        need(rows["frame"][-1][0] == str(103 * 4122 + 515), f"a clock set back: the frame is {rows['frame'][-1]}")
+        field_walk(folder, raw, site)
+
+        # Long silence: the clock of the receiver is almost a turn off when the next frame comes.
+        def silence(case):
+            ppm, frames = case
+            site = sites[1][0]
+            raw_map = map_with(maps[1], particles=100, frames=frames)
+            route, places = route_of(site, [(i % 50, 10 + 5 * (i % 2)) for i in range(60)])
+            rng = random.Random(f"silence {case}")
+            air = Air(site, rng, 500_000, loss=0)
+            events, k = [*air.frames(range(12)), (air.begin(1) + air.period // 2, "start")], 12
+            for _ in range(6):
+                k += 4000 + rng.randrange(20)
+                events += [*air.frames([k - 1], (1, 2, 3)), *air.frames(range(k, k + 7)),
+                           (air.begin(k) - 45_000, "same"), (air.begin(k) - 12_000, "same")]
+                events += [(air.begin(k) + air.period * share // 100 + rng.randrange(900), what)
+                           for share, what in ((5, "next"), (20, "next"), (48, "same"), (80, "undo"))]
+                k += 7
+            events.append((air.begin(k - 1) + air.period * 9 // 10, "finish"))
+            events, model = follow(site, events, frames, places, ppm=ppm)
+            judge_session(folder, f"silence{ppm}{frames}", site, events, model,
+                          ["--ppm", ppm, "--map", "map.bin", "--route", "route.csv"], raw_map,
+                          {"map.bin": raw_map, "route.csv": route})
+
+        parallel(silence, [(60, 1), (-60, 1), (60, 2), (-60, 3)])
+
+        # F without a map: 2000 / period, a half to the even number
+        for period, frames in ((4122, 1), (1000, 2), (800, 2), (445, 4), (1333, 2), (1334, 1), (207, 10), (571, 4)):
+            other = re.sub(rb"#period,\d+", b"#period,%d" % period, plan)
+            flash = new_flash(folder, 256 * 1024, {"plan.csv": other})
+            play_walk(flash, [(1_000_000, f"frame {frame_hex(site, 1, 5)} 90 20"), (1_001_000, "start"),
+                              (1_000_000 + 4 * period * 1000, "finish")], "--plan", "plan.csv")
+            need(walks_of(flash)["walk-001.csv"].decode().splitlines()[3:5] == [f"#period,{period}",
+                                                                              f"#update,{frames}"],
+                 f"without a map, a period of {period} ms does not give {frames} frames in an update")
+
+        # Stations of another site only
+        rng = random.Random(8)
+        far = make_site("far", width=80.0)[0]
+        near = Air(site, rng, 500_000, loss=0)
+        strange = Air(far, rng, 900_000, loss=0)
+        flash = new_flash(folder, 256 * 1024, {"map.bin": maps[0]})
+        for frames, expected in ((strange.frames(range(12)), 1), (near.frames(range(12)), 0), ([], 0),
+                                 ([*strange.frames(range(12)), *near.frames(range(12))], 0)):
+            events = sorted([*frames, (strange.begin(2) + 1_000_000, "start"), (strange.begin(11), "finish")])
+            shown, _ = play_walk(flash, events, "--map", "map.bin")
+            said = [t for t, w in shown if w == "other site"]
+            need(len(said) == expected, f"'other site' is shown {len(said)} times instead of {expected}")
+            need(all(t - strange.begin(2) <= 6 * strange.period for t in said), "'other site' comes too late")
+
+        # The recording of a refresh walk corrects the map.
+        from lorasim.field_steps import make_map
+        from lorasim.routes import make_lines
+        from lorasim.virtual_receiver import simulate_walk
+        site, plan = make_site("refresh", width=80.0, height=60.0)
+        scan_read = scanned(folder, site)
+        lines = make_lines(site, 20.0)
+        recorded = simulate_walk(site, lines, site.settings, 1)
+        air = Air(site, rng, 10_000_000, 40, loss=0)
+        events = [(air.begin(-1) + 515_250, f"frame {frame_hex(site, 1, 39)} 90 20"),
+                  (air.begin(0) - 2_000_000, "start")]
+        pressed = set()
+        for row in recorded.rows:
+            ms, event, number, _, _, rssi, snr = row.split(",")
+            if event == "frame":
+                n, s = int(ms) // site.period_ms, int(number)
+                events.append((air.begin(n) + (2 * s - 1) * air.period // QUARTERS,
+                               f"frame {frame_hex(site, s, 40 + n)} {round(-2 * float(rssi))} {round(4 * float(snr))}"))
+            else:
+                at = air.begin(0) + int(ms) * 1000 + (20_137 if event == "point" else 40_137)
+                events.append((at, "finish" if event == "end" else "same" if number in pressed else "next"))
+                pressed.add(number)
+        events.sort(key=lambda e: e[0])
+        flash = new_flash(folder, 1 << 20, {"plan.csv": plan, "lines.csv": route_of(site, lines.points)[0]})
+        play_walk(flash, events, "--plan", "plan.csv", "--route", "lines.csv")
+        reading = field_walk(folder, walks_of(flash)["walk-001.csv"], site)
+        need(len(reading.points_pressed) == len(lines.points), "the refresh walk lacks checkpoints")
+        need(make_map(site, scan_read, reading).device_map.refreshed, "the refresh walk does not correct the map")
+
+
+@criterion("E2.K5", "receiving goes on while the position is calculated and the flash written; rows are safe in time")
+def walk_stalls():
+    with tempfile.TemporaryDirectory(dir=TEMP) as folder:
+        folder = pathlib.Path(folder)
+        sites = {"fast": make_site("fast", **FAST), "normal": make_site(), "slow": make_site("slow", **SLOW_SITE)}
+        maps = {n: map_with(map_of(folder, s), particles=100) for n, (s, _) in sites.items()}
+        points = [(i % 50, 10 + 5 * (i % 2)) for i in range(400)]
+
+        def world(name, rng, updates):
+            """Frames in every turn, and presses at any moment of a cycle but close to its borders."""
+            site = sites[name][0]
+            air = Air(site, rng, loss=0)
+            cycles = updates * site.frames_per_update + 6
+            events = [*air.frames(range(cycles)), (air.begin(1) + air.period // 2, "start")]
+            presses = [(air.begin(k) + rng.randrange(air.period // 10, air.period * 9 // 10),
+                        rng.choice(["next", "next", "same", "undo"]))
+                       for k in rng.sample(range(6, cycles - 2), min(40, cycles - 8))]
+            events += presses
+            return site, air, sorted(events), cycles
+
+        def whole(case):
+            name, erase, program, share, others = case
+            rng = random.Random(f"stall {case}")
+            site, air, events, cycles = world(name, rng, 60)
+            update = air.period * site.frames_per_update
+            events.append((air.begin(cycles - 1) + air.period // 2, "finish"))
+            route, places = route_of(site, points)
+            content = {"map.bin": maps[name], "route.csv": route,
+                       **{f"walk-{i:03d}.csv": b"x" * 5000 for i in range(others)}}
+            flash = folder / f"{name}{erase}{others}.bin"
+            fw("format", flash, 7_012_352)
+            for n, data in content.items():
+                fw("put", flash, n, data=data)
+            calculate = int(update * share) // 1000
+            shown, _ = play_walk(flash, events, "--map", "map.bin", "--route", "route.csv", "--erase", erase,
+                                 "--program", program, "--calculate", calculate)
+            what = f"{name}, {erase} ms per erase, {calculate} ms per calculation"
+            begins = [t for t, w in shown if w == "begin"]
+            need(len(begins) == 1, f"{what}: {len(begins)} times 'begin'")
+            k0 = round((begins[0] - air.start) / air.period)
+            need(abs(begins[0] - air.begin(k0)) < 60_000, f"{what}: 'begin' does not stand at the border of a cycle")
+            need(begins[0] - (air.begin(1) + air.period // 2) <= max(2.2 * air.period, 1_200_000),
+                 f"{what}: cycle 0 begins {(begins[0] - air.begin(1)) / 1000} ms after the press")
+            # The model with the cycle 0 of the receiver: the header is safe at the last moment before it.
+            kept = [e if e[1] != "start" else (air.begin(k0) - air.period // 2, "start") for e in events]
+            _, model = follow(site, kept, route=places)
+            after = files(flash)
+            raw = after[f"walk-{others if others else 1:03d}.csv"]
+            header = header_of(site, map_with_id(maps[name]), site.frames_per_update)
+            walk = model.walks[0]
+            judge_walk(raw, site, walk, model, header, what, slack=8)
+            need(all(after[n] == content[n] for n in content), f"{what}: another file has changed")
+            field_walk(folder, raw, site)
+            ends = [air.begin(k0) + (u + 1) * update for *_, u in walk["live"]]
+            lines = [t for t, w in shown if w.startswith("position")]
+            need(len(lines) == len(ends), f"{what}: {len(lines)} positions instead of {len(ends)}")
+            allowed = 5 if erase == 0 else 8 * erase + 100
+            for t, end in zip(lines, ends, strict=True):
+                late = (t - end) / 1000 - calculate
+                need(-5 <= late <= allowed, f"{what}: a position comes {late} ms late")
+            # Every press is answered at once, also while a position is calculated.
+            presses = [t for t, w in events if w in ("next", "same", "undo")]
+            answers = [t for t, w in shown if re.match("pressed|undone|refused", w)
+                       or w == "route finished"]
+            need(len(answers) == len(presses), f"{what}: {len(answers)} answers to {len(presses)} presses")
+            for press, answer in zip(presses, answers, strict=True):
+                need(0 <= answer - press <= allowed * 1000,
+                     f"{what}: a press is answered after {(answer - press) / 1000} ms")
+
+        parallel(whole, [("fast", 45, 1, 0.9, 1), ("fast", 0, 0, 0.9, 0), ("fast", 45, 1, 0.3, 40),
+                         ("normal", 45, 1, 0.9, 1), ("normal", 400, 3, 0.5, 1), ("slow", 45, 1, 0.9, 40)])
+
+        # The power goes at a chosen moment: what the document wants in the flash by then is there.
+        def cut(case):
+            name, erase, number = case
+            rng = random.Random(f"off {case}")
+            site, air, events, cycles = world(name, rng, 14)
+            site_route, places = route_of(site, points)
+            update, frames = air.period * site.frames_per_update, site.frames_per_update
+            flash = folder / f"off{name}{erase}{number}.bin"
+            fw("format", flash, 7_012_352 if erase else 256 * 1024)
+            for n, data in (("map.bin", maps[name]), ("route.csv", site_route)):
+                fw("put", flash, n, data=data)
+            k0 = 2
+            slack = 250_000 if erase else 5000
+            u = rng.randrange(1, 12)
+            off = air.begin(k0) + (u + 1) * update + slack + 1
+            if number == 0:
+                off = air.begin(k0) + 5001 if not erase else off
+            events = [e for e in events if e[0] < off]
+            options = ("--map", "map.bin", "--route", "route.csv", "--erase", erase, "--program", erase // 45,
+                       "--calculate", update * 9 // 10_000)
+            shown, code = play_walk(flash, [*events, (off, "off")], *options, ok=False)
+            need(code == 3, f"'off' ends with the exit code {code}")
+            begun = next((t for t, w in shown if w == "begin"), None)
+            if begun is None:
+                need(erase, "the walk has not begun in the next cycle")
+                return
+            k0 = round((begun - air.start) / air.period)
+            _, model = follow(site, [e if e[1] != "start" else (air.begin(k0) - air.period // 2, "start") for e in
+                                     events], route=places)
+            what = f"power off {name} {number}, {erase} ms per erase"
+            found = walks_of(flash)
+            need(list(found) == ["walk-001.csv"], f"{what}: 'begin' was shown, but the files are {sorted(found)}")
+            raw = found["walk-001.csv"]
+            rows = rows_of(raw, header_of(site, map_with_id(maps[name]), frames), what)
+            over = (off - slack - air.begin(k0)) // update  # updates that ended before the time allowed for storing
+            walk = model.walks[0]
+            got = {(int(c[0]) // site.period_ms, int(c[2])) for c in rows["frame"]}
+            want = {x for x in walk["frames"] if x[0] < over * frames}
+            need(want <= got <= set(walk["frames"]), f"{what}: {len(want - got)} frames were not safe in time")
+            must = [p[1:3] for p in walk["presses"] if p[0] < over * frames * site.period_ms]
+            have = [(c[1], int(c[2])) for c in rows["press"]]
+            need(have[:len(must)] == must, f"{what}: a press was not safe in time")
+            need(have == [p[1:3] for p in walk["presses"]][:len(have)], f"{what}: other presses than were made")
+            live = {int(c[0]) for c in rows["live"]}
+            need({x[0] for x in walk["live"] if x[2] < over - 1} <= live, f"{what}: a position was not safe in time")
+            reading = field_walk(folder, raw, site, end=False, refused=not want)
+            need(reading is None or reading.map_id, f"{what}: the map id is gone")
+
+        parallel(cut, [(n, erase, i) for n in sites for erase in (0, 45) for i in range(6)])
+
+
+def map_with_id(raw):
+    """The map id: the checksum at the end of the file."""
+    return f"{int.from_bytes(raw[-4:], 'little'):08x}"
+
+
+@criterion("E2.K6", "after a power cut at any flash operation the walk is whole up to there, and never touched again")
+def walk_power_cuts():
+    with tempfile.TemporaryDirectory(dir=TEMP) as folder:
+        folder = pathlib.Path(folder)
+        site, plan = make_site("slow", **SLOW_SITE)
+        raw_map = map_with(map_of(folder, site), particles=100)
+        route, places = route_of(site, [(5, 5), (55, 5), (55, 35), (5, 35)])
+        content = {"plan.csv": plan, "map.bin": raw_map, "route.csv": route, "scan-001.csv": SCAN * 40,
+                   "walk-001.csv": b"an old walk\n" * 700, "notes.txt": b"x" * 90}
+        base = new_flash(folder, 256 * 1024, content)
+        rng = random.Random(11)
+        air = Air(site, rng, loss=0.1)
+        cycles = 60
+        events = [*air.frames(range(cycles)), (air.begin(1) + air.period // 2, "start"),
+                  *((quiet(air, k, rng), what) for k, what in
+                    ((4, "next"), (15, "next"), (18, "undo"), (22, "next"), (30, "same"), (44, "next"))),
+                  (air.begin(cycles - 1) + air.period // 2, "finish")]
+        events, model = follow(site, events, route=places)
+        options = "--map", "map.bin", "--plan", "plan.csv", "--route", "route.csv", "--seed", 3
+        full = folder / "full.bin"
+        shutil.copy(base, full)
+        text = "".join(f"{t} {what}\n" for t, what in events).encode()
+        total = operations("walk", full, *options, data=text)
+        whole = files(full)["walk-002.csv"]
+        header = header_of(site, map_with_id(raw_map), site.frames_per_update)
+        judge_walk(whole, site, model.walks[0], model, header, "the walk without a cut")
+        need(total >= 20, f"only {total} flash operations for a walk of 20 updates")
+        update = site.period_ms * site.frames_per_update
+        zero = air.begin(2)
+
+        def cut(n):
+            flash = folder / f"cut{n}.bin"
+            shutil.copy(base, flash)
+            shown, code = play_walk(flash, events, *options, before=("--cut", n), ok=False)
+            need(code == 3, f"cut {n} of {total}: exit code {code}")
+            after = files(flash)
+            need(all(after.get(name) == data for name, data in content.items()), f"cut {n}: another file has changed")
+            need(set(after) - set(content) <= {"walk-002.csv"}, f"cut {n}: the files are {sorted(after)}")
+            left = after.get("walk-002.csv")
+            said = [w for _, w in shown]
+            need(left is not None or "begin" not in said, f"cut {n}: the walk had begun, but its file is missing")
+            if left is not None:
+                need(whole.startswith(left) and left.startswith(header), f"cut {n}: not the beginning of the walk")
+                need("saved" not in said or left == whole, f"cut {n}: 'saved' was shown before the end was safe")
+                rows = rows_of(left, header, f"cut {n}")
+                last = shown[-1][0] if shown else 0
+                safe = (last - 5000 - zero) // (update * 1000)  # these updates had ended well before the cut
+                want = [x for x in model.walks[0]["frames"] if x[0] < safe * site.frames_per_update]
+                need(len(rows["frame"]) >= len(want), f"cut {n}: {len(want) - len(rows['frame'])} rows were not safe")
+            # Switched on again: a new walk with a new file, from checkpoint 1 on.
+            shown, _ = play_walk(flash, events, *options)
+            now = files(flash)
+            new = "walk-003.csv" if left is not None else "walk-002.csv"
+            need(left is None or now["walk-002.csv"] == left, f"cut {n}: the walk was changed after power-up")
+            need(set(now) == {*after, new}, f"cut {n}: after power-up the files are {sorted(now)}")
+            need(now[new] == whole, f"cut {n}: the next walk is not a new one from its beginning")
+            flash.unlink()
+
+        parallel(cut, cuts(total, 160))
+
+
+@criterion("E2.K7", "every walk ends regularly: by the button, when the flash is full, after 24 hours, also too early")
+def walk_ends():
+    with tempfile.TemporaryDirectory(dir=TEMP) as folder:
+        folder = pathlib.Path(folder)
+        site, plan = make_site()
+        fast, fast_plan = make_site("fast", **FAST)
+        raw_map, fast_map = (map_with(map_of(folder, s), particles=100) for s in (site, fast))
+        route, places = route_of(site, [(5, 5), (55, 5), (55, 35), (5, 35)])
+        rng = random.Random(5)
+
+        # A full flash
+        def fill(case):
+            name, one, its_map, size, junk = case
+            rng = random.Random(f"full {case[0]}")
+            content = {"map.bin": its_map, "scan-001.csv": SCAN * 60, "walk-004.csv": b"old\n" * 100}
+            (folder / name).mkdir()
+            flash = new_flash(folder / name, size, content)
+            while junk:  # as much of it as the flash takes
+                if fw("put", flash, "junk", data=junk, ok=False).returncode == 0:
+                    content["junk"] = junk
+                    break
+                junk = junk[:-1024]
+            air = Air(one, rng, loss=0)
+            cycles = (size - len(junk) - len(its_map)) // 80
+            events = [*air.frames(range(cycles)), (air.begin(1) + air.period // 2, "start")]
+            shown, _ = play_walk(flash, sorted(events), "--map", "map.bin", timeout=120)
+            said = [w for w in short(shown) if not w.startswith("position")]
+            after = files(flash)
+            need(all(after[n] == content[n] for n in content), f"{name}: another file has changed")
+            fits = int(shown[0][1].split()[1])
+            if said == ["full"]:
+                need(set(after) == set(content), f"{name}: 'full', but there is a new file")
+                need(fits == 0, f"{name}: 'fits {fits}', but the walk does not start")
+                return "none"
+            need(said == ["waiting", "begin", "full", "saved"], f"{name}: shows {said}")
+            raw = after["walk-005.csv"]
+            header = header_of(one, map_with_id(its_map), one.frames_per_update)
+            rows = rows_of(raw, header, name)
+            end = int(rows["end"][0][0])
+            k0 = 2
+            want = {(k - k0, s): (r[0] / -2, r[1] / 4) for (k, s), r in air.heard.items() if k >= k0 and
+                    (k - k0) * one.period_ms + (2 * s - 1) * one.period_ms / 8 < end - 2}
+            got = {(int(c[0]) // one.period_ms, int(c[2])): (float(c[5]), float(c[6])) for c in rows["frame"]}
+            need(want.items() <= got.items(), f"{name}: {len(set(want) - set(got))} frames before the end are missing")
+            stop = next(t for t, w in shown if w == "full")
+            need(abs((stop - air.begin(k0)) / 1000 - end) <= one.period_ms * one.frames_per_update + 100,
+                 f"{name}: 'full' and the end of the walk do not fit together")
+            field_walk(folder, raw, one)
+            real = end / 1000
+            need(fits <= real, f"{name}: 'fits {fits}', but after {real} s the flash was full")
+            need(fits >= (0.6 - 12288 / len(raw)) * real, f"{name}: 'fits {fits}', though {real} s fit")
+            # Files can still be deleted through the USB disk, and then the next walk begins.
+            image = folder / f"{name}.img"
+            fw("disk-export", flash, image)
+            need(run("mdel", "-i", image, "::/scan-001.csv").returncode == 0, "mdel failed")
+            imported(flash, image, "--eject")
+            now = files(flash)
+            need(now == {n: c for n, c in after.items() if n != "scan-001.csv"}, f"{name}: deleting damages a file")
+            return "walk"
+
+        cases = [("normal", site, raw_map, 256 * 1024, b""), ("fast", fast, fast_map, 512 * 1024, b""),
+                 ("small", site, raw_map, 192 * 1024, b"x" * 30_000)]
+        cases += [(f"nearly{i}", site, raw_map, 256 * 1024, b"x" * (105_000 + 4096 * i)) for i in range(0, 12)]
+        results = parallel(fill, cases)
+        need(results.count("walk") >= 5 and "none" in results, f"the check fills the flash wrongly: {results}")
+        flash = new_flash(folder, 7_012_352, {"map.bin": raw_map})
+        fits = int(play_walk(flash, [], "--map", "map.bin")[0][0][1].split()[1])
+        need(120_000 <= fits <= 220_000, f"'fits {fits}' on an empty flash, but about 200,000 s fit")
+        # As long as there are no more than 100 presses, `fits` holds with them too.
+        flash = new_flash(folder, 192 * 1024, {"map.bin": raw_map, "route.csv": route})
+        air = Air(site, rng, loss=0)
+        events = [*air.frames(range(1500)), (air.begin(1) + air.period // 2, "start"), (quiet(air, 3, rng), "next"),
+                  *((quiet(air, k, rng), "same") for k in range(4, 103))]
+        shown, _ = play_walk(flash, sorted(events), "--map", "map.bin", "--route", "route.csv", timeout=120)
+        need(shown[-2][1] == "full" and shown[-1][1] == "saved", f"with 100 presses: {shown[-2:]}")
+        raw = walks_of(flash)["walk-001.csv"]
+        need(raw.count(b",point,") == 100, "with 100 presses: some are missing")
+        need(int(shown[0][1].split()[1]) <= int(raw.splitlines()[-1].split(b",")[0]) / 1000,
+             "with 100 presses the walk is over before the time that 'fits' promised")
+
+        # After 24 hours the receiver ends the walk by itself. The clock runs on when nothing is heard.
+        flash = new_flash(folder, 512 * 1024, {"plan.csv": plan, "route.csv": route})
+        air = Air(site, rng, loss=0)
+        day = 86_400_000_000
+        zero = air.begin(2)
+        events = [*air.frames(range(30)), (air.begin(1) + air.period // 2, "start"), (quiet(air, 5, rng), "next"),
+                  (zero + day - 60_000_000, "next"), (zero + day + 5_000_000, "next"),
+                  (zero + day + 9_000_000, "finish")]
+        shown, _ = play_walk(flash, events, "--plan", "plan.csv", "--route", "route.csv")
+        need(short(shown) == ["waiting", "begin", "checkpoint 1", "pressed 1", "checkpoint 2", "pressed 2",
+                              "checkpoint 3", "time over", "saved", "refused", "refused"],
+             f"after 24 hours: {short(shown)}")
+        raw = walks_of(flash)["walk-001.csv"]
+        need(raw.endswith(b"\n86400000,end,,,,,\n"), f"after 24 hours the last row is {raw[-40:]!r}")
+        need(abs(next(t for t, w in shown if w == "time over") - zero - day) < 100_000, "24 hours at another time")
+        field_walk(folder, raw, site)
+
+        # Too early: before the first station, before cycle 0, before the first update is over
+        header = header_of(site, map_with_id(raw_map), 1)
+        air = Air(site, rng, 1_000_000, loss=0)
+        press = air.begin(3) + 1_000_000
+        frames = air.frames(range(8))
+        for name, events, want in (
+                ("no station", [(press, "start"), (press + 60_000_000, "next"), (press + 90_000_000, "finish")],
+                 ["waiting", "refused", "too short", "closed"]),
+                ("before cycle 0", [*frames, (press, "start"), (press + 1_000_000, "finish")],
+                 ["waiting", "too short", "closed"]),
+                ("within the first update", [*frames, (press, "start"), (air.begin(4) + 3_000_000, "finish")],
+                 ["waiting", "begin", "checkpoint 1", "too short", "saved"]),
+                ("no walk", [*frames, (press, "next"), (press + 1, "finish")], ["refused", "refused"])):
+            flash = new_flash(folder, 256 * 1024, {"map.bin": raw_map, "route.csv": route})
+            shown, _ = play_walk(flash, sorted(events), "--map", "map.bin", "--route", "route.csv")
+            need(short(shown) == want, f"{name}: {short(shown)} instead of {want}")
+            found = walks_of(flash)
+            if name == "within the first update":
+                rows = rows_of(found["walk-001.csv"], header, name)
+                need(abs(int(rows["end"][0][0]) - 3000) <= 3 and len(rows["frame"]) == 3 and not rows["live"],
+                     f"{name}: {found['walk-001.csv'][-200:]!r}")
+            else:
+                need(list(found.values()) in ([], [header]) and (found or name == "no walk"),
+                     f"{name}: the files are {found}")
+
+        # The calculation that is running is finished and stored before the end.
+        flash = new_flash(folder, 256 * 1024, {"map.bin": raw_map})
+        finish = air.begin(6) + 1_000_000
+        shown, _ = play_walk(flash, sorted([*frames, (press, "start"), (finish, "finish")]), "--map", "map.bin",
+                             "--calculate", 3000)
+        raw = walks_of(flash)["walk-001.csv"]
+        rows = rows_of(raw, header, "a calculation under way")
+        need([int(c[0]) for c in rows["live"]] == [4122, 8244], "the live position under way at the end is missing")
+        need(abs(int(rows["end"][0][0]) - 9244) <= 3, f"the end has not the time of the button: {rows['end']}")
+        need(short(shown)[-2:] == ["position 4", "saved"], f"a calculation under way: {short(shown)[-3:]}")
+        need(shown[-1][0] >= air.begin(6) + 3_000_000, "'saved' is shown before the calculation is over")
+
+
+@criterion("E2.K8", "flashes of the stages 0 and 1 open with every file, and a scan begun there goes on (guard)")
+def older_flashes():
+    folder = ROOT / "firmware/tests/old-data"
+    need({"stage-0", "stage-1"} <= {p.name for p in folder.iterdir()}, "a set of old data is gone")
+    with tempfile.TemporaryDirectory(dir=TEMP) as temporary:
+        for stage in ("stage-0", "stage-1"):
+            flash = pathlib.Path(temporary) / f"{stage}.bin"
+            flash.write_bytes(lzma.decompress((folder / stage / "flash.bin.xz").read_bytes()))
+            head, *rows = (folder / stage / "expected.txt").read_text().splitlines()
+            want = {n: (int(size), digest) for size, digest, n in (r.split(" ", 2) for r in rows)}
+            found = {n: (len(c), hashlib.sha256(c).hexdigest()) for n, c in files(flash).items()}
+            need(found == {n: v for n, v in want.items() if not n.startswith(".")}, f"{stage}: files {sorted(found)}")
+        for plan, following in (("plan.csv", "next 4 1"), ("plan-yard.csv", "next 2 4")):
+            shown, _ = scan(flash, [], plan=plan)
+            need(following in [w for _, w in shown], f"the scan of {plan} goes on with {shown} instead of {following}")
 
 
 def main():

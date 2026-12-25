@@ -28,7 +28,18 @@ The code that the four stations and the receiver share, and the whole scan, on t
 For the user to check: nothing on a board yet. The devices do not exist, so the trials of stage 0 wait too; nothing in this stage depends on them.
 
 ## Stage 2: walks, map and live position
-Route, the clock of a walk, presses with undo and skip, `walk.csv` for refresh walk and walk, all checks of `map.bin`, and the live position: equal to the worked example of the document and to the program's numbers with the same random numbers, and as good as the program's on whole walks. Receiving goes on while the position is calculated and the flash is written. A walk is ended regularly when the flash is full.
+Everything the receiver does on a refresh walk and on a walk with the live position, on the computer with a fake radio and a simulated flash. Before that the writing of a recording is taken out of the scan, so that scan and walk share it. Screen, menus and real buttons come in stage 3.
+
+- **E2.K1** Map and routes are read as the program writes them, up to 10,000 cells, 10,000 particles and 999 checkpoints. A wrong map is refused with exactly the reason the document gives, a cut route and one of another site too. A walk does not begin with them.
+- **E2.K2** The live position is that of the worked example of the document, and with the same random numbers that of the program within 1 cm: with silent stations, long updates, a map corrected by a refresh walk.
+- **E2.K3** On whole simulated walks the live position is on average as good as the program's (at most 0.3 m worse, which is chance), with and without a refresh walk.
+- **E2.K4** A walk records every frame, press, undo and position by the rules of its clock: with lost, foreign and doubled frames, a clock that is off, stations switched off and on in the middle. The program reads it without a remark, and a refresh walk corrects a map.
+- **E2.K5** Receiving and buttons go on while the position is calculated (up to 90 % of the time) and the flash is erased, even at the shortest period. At a power failure everything the document wants in the flash by then is there.
+- **E2.K6** After a power cut at any flash operation the walk is whole up to there and never touched again. The next walk gets a new file; no other file changes.
+- **E2.K7** Every walk ends regularly: by the button, when the flash is full, after 24 hours, and when it is ended too early. Before a walk the receiver tells for how long the flash is enough.
+- **E2.K8** Flashes of the stages 0 and 1 open with every file, and a scan begun there goes on. (guards what exists, so it passes from the start)
+
+For the user to check: nothing on a board yet. How the calculation, the radio and the flash share the chip in real time shows only there.
 
 ## Stage 3: buttons, menus and screen
 The whole receiver as the person uses it, on the computer: debounced buttons, main menu, scan, both walks, information, USB and battery messages, drawn into pictures of the real size. The user sees the pictures before the stage closes.

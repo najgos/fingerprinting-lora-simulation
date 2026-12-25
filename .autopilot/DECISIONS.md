@@ -155,6 +155,42 @@ An unusable plan: exit code 1. When the site has no recording yet, the new one i
 
 The log of GitHub Actions shows a compile line for every `firmware/common/*.cpp`, `Compiling .pio/build/ENV/.../NAME.cpp.o`, in at least one environment.
 
+### Stage 2
+Texts after `error: ` are free unless given here. A press, as a frame, is noted with its time even while the chip stands still or calculates.
+
+**`fwhost map FLASH NAME [--plan NAME] [--memory BYTES]`** loads and checks a map as before a walk. Prints `site 32a93ba7`, `map b180432f`, `cells NX NY`, `particles N`, `frames F`, `period MS`, `radio HZ SF BANDWIDTH PAYLOAD`, `refreshed yes` or `no`, `usable 1 2 3 4` (the usable stations only). Refused: exit code 1 and exactly `error: ` with the text from the table under "Duties when a map is loaded", e.g. `error: the map is damaged`, the checks in the order of that table. `--plan`: the plan in use, for the site id. `--memory` (default: enough for any map): what there is for particles, `count` and grids; needed are 66 N + 16 nx ny bytes, up to 1000 more may be asked for.
+
+**`fwhost route FLASH NAME --site ID`** prints `points N` and `point 1 0.0 0.0` for each, as they stand in the file. Refused (exit code 1): what the document says, also more than 999 checkpoints, coordinates that are no numbers, CR LF and a byte order mark.
+
+**`fwhost position MAPFILE [--seed N] [--numbers FILE] [--particles FILE] [--dump FILE]`** is the live position alone. MAPFILE lies on the computer. Reads one line per update, the mean RSSI of stations 1 to 4 in dBm, `-` for one not heard, and prints `X Y H` with at least 4 decimals: the position in m and the number of usable stations heard; `none H` when the position is no finite number.
+
+- `--seed`: chooses the random numbers of the firmware's own generator.
+- `--numbers`: takes them from a file instead, 32-bit floats, lowest byte first, `U()` and `Z()` in one row in the order in which the document draws them: step 0 for one particle after the other (x, y, direction, standing, speed only if it does not stand, turn, offset, half); in an update for one particle after the other the steps 1 to 3 (per step of dt: if it walks direction and speed; u; when a leg or stop ends part, then for a walking one the number compared with STAND_SHARE, then if it goes on tx, ty, speed; if it now walks x and y); in step 5 u, then for one particle after the other offset, half, turn. Every number is drawn only when it is used. Too few numbers: exit code 1.
+- `--particles`: the particles instead of step 0, 16 floats each in the order of the table "What a particle holds"; their number replaces that of the map, and the first line is then not the first update. `--dump`: writes the particles after the last update in the same form.
+
+With the same numbers every position agrees with the desktop program within 0.01 m.
+
+**`fwhost [--cut N] [--count] walk FLASH [--map NAME] [--plan NAME] [--route NAME] [--seed N] [--ppm P] [--erase MS] [--program MS] [--calculate MS]`** is the receiver from power-up on, with map, plan and route chosen for a walk or refresh walk. At least one of `--map` and `--plan`; the map is used if there is one. `--seed`: walk number n of a session, counted from 1, draws the same random numbers as `position --seed N+n-1`. `--calculate`: how long the calculation of one update takes (default 0); meanwhile frames and presses are taken, and the flash is written. The rest as for `scan`. A file that is refused: exit code 1, nothing shown but the error, no new file. Reads lines `US EVENT`:
+
+- `frame`, `damaged`, `off` as for `scan`. A frame counts only with the right site id, station 1 to 4 and the length of the payload.
+- `start`: the person starts the walk. `next`, `same`, `skip`, `undo`: the four commands of the document. `finish`: ends the walk (or the waiting for cycle 0).
+- After a walk has ended a new `start` begins the next one, with a new file; the receiver has kept the time of the cycles.
+
+Prints `US WORD...`:
+
+- `fits S` once after power-up, the first line: a walk of S seconds in which all four stations are heard in every cycle, with a live position per update when there is a map, and with up to 100 presses, fits for sure; at least 0.6 times as long as really fits, minus the time in which 12 kB are written. It is not limited to 24 hours.
+- `waiting` after `start`. Cycle 0 is the next cycle that begins after the header is in the flash and a station of the site was heard since power-up: at most 2.2 periods after `start` if one was heard (or 1.2 s, if that is longer, for a slow flash). `begin` within 5 ms of the moment when it begins (60 ms when the flash is slow).
+- `other site`: once per walk, when after `start` only frames of another site are heard and none of the right one since power-up; at most 5 periods after `start` or after the first such frame.
+- `checkpoint N` (the next one) or `route finished`: with a route after `begin` and after every press. Before it `pressed N` (`next`, `same`), `skipped N`, `undone N` for what the press did. `next` and `skip` without a next checkpoint: only `route finished`.
+- Every press is answered within 5 ms, also while a position is calculated; with a slow flash within 8 times `--erase` plus 100 ms.
+- `refused`: a press before cycle 0 has begun, after the walk or without a route; `same` and `undo` when no press counts; `start` during a walk; `finish` without one.
+- `position X Y H`: the numbers of the `live` row of the update, when it has been calculated: within 5 ms after its end plus `--calculate`; with a slow flash up to 8 times `--erase` plus 100 ms later. Nothing when there is no such row.
+- `saved` when `end` is in the flash. `too short` before it when not even the first update is over. `too short` and `closed` when cycle 0 had not begun; the file with only the header stays.
+- `full`: after `start`, when there is no room for a header, one update and the end: nothing is started, no file. During a walk: the receiver ends it, then `saved`; every frame before the time of the `end` row is there.
+- `time over` when 86,400,000 ms are reached, then `saved`.
+
+The rows: a frame of cycle n has the time n · period + the place of its turn, in whole ms rounded down. A second frame of the same station in a cycle gets no row. A press has the time of the press, within 3 ms by the receiver's clock. Rows are safe in the flash as the document wants it, when the flash costs no time within 5 ms, with `--erase 45` within 250 ms after the end of the update. The same events, options and flash give the same file. At the end of stdin a walk under way ends as after `finish`, without printing it; one that `finish` has ended already still prints its last `position` and `saved`. The file of a walk appears only with its whole header, also after a power cut. Recordings are called `walk-001.csv` and so on, for walks and refresh walks alike, one above the highest number there is.
+
 ### Images
 **GitHub Actions:** `.github/workflows/firmware.yml` runs on every push: `pytest firmware/tests` (its closing line `N passed in ...` stands in the log), then the images. `firmware/platformio.ini` pins the platform by its release address; every line of `lib_deps` ends with `#` and a commit (40 digits) or a version tag. `firmware/partitions.csv` has one app partition and the data partition `files`. The artifact `firmware-images` holds one merged image per environment, to be flashed at address 0, here `usb-disk.bin`. It holds boot loader, partition table and app and ends before the partition `files`, so flashing keeps the files. The storage of the artifacts cannot be reached from the cloud container, so the log tells what was uploaded (both the upload and the download print the digest of the artifact, no other step comes between, the script of the describing step is fixed, see below, and the word `uploaded` appears nowhere else in the workflow): right after `actions/upload-artifact` (with `path: images/`) the job fetches the artifact `firmware-images` with `actions/download-artifact` into the fresh folder `uploaded`, and the next step, "Describe the images", prints facts about each file in `uploaded/`: `image NAME SIZE`, and `bytes NAME OFFSET HEX` for 16 bytes at 0, 3072 at 32768 (the partition table) and 16 at 65536 (the app).
 

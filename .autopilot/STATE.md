@@ -9,12 +9,12 @@ Stage: 1 / 5, contract 6 approved by the user on 2026-12-24
 Iteration: 5 / 12
 No progress: 0 / 2
 Passing: all of E0; E1.K1 to E1.K8
-Running: none
+Running: manager, tries the deliberate faults (scratchpad c7/mut.log), then check review round 2
 Lock: cse_01YBX8EeGLkXehdB18gRbnXh, since 2026-12-24 21:54
 Waiting for: none
 
 ## Now
-Stage 1 closed: 15/15, stage review OK. Next: write the contract of stage 2 (SKILL.md, "Stage contract"); the user approves it together with the result of stage 1.
+Stage 1 closed: 15/15, stage review OK; the user has not seen the result yet. Contract 7 (stage 2) is drafted in PLAN.md, verify.py and DECISIONS.md "Stage 2"; NOT approved, committed only as a draft (do not run check-contract before the approval: it would restore contract 6). Round 1 of the check review: FIX, all findings built in, a right reference program passes E2.K1 to K7 in 77 s. Next: the check review, then show the user stage 1 and contract 7 together (points for the user: walks and refresh walks share one numbering; the battery limit of 3.5 V belongs to stage 3).
 - The user has no devices yet: trials on a board are postponed, not a condition for going on (NOTES.md).
 - No branch but this one may be pushed. Agents are agreed to by the user. Slow commands: run independent ones at the same time.
 - `pio run` cannot work in the container (api.registry.platformio.org is blocked by the user's decision); do not get round that. The storage of GitHub's artifacts is not reachable either.
