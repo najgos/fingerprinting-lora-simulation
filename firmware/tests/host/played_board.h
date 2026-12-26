@@ -1,5 +1,5 @@
 // Plays the board: what lies behind its pins, its clock, the time that transfers and the flash take, and everything
-// that happens around the device. See `--chips` under "Interface", stage 4, in .autopilot/DECISIONS.md.
+// that happens around the device. See `--chips` under "Interface", stage 4, in firmware/docs/decisions.md.
 #pragma once
 
 #include <deque>

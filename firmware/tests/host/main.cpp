@@ -1,4 +1,4 @@
-// fwhost: the code of the firmware on a simulated flash. See "Interface" in .autopilot/DECISIONS.md.
+// fwhost: the code of the firmware on a simulated flash. See "Interface" in firmware/docs/decisions.md.
 #include <unistd.h>
 
 #include <algorithm>

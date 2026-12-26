@@ -1,6 +1,6 @@
 """The trial of the screen: its six pictures on the display, seen by a person who holds it, and the words that turn it.
 
-The expected pictures are drawn here by "Screen trial" under "Interface", stage 5, in .autopilot/DECISIONS.md.
+The expected pictures are drawn here by "Screen trial" under "Interface", stage 5, in firmware/docs/decisions.md.
 """
 import re
 

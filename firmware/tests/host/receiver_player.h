@@ -9,7 +9,7 @@
 #include "recording.h"
 #include "simulated_flash.h"
 
-// What the commands `scan`, `walk` and `receiver` have in common, see "Interface" in .autopilot/DECISIONS.md. Exists
+// What the commands `scan`, `walk` and `receiver` have in common, see "Interface" in firmware/docs/decisions.md. Exists
 // before the flash is mounted, because the first flash operations can come from there. For tests there is one more
 // event, `break`: from then on the flash cannot be read or written.
 //

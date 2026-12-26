@@ -1,6 +1,6 @@
 """The receiver in the hand of a person: buttons, screens, choosing the files, and the scan.
 
-By "Interface", "Stage 3" in .autopilot/DECISIONS.md. Times are in us from the power-up, the stations those of
+By "Interface", "Stage 3" in firmware/docs/decisions.md. Times are in us from the power-up, the stations those of
 test_scan.py.
 """
 import random

@@ -6,5 +6,5 @@
 #include "receiver/screen.h"
 
 // Writes `PATH.ppm`, and what is where in it to `PATH.txt`: see "The description of a picture" under "Interface" in
-// .autopilot/DECISIONS.md. False when a file cannot be written.
+// firmware/docs/decisions.md. False when a file cannot be written.
 bool take_shot(const Screen& screen, const std::string& path);

@@ -11,7 +11,7 @@ struct WalkNames {  // of the files, empty for what is not chosen; there must be
     std::string map, plan, route;
 };
 
-// The command `walk`, see "Interface" in .autopilot/DECISIONS.md.
+// The command `walk`, see "Interface" in firmware/docs/decisions.md.
 class WalkPlayer : public ReceiverPlayer, public WalkView {
 public:
     explicit WalkPlayer(SimulatedFlash& flash) : ReceiverPlayer(flash, "walk") {}

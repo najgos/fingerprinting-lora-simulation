@@ -8,8 +8,8 @@
 #include "receiver/receiver.h"
 #include "receiver_player.h"
 
-// The command `receiver`, see "Interface" in .autopilot/DECISIONS.md. It holds no rule of the receiver: it passes the
-// events on and prints the screens.
+// The command `receiver`, see "Interface" in firmware/docs/decisions.md. It holds no rule of the receiver: it passes
+// the events on and prints the screens.
 class HandPlayer : public ReceiverPlayer, public Display, public SerialPort {
 public:
     explicit HandPlayer(SimulatedFlash& flash) : ReceiverPlayer(flash, "receiver", true) {}

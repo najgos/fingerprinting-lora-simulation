@@ -1,5 +1,5 @@
 // Plays the trial programs from power-up on: the commands `radio-trial` and so on, see "Interface", stage 5, in
-// .autopilot/DECISIONS.md. It holds no rule of a trial: those are in bringup/, and behind the pins is `PlayedBoard`.
+// firmware/docs/decisions.md. It holds no rule of a trial: those are in bringup/, and behind the pins is `PlayedBoard`.
 #pragma once
 
 #include <istream>

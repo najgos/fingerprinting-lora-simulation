@@ -1,7 +1,7 @@
 """The pictures of the screens: what every one of them must be like, and a few pixels and places worked out by hand.
 
 The letters are compared with the font file of Adafruit GFX itself. By "The description of a picture", "Interface" in
-.autopilot/DECISIONS.md.
+firmware/docs/decisions.md.
 """
 import random
 import re

@@ -6,7 +6,7 @@
 #include "receiver_player.h"
 #include "scan.h"
 
-// The command `scan`, see "Interface" in .autopilot/DECISIONS.md.
+// The command `scan`, see "Interface" in firmware/docs/decisions.md.
 class ScanPlayer : public ReceiverPlayer, public ScanView {
 public:
     explicit ScanPlayer(SimulatedFlash& flash) : ReceiverPlayer(flash, "scan") {}

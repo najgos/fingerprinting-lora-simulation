@@ -1,5 +1,6 @@
 // Plays a whole station from power-up on: the command `transmitter`, see "Interface", stage 4, in
-// .autopilot/DECISIONS.md. It holds no rule of the station: that is `StationDevice`, and behind the pins `PlayedBoard`.
+// firmware/docs/decisions.md. It holds no rule of the station: that is `StationDevice`, and behind the pins is
+// `PlayedBoard`.
 #pragma once
 
 #include <istream>
