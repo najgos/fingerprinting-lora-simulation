@@ -170,6 +170,14 @@ Commands (Linux; run in the repository root):
 - The serial port changes files only in the main menu. An upload under way when a scan opens is given up. Refusal: "the device is not in its main menu, or it is measuring: go back to the menu first".
 - A write to the disk that brings no file does not end the notice of a lost copy, in station and receiver.
 
+**The programs for the board (from stage 4, iteration 4):**
+- `start_transmitter(Board&)` and `start_receiver(Board&)` take a `Board`; a class derived from it can play radio, buttons and battery on the chip (E4.K7).
+- Every task looks for work at least every 10 ms, so none has to wake another. `StationRadio` holds its own lock. The watchdog restarts after 30 s.
+- Until 5.5 s of values exist a station sends the highest voltage so far; if that is weak in the first second it sends nothing until the second is over. So a dip at power-up is no weak battery.
+- Whether files have come is read from the FAT archive mark, which the device clears when it makes the disk.
+- Every 5 s a program writes `alive SECONDS memory N TASK FREE ...` to UART0, read by `firmware/tests/emulator.py` (`run_image`). It steps over the two ADC functions in a copy of the image; the image to flash keeps the real ADC.
+- Emulator: Espressif QEMU esp-develop-9.2.2-20261109 with a checksum (GPL-2.0, a tool, not part of the images). The task watchdog does not fire in it.
+
 ## Tasks and the flash (shape for stage 4, kept to from stage 1 on)
 - One storage task does everything with the flash (`Store`, `DiskSession`, serial protocol have no locks). The radio has its own task of higher priority, with an interrupt in internal memory that notes the time, and a queue of frames to the logic. Between two flash operations the radio task gets its turn.
 - The logic of stations and scan never waits and never reads a clock: it gets events with their time and is asked when it wants to be called next.

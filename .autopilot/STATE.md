@@ -9,12 +9,12 @@ Stage: 4 / 5, contract 9 approved by the user on 2026-12-26
 Iteration: 4 / 12
 No progress: 0 / 2
 Passing: all of E0; all of E1; all of E2; all of E3; E4.K1 to K5
-Running: builder, iteration 4, battery of a station, then the programs for the board
+Running: reviewer, iteration 4
 Lock: cse_01YBX8EeGLkXehdB18gRbnXh, since 2026-12-25 23:51
 Waiting for: none
 
 ## Now
-Iterations 1 to 3 are done; E4.K1 to K5 pass, the board build works. Iteration 4: the blocking finding of review 3 (battery of a station at power-up), then the programs for the board and their start in the emulator (E4.K6).
+Iterations 1 to 3 are done; E4.K1 to K5 pass, the board build works. Iteration 4: the blocking finding of review 3 (battery of a station at power-up), then the programs for the board and their start in the emulator (E4.K6). Both are built (WIP commit), the run on GitHub and the review are still to come.
 - At the end of the stage show the user the pictures of all screens made by the finished code.
 - The look for the builder of the pictures: scratchpad sketch/receiver-screens-draft-3.png.
 - The user has no devices yet: trials on a board are postponed, not a condition for going on (NOTES.md).
