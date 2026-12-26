@@ -2,8 +2,6 @@
 // it has a task of its own, after radio and buttons.
 #pragma once
 
-#include <Adafruit_ST7789.h>
-
 #include <deque>
 #include <functional>
 #include <mutex>
@@ -11,6 +9,7 @@
 
 #include "draw.h"
 #include "hardware.h"
+#include "panel.h"
 #include "receiver.h"
 
 // A few rows of the screen in the memory, to be painted like a whole display.
@@ -66,13 +65,11 @@ private:
     static constexpr int BANDS = SCREEN_HEIGHT / Band::ROWS;
     static_assert(BANDS * Band::ROWS == SCREEN_HEIGHT);
 
-    void begin();
     bool take_next();
     void paint_band();
 
     Hardware& hardware_;
-    SPIClass& bus_;
-    Adafruit_ST7789 display_;
+    Panel panel_;
     const Watcher watcher_;
     bool has_begun_ = false;
 

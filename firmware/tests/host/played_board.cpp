@@ -83,10 +83,11 @@ void PlayedBoard::read_next() {
 }
 
 bool PlayedBoard::is_for_person(const std::string& event) const {
-    if (!answer_) return false;
     const size_t space = event.find(' ');
     const std::string word = event.substr(0, space), rest = space == std::string::npos ? "" : event.substr(space + 1);
-    return event == "look" || event == "break" || ((word == "low" || word == "high") && BUTTON_PINS.count(rest) > 0) ||
+    if ((word == "low" || word == "high") && BUTTON_PINS.count(rest) > 0) return answer_ || is_trial_;
+    if (!answer_) return false;
+    return event == "look" || event == "break" ||
            (word == "shot" && !rest.empty() && rest.find('/') == std::string::npos);
 }
 

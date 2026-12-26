@@ -5,10 +5,9 @@ hears them in a run of its own, and the first one hears the answers when it is p
 """
 import concurrent.futures
 import re
-import subprocess
 
 import pytest
-from conftest import CLOCK_MV
+from conftest import CLOCK_MV, Trial, texts, typed
 from test_transmitter import S, blinks, commands, times
 
 # A frame of 10 bytes at 125 kHz, by hand: 40.25, 35.25 and 30.25 symbols of 1.024, 4.096 and 32.768 ms.
@@ -17,36 +16,9 @@ LONGEST = 15 * S  # of a test
 SUPPLIES = {1800: "02", 3000: "06"}  # what the chip is told, by its data sheet
 
 
-def typed(text, end="\r"):
-    return f"serial {(text + end).encode().hex()}"
-
-
-class Board:
-    def __init__(self, program, log):
-        self.program, self.log = program, log
-
-    def run(self, events, *options):
-        lines = "".join(f"{t} {what}\n" for t, what in sorted(events, key=lambda e: e[0]))
-        return subprocess.run([self.program, "radio-trial", *map(str, options), "--chips", self.log],
-                              input=lines, capture_output=True, text=True, timeout=60)
-
-    def play(self, events, *options):
-        """[(time, word, rest)] of everything the board has said and sent."""
-        r = self.run(events, *options)
-        assert r.returncode == 0 and not r.stderr, (r.stdout[-300:], r.stderr)
-        return [(int(t), word, rest) for t, word, rest in (line.split(" ", 2) for line in r.stdout.splitlines())]
-
-    def pins(self):
-        return [(int(t), *rest) for t, *rest in (line.split(" ") for line in self.log.read_text().splitlines())]
-
-
 @pytest.fixture
 def board(fwhost, tmp_path):
-    return Board(fwhost, tmp_path / "chips.txt")
-
-
-def texts(shown, since=0, until=10 ** 12):
-    return [rest for t, word, rest in shown if word == "text" and since <= t < until]
+    return Trial(fwhost, "radio-trial", tmp_path / "chips.txt")
 
 
 def sent(shown, since=0):
@@ -116,10 +88,34 @@ def test_a_clock_that_needs_the_higher_voltage(board):
         assert not sent(shown)
 
 
+def test_a_clock_that_has_failed_by_chance(board):
+    """The chip restarts twice while it is tried with its own voltage: its clock is good, so nothing is to be changed
+    at once, and the word that repeats the test is enough."""
+    begin = S // 2 + (CLOCK_MV == 3000) * 1_120_000
+    shown = board.play([(begin, "radio restart"), (begin + 1_100_000, "radio restart"), (15 * S, typed("again")),
+                        (30 * S, "off")])
+    own, other = ("1.8", "3.0") if CLOCK_MV == 1800 else ("3.0", "1.8")
+    said = texts(shown, until=15 * S)
+    assert f"clock {other} V: ok" in said and any(x.startswith(f"clock {own} V: FAILED, the radio chip") for x in said)
+    [failed] = [x for x in said if x.startswith("RESULT: ")]
+    assert failed.startswith(f"RESULT: FAILED, the radio chip has worked with {other} V, but not with {own} V")
+    assert "That can be chance: repeat the test with the word again" in failed
+    assert result(shown, 15 * S)[1] == "RESULT: ok"
+
+
+def test_a_failed_test_leaves_the_chip_quiet(board):
+    """It neither listens nor sends any more."""
+    shown = board.play([(0, "dio1 off"), (20 * S, "off")])
+    time, text = result(shown)
+    assert text.startswith("RESULT: FAILED, ")
+    log = board.pins()
+    assert times(log, "80")[-1] > times(log, "82")[-1] and times(log, "80")[-1] <= time + 1000
+
+
 def test_a_chip_that_dies_at_any_moment(board, tmp_path):
     """The test always ends, with a result that is right, and words are obeyed soon."""
     def one(i):
-        own = Board(board.program, tmp_path / f"{i}.txt")
+        own = Trial(board.program, "radio-trial", tmp_path / f"{i}.txt")
         off = 7_001 + i * 80_021
         shown = own.play([(off, "radio off"), (off + 1_000, typed("hello")), (20 * S, "off")])
         time, text = result(shown)
@@ -312,3 +308,23 @@ def test_a_chip_that_dies_while_it_asks(board):
     assert "no answer, because this board could not send the question" in said[4]
     assert said[-1] == "ping 10: no answer" and "radio: works again" in texts(shown)
     assert len(sent(shown, 6 * S)) < 10 and "PING: 0 of 10 answered" in texts(shown)
+
+
+def test_the_first_question_waits_after_an_own_frame(board):
+    """The last frame of the test is just over, and a board sends for a tenth of the time at most."""
+    shown = board.play([(S, typed("ping")), (20 * S, "off")])
+    last_of_test, first = [t for t, _ in sent(shown)[2:4]]
+    assert result(shown)[0] < last_of_test + 50_000
+    assert 10 * AIR[9] <= first - last_of_test <= 12 * AIR[9]
+
+
+def test_an_answer_to_a_question_whose_end_was_not_told(board):
+    """The wire of the interrupt fails for a moment. Without the end of the question nothing can be measured."""
+    [(end, question), *_] = sent(ask(board, 9), 6 * S)
+    answer = question[:8] + "41" + question[10:16] + "9218"  # to this question
+    told_late = end + AIR[9] + 100_000
+    good = ask(board, 9, arriving([(told_late, answer)]))
+    assert "PING: 1 of 10 answered, a frame is told 40000 us late" in texts(good)
+    shown = ask(board, 9, arriving([(told_late, answer)]), more=[(end - 50_000, "dio1 off"), (end + 5_000, "dio1 on")])
+    assert sent(shown, 6 * S)[0] == (end, question)
+    assert "ping 1: no answer" in texts(shown) and "PING: 0 of 10 answered" in texts(shown)

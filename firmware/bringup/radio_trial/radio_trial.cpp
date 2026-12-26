@@ -4,6 +4,7 @@
 #include <cmath>
 #include <cstdio>
 #include <cstring>
+#include <iterator>
 
 #include "frame.h"
 #include "text.h"
@@ -52,14 +53,16 @@ std::string chip_fault(RadioFault fault) {
     return "the radio chip does not go on listening, perhaps because its clock stands still";
 }
 
-const std::string WORDS = "again (the test once more), ping (ask another board that runs this trial), "
-                          "sf 7 to sf 12 (the spreading factor, the same on both boards), log (all lines once more)";
+const std::string WORDS =
+    trial_words("again (the test once more), ping (ask another board that runs this trial), "
+                "sf 7 to sf 12 (the spreading factor, the same on both boards)");
 
 }  // namespace
 
 RadioTrial::RadioTrial(Hardware& hardware, Light& light, TrialText& text)
     : hardware_(hardware), light_(light), text_(text), radio_(hardware), spreading_factor_(FIRST_SPREADING_FACTOR) {
-    say("trial of the radio. Words, each with Enter: " + WORDS);
+    static_assert(std::size(VOLTAGE) == VOLTAGES);
+    say("trial of the radio. " + WORDS);
     begin_test();
 }
 
@@ -78,7 +81,7 @@ void RadioTrial::obey(const std::string& word) {
     const bool is_factor = word.rfind("sf ", 0) == 0 && read_number(word.substr(3), factor) && factor >= 7 &&
                            factor <= 12;
     if (word != "again" && word != "ping" && !is_factor) {
-        return say("not possible: " + word + ". Words, each with Enter: " + WORDS);
+        return say("not possible: " + word + ". " + WORDS);
     }
     if (is_testing()) {
         if (word == "again") return say("again: the test is still running");
@@ -161,6 +164,7 @@ void RadioTrial::try_clock() {
     }
 
     has_clock_[voltage_] = start == Start::good;
+    faults_[voltage_] = radio_.fault();
     say(std::string("clock ") + VOLTAGE[voltage_].name + ": " +
         (start == Start::good ? "ok" : "FAILED, " + chip_fault(radio_.fault())));
     if (++voltage_ < VOLTAGES) return set_up(VOLTAGE[voltage_].volts);
@@ -181,6 +185,12 @@ void RadioTrial::judge_clocks() {
     const std::string own = VOLTAGE[OWN].name, other = VOLTAGE[1 - OWN].name;
     if (radio_.fault() == RadioFault::no_answer) return finish(chip_fault(radio_.fault()));
     if (!has_clock_[1 - OWN]) return finish("the clock of the radio chip runs neither with 1.8 V nor with 3.0 V");
+    if (faults_[OWN] != RadioFault::no_clock) {  // the chip may only have restarted at the wrong moment
+        return finish("the radio chip has worked with " + other + ", but not with " + own +
+                      ", which the devices give its clock. That can be chance: repeat the test with the word again. "
+                      "When this comes every time, CLOCK_SUPPLY in firmware/common/pins.h has to be " +
+                      other.substr(0, 3));
+    }
     finish("the clock of the radio chip runs only with " + other + ", but the devices give it " + own +
            ". CLOCK_SUPPLY in firmware/common/pins.h has to be " + other.substr(0, 3));
 }

@@ -63,6 +63,7 @@ private:
     bool is_answer_told_ = false;  // that of the chip
     int voltage_ = 0;              // the one that is tried
     bool has_clock_[VOLTAGES] = {};
+    RadioFault faults_[VOLTAGES] = {};  // of the last start with each
     int frames_ = 0, ends_ = 0;    // sent, and those whose end was told
     bool is_frame_out_ = false;
 

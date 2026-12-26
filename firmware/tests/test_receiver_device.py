@@ -80,10 +80,10 @@ class Panel:
         dots = dots[:, ::-1] if order & 0x40 else dots
         return dots.T if order & 0x20 else dots
 
-    def picture(self):
+    def picture(self, rotation=SCREEN_ROTATION):
         """What the person sees, with 8 bits for each color. The display has 240 of the 320 rows, and hangs upside down
-        in its memory. The picture is turned to the right by SCREEN_ROTATION, and the person turns the display back."""
-        dots = np.rot90(self.dots[:240][::-1, ::-1], SCREEN_ROTATION)
+        in its memory. The picture is turned to the right `rotation` times, and the person turns the display back."""
+        dots = np.rot90(self.dots[:240][::-1, ::-1], rotation)
         red, green, blue = dots >> 11, dots >> 5 & 63, dots & 31
         return np.dstack([red << 3 | red >> 2, green << 2 | green >> 4, blue << 3 | blue >> 2]).astype(np.uint8)
 

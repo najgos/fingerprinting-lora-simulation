@@ -65,6 +65,37 @@ class Host:
         return found
 
 
+class Trial:
+    """The board with a trial program. `log`: the file for what happens at its pins."""
+
+    def __init__(self, program, name, log):
+        self.program, self.name, self.log = program, name, log
+
+    def run(self, events, *options):
+        lines = "".join(f"{t} {what}\n" for t, what in sorted(events, key=lambda e: e[0]))
+        return subprocess.run([self.program, self.name, *map(str, options), "--chips", self.log],
+                              input=lines, capture_output=True, text=True, timeout=60)
+
+    def play(self, events, *options):
+        """[(time, word, rest)] of everything the board has said and sent."""
+        r = self.run(events, *options)
+        assert r.returncode == 0 and not r.stderr, (r.stdout[-300:], r.stderr)
+        return [(int(t), word, rest) for t, word, rest in (line.split(" ", 2) for line in r.stdout.splitlines())]
+
+    def pins(self):
+        return [(int(t), *rest) for t, *rest in (line.split(" ") for line in self.log.read_text().splitlines())]
+
+
+def typed(text, end="\r"):
+    """The event of a word at the serial port."""
+    return f"serial {(text + end).encode().hex()}"
+
+
+def texts(shown, since=0, until=10 ** 12):
+    """The lines a trial has said in this time."""
+    return [rest for t, word, rest in shown if word == "text" and since <= t < until]
+
+
 def fill(host, content):
     for name, data in content.items():
         host.ok("put", name, data=data)

@@ -88,6 +88,7 @@ add_executable(fwhost
     ${FIRMWARE}/common/receiver/heard_stations.cpp
     ${FIRMWARE}/common/receiver/layout.cpp
     ${FIRMWARE}/common/receiver/page.cpp
+    ${FIRMWARE}/common/receiver/panel.cpp
     ${FIRMWARE}/common/receiver/receiver.cpp
     ${FIRMWARE}/common/receiver/receiver_device.cpp
     ${FIRMWARE}/common/receiver/receiver_flash.cpp
@@ -114,7 +115,9 @@ add_executable(fwhost
     ${FIRMWARE}/common/usb_events.cpp
     ${FIRMWARE}/common/walk.cpp
     ${FIRMWARE}/common/walk_files.cpp
-    ${FIRMWARE}/bringup/radio_trial/radio_trial.cpp)
+    ${FIRMWARE}/bringup/buttons_trial/buttons_trial.cpp
+    ${FIRMWARE}/bringup/radio_trial/radio_trial.cpp
+    ${FIRMWARE}/bringup/screen_trial/screen_trial.cpp)
 target_include_directories(fwhost PRIVATE ${FIRMWARE}/common ${FIRMWARE}/bringup)
 target_compile_options(fwhost PRIVATE -Wall -Wextra)
 # The chip has no hardware for double.

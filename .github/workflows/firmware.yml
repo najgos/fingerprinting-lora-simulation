@@ -42,7 +42,7 @@ jobs:
       - name: Collect the images for address 0
         run: |
           mkdir images
-          for name in transmitter receiver usb-disk radio-trial; do
+          for name in transmitter receiver usb-disk radio-trial screen-trial buttons-trial; do
             cp "firmware/.pio/build/$name/firmware.factory.bin" "images/$name.bin"
           done
       - uses: actions/upload-artifact@v7

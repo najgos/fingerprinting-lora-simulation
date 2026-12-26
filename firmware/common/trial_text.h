@@ -10,6 +10,9 @@
 
 #include "serial_files.h"
 
+// All words of a trial, for a person: its own ones, or none, and `log`.
+std::string trial_words(const std::string& own);
+
 class TrialText {
 public:
     using Obey = std::function<void(const std::string& word)>;

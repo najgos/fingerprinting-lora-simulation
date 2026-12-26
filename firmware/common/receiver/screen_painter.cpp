@@ -2,19 +2,6 @@
 
 #include <algorithm>
 
-#include "pins.h"
-
-namespace {
-
-constexpr uint32_t BUS_HERTZ = 40'000'000;
-constexpr int NO_PIN = -1;
-static_assert(SCREEN_ROTATION >= 0 && SCREEN_ROTATION <= 3);
-
-// Of the reset of the display, by its data sheet: how long the pin must be low, and the wait before the first command.
-constexpr int64_t RESET_US = 20, AFTER_RESET_US = 5'000;
-
-}  // namespace
-
 void Band::fillRect(int16_t x, int16_t y, int16_t width, int16_t height, uint16_t color) {
     const int x0 = std::max<int>(x, 0), x1 = std::min<int>(x + width, SCREEN_WIDTH);
     const int y0 = std::max<int>(y - top_, 0), y1 = std::min<int>(y + height - top_, ROWS);
@@ -22,10 +9,9 @@ void Band::fillRect(int16_t x, int16_t y, int16_t width, int16_t height, uint16_
     for (int at = y0; at < y1; at++) std::fill(row(at) + x0, row(at) + x1, color);
 }
 
-// The library would hold up the first screen for 400 ms with a reset of its own, so it does not get the pin.
 ScreenPainter::ScreenPainter(Hardware& hardware, SPIClass& bus, Watcher watcher)
-    : hardware_(hardware), bus_(bus), display_(&bus, NO_PIN, pins::SCREEN_DC, NO_PIN),
-      watcher_(std::move(watcher)), shown_(SCREEN_WIDTH * SCREEN_HEIGHT, 0) {}
+    : hardware_(hardware), panel_(hardware, bus), watcher_(std::move(watcher)),
+      shown_(SCREEN_WIDTH * SCREEN_HEIGHT, 0) {}
 
 void ScreenPainter::show(const Screen& screen, uint32_t number) {
     const std::lock_guard<std::mutex> guard(lock_);
@@ -49,7 +35,8 @@ bool ScreenPainter::take_appeared(Appeared& appeared) {
 
 bool ScreenPainter::run() {
     if (!has_begun_) {
-        begin();
+        has_begun_ = true;
+        panel_.start();  // it is black then, as in `shown_`
         return true;
     }
     // Every screen becomes whole before the next one begins, however quickly they come.
@@ -65,19 +52,6 @@ bool ScreenPainter::run() {
     appeared_.push_back({number_, hardware_.now()});
     busy_since_ = next_ ? hardware_.now() : NEVER;
     return next_.has_value();
-}
-
-void ScreenPainter::begin() {
-    has_begun_ = true;
-    hardware_.make_output(pins::SCREEN_RESET, false);
-    hardware_.wait_until(hardware_.now() + RESET_US);
-    hardware_.write(pins::SCREEN_RESET, true);
-    hardware_.wait_until(hardware_.now() + AFTER_RESET_US);
-    bus_.begin(pins::SCREEN_SCL, NO_PIN, pins::SCREEN_SDA, NO_PIN);
-    display_.init(SCREEN_WIDTH, SCREEN_HEIGHT, SPI_MODE3);
-    display_.setRotation(SCREEN_ROTATION);
-    display_.setSPISpeed(BUS_HERTZ);  // `init` has set its own
-    display_.fillScreen(0);           // as in `shown_`
 }
 
 bool ScreenPainter::take_next() {
@@ -110,8 +84,8 @@ void ScreenPainter::paint_band() {
     std::copy_n(rows_.row(0), Band::ROWS * SCREEN_WIDTH, &shown_[top * SCREEN_WIDTH]);
     const int width = x1 - x0 + 1, height = y1 - y0 + 1;
     for (int y = 0; y < height; y++) std::copy_n(rows_.row(y0 + y) + x0, width, rows_.row(0) + y * width);
-    display_.startWrite();
-    display_.setAddrWindow(x0, top + y0, width, height);
-    display_.writePixels(rows_.row(0), width * height);
-    display_.endWrite();
+    panel_.startWrite();
+    panel_.setAddrWindow(x0, top + y0, width, height);
+    panel_.writePixels(rows_.row(0), width * height);
+    panel_.endWrite();
 }

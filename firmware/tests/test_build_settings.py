@@ -45,7 +45,7 @@ def test_each_program_has_an_image_of_its_own():
     workflow = (FIRMWARE.parent / ".github/workflows/firmware.yml").read_text()
     names = ini["platformio"]["default_envs"].split(", ")
     everything = [section[4:] for section in ini.sections() if section.startswith("env:")]
-    assert names == ["transmitter", "receiver", "usb-disk", "radio-trial"]
+    assert names == ["transmitter", "receiver", "usb-disk", "radio-trial", "screen-trial", "buttons-trial"]
     assert everything == [*names, "transmitter-emulator", "receiver-emulator"]
     assert f"for name in {' '.join(names)}; do" in workflow
     assert workflow.count("images/") == 2  # what this loop copies, and what is uploaded

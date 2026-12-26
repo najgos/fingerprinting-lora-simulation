@@ -1,7 +1,12 @@
 #include "trial_player.h"
 
+#include <SPI.h>
+
+#include "buttons_trial/buttons_trial.h"
+#include "played_arduino.h"
 #include "played_board.h"
 #include "radio_trial/radio_trial.h"
+#include "screen_trial/screen_trial.h"
 #include "site_commands.h"
 #include "trial_text.h"
 
@@ -23,9 +28,22 @@ private:
     PlayedBoard& board_;
 };
 
-// The serial port and the program take their turns, which they do at the same time on the board.
-template <typename Trial>
-int play(PlayedBoard& board, TrialText& text, Trial& trial, const std::function<void()>& before_sleep) {
+// From power-up on. `parts` are what `Trial` needs besides the board and the text. The serial port and the program take
+// their turns, which they do at the same time on the board.
+template <typename Trial, typename... Parts>
+int play(const std::vector<std::string>& options, std::istream& events, Light* light,
+         const std::function<void(PlayedBoard&, const Trial&)>& before_sleep, Parts&... parts) {
+    SimulatedFlash no_flash("", 0);
+    PlayedBoard board(no_flash);
+    board.expect_trial();
+    const std::string problem = board.read_options(options, events);
+    if (!problem.empty()) return refuse(problem);
+    play_arduino_on(board);
+    board.power_on(light);
+    PrintingText port(board);
+    TrialText text(port);
+    text.say(board.now(), "start: the power came on");
+    Trial trial(board, parts..., text);
     while (!board.is_off()) {
         DeviceEvent event;
         while (board.take(event)) {
@@ -34,7 +52,7 @@ int play(PlayedBoard& board, TrialText& text, Trial& trial, const std::function<
         }
         trial.run();
         text.send_new();
-        before_sleep();
+        if (before_sleep) before_sleep(board, trial);
         if (!board.has_events()) board.sleep_until(trial.wake_at());
     }
     return board.problem().empty() ? 0 : refuse(board.problem());
@@ -42,17 +60,19 @@ int play(PlayedBoard& board, TrialText& text, Trial& trial, const std::function<
 
 }  // namespace
 
-int play_radio_trial(const std::vector<std::string>& options, std::istream& events) {
-    SimulatedFlash no_flash("", 0);
-    PlayedBoard board(no_flash);
-    board.expect_trial();
-    const std::string problem = board.read_options(options, events);
-    if (!problem.empty()) return refuse(problem);
+bool is_trial(const std::string& name) {
+    return name == "radio-trial" || name == "screen-trial" || name == "buttons-trial";
+}
+
+int play_trial(const std::string& name, const std::vector<std::string>& options, std::istream& events) {
+    if (name == "screen-trial") {
+        SPIClass bus;
+        return play<ScreenTrial>(options, events, nullptr, nullptr, bus);
+    }
+    if (name == "buttons-trial") return play<ButtonsTrial>(options, events, nullptr, nullptr);
     Light light;
-    board.power_on(&light);
-    PrintingText port(board);
-    TrialText text(port);
-    text.say(board.now(), "start: the power came on");
-    RadioTrial trial(board, light, text);
-    return play(board, text, trial, [&] { board.set_air(trial.settings()); });  // of the other board
+    const auto set_air = [](PlayedBoard& board, const RadioTrial& trial) {
+        board.set_air(trial.settings());  // of the other board
+    };
+    return play<RadioTrial>(options, events, &light, set_air, light);
 }

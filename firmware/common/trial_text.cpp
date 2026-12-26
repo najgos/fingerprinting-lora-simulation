@@ -9,6 +9,10 @@ constexpr size_t LONGEST_WORD = 20;
 
 }  // namespace
 
+std::string trial_words(const std::string& own) {
+    return "Words, each with Enter: " + (own.empty() ? own : own + ", ") + "log (all lines once more)";
+}
+
 void TrialText::say(int64_t time, const std::string& line) {
     char seconds[24];
     std::snprintf(seconds, sizeof seconds, "%8.3f  ", time / 1000 / 1000.0);
