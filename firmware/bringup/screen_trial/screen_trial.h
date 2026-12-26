@@ -25,5 +25,6 @@ private:
     bool has_begun_ = false;
     int rotation_ = SCREEN_ROTATION;
     size_t next_ = 0;  // the picture, from 0
+    bool is_described_ = false;  // each one, since the start or the latest rotation
     int64_t next_at_ = NOW;
 };

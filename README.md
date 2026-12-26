@@ -4,7 +4,7 @@
 
 A simulator of RSSI fingerprinting localization with LoRa at 868 MHz: four fixed base stations and one hand-held receiver. For a given site, radio configuration and grid it estimates the localization error and the time the field work takes. It can also add real-world effects that the ideal model leaves out and show how much each of them worsens the result. And it can follow a simulated walking person, which gives a much smaller error than single measurements.
 
-It can also work with a real site: it writes the plan for measuring it, reads what the receiver recorded and computes from it the map with which the receiver shows its position. After a walk it reads the recording and shows the route. The firmware of the radio boards does not exist yet; a virtual receiver takes its place for practice. See [Real measurements](#real-measurements).
+It can also work with a real site: it writes the plan for measuring it, reads what the receiver recorded and computes from it the map with which the receiver shows its position. After a walk it reads the recording and shows the route. The firmware of the radio boards is in the folder [firmware/](firmware/README.md); nobody has tried it on real boards yet. For practice there is a virtual receiver. See [Real measurements](#real-measurements).
 
 It has a desktop window and terminal commands.
 
@@ -176,7 +176,7 @@ The simulator above works without any devices. This part is for a real site: you
 3. Optional: a **refresh walk** shows what has changed since the scan, and the program corrects the map.
 4. You take a **walk**. The receiver shows your position and records everything. Afterwards the program shows your route and how far the positions were off.
 
-**The firmware does not exist yet.** Firmware is the program that runs on the transmitters and on the receiver. Without it they cannot measure anything, so for now only the practice with a simulated receiver is possible. [docs/device-files.md](docs/device-files.md) is the instruction for writing the firmware. This text describes the devices as they will behave when they follow it.
+**Nobody has tried the firmware on real devices yet.** Firmware is the program that runs on the transmitters and on the receiver. It is in the folder [firmware/](firmware/README.md), with instructions for flashing it and for the first start. Without the devices you can practise with a simulated receiver. [docs/device-files.md](docs/device-files.md) describes the files and radio frames of the devices exactly.
 
 The words used here:
 

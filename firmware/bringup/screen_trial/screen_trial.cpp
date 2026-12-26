@@ -86,6 +86,7 @@ void ScreenTrial::obey(const std::string& word) {
     rotation_ = turns;
     next_ = 0;
     next_at_ = NOW;
+    is_described_ = false;
     const std::string number = std::to_string(turns);
     say("rotation " + number + ": " +
         (turns == 0 ? "the picture is not turned"
@@ -107,7 +108,10 @@ void ScreenTrial::run() {
     next_++;
     say("picture " + std::to_string(next_) + " " + picture.name + ", " + std::to_string((end - start + 500) / 1000) +
         " ms");
-    say(std::string("to be seen now: ") + picture.to_be_seen);
-    next_ %= std::size(PICTURES);
+    if (!is_described_) say(std::string("to be seen now: ") + picture.to_be_seen);
+    if (next_ == std::size(PICTURES)) {
+        next_ = 0;
+        is_described_ = true;
+    }
     next_at_ = end + PICTURE_US;
 }

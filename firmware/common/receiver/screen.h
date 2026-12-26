@@ -80,7 +80,8 @@ struct Screen {
 // All texts with `|` between them: the title, the voltage, the others, the buttons. A chosen line stands in brackets.
 std::string text_form(const Screen& screen);
 
-std::string voltage(uint32_t millivolts);  // `3.90V`, rounded down: a weak battery never looks like a good one
+std::string volts(uint32_t millivolts);    // `3.90`, rounded down: a weak battery never looks like a good one
+std::string voltage(uint32_t millivolts);  // `3.90V`
 
 // The name of a file for the screen: at most 18 characters, a longer one shortened in the middle, and `?` for
 // characters that are not ASCII.

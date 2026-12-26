@@ -136,7 +136,5 @@ void ButtonsTrial::measure_battery(int64_t now) {
     if (!battery_.is_steady() || told_ == millivolts || (told_ && now - told_at_ < VOLTAGE_US)) return;
     told_ = millivolts;
     told_at_ = now;
-    std::string text = voltage(millivolts);
-    text.insert(text.size() - 1, " ");
-    say("battery " + text);
+    say("battery " + volts(millivolts) + " V");
 }

@@ -10,7 +10,7 @@ This document describes the files a real site needs, exactly enough to write the
 | `route.csv` | the program, `field route` | the receiver | the checkpoints of a walk, in walking order |
 | `walk.csv` | the receiver | the program, `field walk` and `field map --refresh` | one walk: every frame received, the button presses at the checkpoints and the positions shown |
 
-**The firmware does not exist yet**, neither for the stations nor for the receiver. Until then `field simulate-scan` and `field simulate-walk` write the recordings of a virtual receiver, and `field simulate-live` follows simulated walks with a map. What this document demands of the firmware is marked as a **duty** or stands in a section with that word in its title; what it leaves open is listed under [Left to the firmware](#left-to-the-firmware).
+**The firmware is in the folder [firmware/](../firmware/README.md)**, for the stations and for the receiver. Nobody has tried it on real devices yet. `field simulate-scan` and `field simulate-walk` write the recordings of a virtual receiver, and `field simulate-live` follows simulated walks with a map. What this document demands of the firmware is marked as a **duty** or stands in a section with that word in its title; what it leaves open is listed under [Left to the firmware](#left-to-the-firmware).
 
 Not every number here is equally certain. These marks tell where a number comes from:
 

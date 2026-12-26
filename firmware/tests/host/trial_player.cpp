@@ -2,6 +2,8 @@
 
 #include <SPI.h>
 
+#include <map>
+
 #include "buttons_trial/buttons_trial.h"
 #include "played_arduino.h"
 #include "played_board.h"
@@ -58,21 +60,35 @@ int play(const std::vector<std::string>& options, std::istream& events, Light* l
     return board.problem().empty() ? 0 : refuse(board.problem());
 }
 
-}  // namespace
-
-bool is_trial(const std::string& name) {
-    return name == "radio-trial" || name == "screen-trial" || name == "buttons-trial";
-}
-
-int play_trial(const std::string& name, const std::vector<std::string>& options, std::istream& events) {
-    if (name == "screen-trial") {
-        SPIClass bus;
-        return play<ScreenTrial>(options, events, nullptr, nullptr, bus);
-    }
-    if (name == "buttons-trial") return play<ButtonsTrial>(options, events, nullptr, nullptr);
+int play_radio(const std::vector<std::string>& options, std::istream& events) {
     Light light;
     const auto set_air = [](PlayedBoard& board, const RadioTrial& trial) {
         board.set_air(trial.settings());  // of the other board
     };
     return play<RadioTrial>(options, events, &light, set_air, light);
+}
+
+int play_screen(const std::vector<std::string>& options, std::istream& events) {
+    SPIClass bus;
+    return play<ScreenTrial>(options, events, nullptr, nullptr, bus);
+}
+
+int play_buttons(const std::vector<std::string>& options, std::istream& events) {
+    return play<ButtonsTrial>(options, events, nullptr, nullptr);
+}
+
+const std::map<std::string, int (*)(const std::vector<std::string>&, std::istream&)> TRIALS = {
+    {"radio-trial", play_radio},
+    {"screen-trial", play_screen},
+    {"buttons-trial", play_buttons},
+};
+
+}  // namespace
+
+bool is_trial(const std::string& name) {
+    return TRIALS.count(name) > 0;
+}
+
+int play_trial(const std::string& name, const std::vector<std::string>& options, std::istream& events) {
+    return TRIALS.at(name)(options, events);
 }

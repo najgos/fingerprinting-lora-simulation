@@ -76,11 +76,15 @@ std::string text_form(const Screen& screen) {
     return all;
 }
 
-std::string voltage(uint32_t millivolts) {
+std::string volts(uint32_t millivolts) {
     char text[16];
-    std::snprintf(text, sizeof text, "%lu.%02luV", static_cast<unsigned long>(millivolts / 1000),
+    std::snprintf(text, sizeof text, "%lu.%02lu", static_cast<unsigned long>(millivolts / 1000),
                   static_cast<unsigned long>(millivolts % 1000 / 10));
     return text;
+}
+
+std::string voltage(uint32_t millivolts) {
+    return volts(millivolts) + "V";
 }
 
 std::string shown_name(const std::string& name) {

@@ -116,6 +116,13 @@ def test_the_voltage(trial):
     assert first <= 8 * S and text == "battery 3.90 V" and 30 * S < then < 38 * S and other == "battery 3.88 V"
 
 
+def test_a_dip_at_power_up(trial):
+    """The first line waits until it is outweighed. A person would compare a wrong voltage with the multimeter."""
+    dip = [(0, "battery 3000"), (300 * MS, "battery 3900")]
+    [(told, text)] = voltages(trial.play([*dip, (20 * S, "off")]))
+    assert told <= 8 * S and text == "battery 3.90 V"
+
+
 def test_a_voltage_that_falls_quickly(trial):
     """At most a line every 5 s, and the last one is right. The first change comes just before the first line."""
     falling = [(3 * S + i * S, f"battery {4100 - 25 * i}") for i in range(20)]

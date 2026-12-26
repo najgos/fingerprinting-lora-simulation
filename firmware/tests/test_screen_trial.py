@@ -100,6 +100,17 @@ def test_the_display_is_set_up_as_in_the_receiver(trial, host, tmp_path):
     assert before == start(tmp_path / "receiver.txt") and "bus screen 40000000 3 44 43" in before
 
 
+def test_it_describes_each_picture_once(trial):
+    """So `log` goes on showing the start. After a rotation each is described once more: the way up may be another."""
+    shown = trial.play([(100 * S, typed("rotation 1")), (300 * S, typed("log")), (301 * S, "off")])
+    def described(since, until):
+        said = texts(shown, since, until)
+        behind = [said[i - 1] for i, line in enumerate(said) if line.startswith("to be seen now: ")]
+        return [line.split()[2].rstrip(",") for line in behind]
+    assert described(0, 100 * S) == described(100 * S, 300 * S) == NAMES
+    assert texts(shown, 300 * S)[0] == "start: the power came on"
+
+
 def test_what_it_says_about_a_rotation(trial):
     """The number that looks right is the new value of the constant."""
     shown = trial.play([*((S * (2 + n), typed(f"rotation {n}")) for n in range(4)), (6 * S, "off")])
