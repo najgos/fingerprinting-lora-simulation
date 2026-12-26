@@ -7,6 +7,10 @@
 #include "receiver_player.h"
 #include "walk.h"
 
+struct WalkNames {  // of the files, empty for what is not chosen; there must be a map or a plan
+    std::string map, plan, route;
+};
+
 // The command `walk`, see "Interface" in .autopilot/DECISIONS.md.
 class WalkPlayer : public ReceiverPlayer, public WalkView {
 public:

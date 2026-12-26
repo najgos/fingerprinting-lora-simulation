@@ -2,6 +2,7 @@
 // port. Both go through the same cable.
 #pragma once
 
+#include <esp_timer.h>
 #include <freertos/FreeRTOS.h>
 #include <freertos/semphr.h>
 
@@ -9,8 +10,8 @@
 #include "serial_files.h"
 #include "usb_events.h"
 
-// The program derives a class from it that shows `saved` and `failed`. There is one object, and it must be global: the
-// core starts the USB before `setup`, and the disk must have been announced by then.
+// There is one object, and it must be global: the core starts the USB before `setup`, and the disk must have been
+// announced by then.
 class UsbDriver : public DiskDriver {
 public:
     UsbDriver();
@@ -22,15 +23,14 @@ public:
     // nothing more. To be called often.
     bool take(UsbEvent::Kind& kind, int64_t& time);
 
-    // For a program without a device around the session: tells it everything and lets its timers run.
-    void run(DiskSession& session);
-
     void show_disk() override;
     void hide_disk() override;
     void hold_writes(bool held) override;
     bool has_new_writes() override;
     void leave_bus() override;
     void join_bus() override;
+    void saved(const std::vector<std::string>&) override {}  // whoever uses the driver tells the person
+    void failed(Status) override {}
 
     // For TinyUSB, from its task and, only `on_event`, from its interrupt.
     static constexpr uint32_t SECTOR_BYTES = 512;
@@ -41,9 +41,6 @@ public:
     void eject();
     template <typename Report>
     void on_event(Report report);
-
-protected:
-    virtual void happened(UsbEvent::Kind) {}  // before the session is told, for a log
 
 private:
     bool is_inside(uint32_t sector, uint32_t offset, uint32_t size) const;
@@ -68,3 +65,15 @@ public:
     void send(const std::string& bytes) override;
     uint32_t receive(void* data, uint32_t size);  // what has arrived, without waiting
 };
+
+// Tells a device all that the computer has done since the last call.
+template <typename Device>
+void tell(Device& device, UsbDriver& usb, UsbSerial& port) {
+    UsbEvent::Kind kind;
+    int64_t time;
+    while (usb.take(kind, time)) device.happened(kind, time);
+    static char data[1024];
+    while (const uint32_t size = port.receive(data, sizeof data)) {
+        device.wrote(std::string(data, size), esp_timer_get_time());
+    }
+}

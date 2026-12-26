@@ -197,6 +197,17 @@ def test_a_dead_radio(station, copy, host, off):
     assert is_in_step(shown, 3, range(12, 60), start=start)
 
 
+@pytest.mark.parametrize("after", [-500, 500, 1500, 5_000, 20_000, 45_000])
+def test_a_dead_radio_that_gets_its_supply_during_a_reset(station, after):
+    """The reset may have come too early for it: another one follows before the chip is set up."""
+    dead = [(0, "battery 3700"), (0, "radio off")]
+    _, log = station(FILES, [*dead, (5 * S, "off")], code=3)
+    reset = [t for t, *rest in log if rest == ["pin", "42", "0"]][-1]
+    _, log = station(FILES, [*dead, (reset + after, "radio on"), (8 * S, "off")], code=3)
+    listens = times(log, "82")[0]
+    assert [t for t, *rest in log if rest == ["pin", "42", "0"] and reset + after < t < listens]
+
+
 @pytest.mark.parametrize("before", [100, 900, 1400, 1700, 10_000, 45_000])
 def test_a_radio_that_restarts(station, before):
     """At any moment before its frame: what the chip would send with its first settings is no LoRa frame."""
@@ -244,6 +255,14 @@ def test_the_light_says_the_number(station, number):
     # lit and dark for the same time, and a pause from the beginning of one blink to the next at least 1.5 times as long
     assert "".join("-" if x == 200 else "|" for x in pattern).strip("-").count("|" + "-" * (2 * number - 1) + "|") >= 3
     assert set(pattern) == {200, 1400}
+
+
+def test_the_light_before_the_files_are_read(station):
+    """It says nothing yet: steady would mean that something is not saved."""
+    _, log = station(FILES, [(20 * S, "off")], "--read", 100, code=3)
+    changes = [(t, rest[1]) for t, word, *rest in log if word == "pin" and rest[0] == "48"]
+    assert changes[0] == (0, "0") and changes[1][0] > S
+    assert set(blinks(log, changes[1][0], 20 * S)) == {200, 1400}
 
 
 def test_the_light_while_files_are_copied(station, copy):
@@ -320,9 +339,10 @@ def test_a_weak_battery_is_told_from_the_power_up_on(station):
 
 
 def test_the_battery_is_the_middle_value(station):
-    """Five of eleven values are higher, so the middle one is not, but the next one is."""
-    events = [(0, "battery 3700"), (20 * S + 100_000, "battery 3900"), (22 * S + 600_000, "battery 3700")]
-    shown, _ = station(FILES, [*events, *others(range(150), 3), (place(150, 1), "off")], code=3)
+    """Five of eleven values are higher, later five are lower: the middle one is neither."""
+    events = [(0, "battery 3700"), (20 * S + 100_000, "battery 3900"), (22 * S + 600_000, "battery 3700"),
+              (40 * S + 100_000, "battery 3500"), (42 * S + 600_000, "battery 3700")]
+    shown, _ = station(FILES, [*events, *others(range(240), 3), (place(240, 1), "off")], code=3)
     assert {int(raw[18:20], 16) for _, raw in sent(shown)} == {185}
 
 

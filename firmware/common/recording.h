@@ -1,5 +1,5 @@
-// A recording of the receiver, `scan-001.csv` or `walk-001.csv` and so on: what scans and walks have in common. The rows
-// are up to them.
+// A recording of the receiver, `scan-001.csv` or `walk-001.csv` and so on: what scans and walks have in common. The
+// rows are up to them.
 #pragma once
 
 #include <optional>
@@ -38,8 +38,8 @@ public:
     bool exists() const { return !name_.empty(); }
     const std::string& name() const { return name_; }  // empty when there is none
 
-    // Needed for all below. Gives the recording its room: from now on the free blocks are those for its rows, as long as
-    // no other file is written. Without a free block the result is `no_space`.
+    // Needed for all below. Gives the recording its room: from now on the free blocks are those for its rows, as long
+    // as no other file is written. Without a free block the result is `no_space`.
     Status open();
     bool is_open() const { return writer_ != nullptr; }
     Status close();  // commits before

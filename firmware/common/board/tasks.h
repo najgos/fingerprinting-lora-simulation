@@ -7,8 +7,8 @@
 #include <functional>
 
 // The higher one goes first. Nothing holds up the radio but the flash, which stops the whole chip.
-// The task `usbd` of the core has the same priority as the radio and may run on either core: the radio waits for it up to
-// 1 ms.
+// The task `usbd` of the core has the same priority as the radio and may run on either core: the radio waits for it up
+// to 1 ms.
 constexpr UBaseType_t RADIO_PRIORITY = configMAX_PRIORITIES - 1;
 constexpr UBaseType_t FILES_PRIORITY = 5, DISPLAY_PRIORITY = 3, CALCULATION_PRIORITY = 2;
 

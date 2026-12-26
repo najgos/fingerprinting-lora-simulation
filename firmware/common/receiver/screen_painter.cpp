@@ -30,12 +30,12 @@ void ScreenPainter::show(const Screen& screen, uint32_t number) {
     const std::lock_guard<std::mutex> guard(lock_);
     next_ = screen;
     next_number_ = number;
-    is_busy_ = true;
+    if (busy_since_ == NEVER) busy_since_ = hardware_.now();
 }
 
-bool ScreenPainter::is_busy() const {
+int64_t ScreenPainter::busy_since() const {
     const std::lock_guard<std::mutex> guard(lock_);
-    return is_busy_;
+    return busy_since_;
 }
 
 bool ScreenPainter::take_appeared(Appeared& appeared) {
@@ -51,19 +51,19 @@ bool ScreenPainter::run() {
         begin();
         return true;
     }
-    if (take_next()) {
+    // Every screen becomes whole before the next one begins, however quickly they come.
+    if (band_ == 0) {
+        if (!take_next()) return false;
         layout_ = lay_out(screen_);
-        left_ = BANDS;  // it goes on where it is, so that screens in quick succession cannot leave the end unpainted
     }
-    if (left_ == 0) return false;
     paint_band();
     band_ = (band_ + 1) % BANDS;
-    if (--left_ > 0) return true;
+    if (band_ != 0) return true;
     if (watcher_) watcher_(screen_);
     const std::lock_guard<std::mutex> guard(lock_);
     appeared_.push_back({number_, hardware_.now()});
-    is_busy_ = next_.has_value();
-    return is_busy_;
+    busy_since_ = next_ ? hardware_.now() : NEVER;
+    return next_.has_value();
 }
 
 void ScreenPainter::begin() {

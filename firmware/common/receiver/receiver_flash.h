@@ -27,5 +27,5 @@ private:
     const ScreenPainter& painter_;
     Hardware& hardware_;
     int64_t busy_ = 0;
-    int64_t held_up_since_ = NEVER;  // the display
+    int64_t waited_until_ = 0;  // for the display
 };

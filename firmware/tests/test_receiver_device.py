@@ -92,6 +92,16 @@ def test_the_first_screen(play):
     assert len(shown) == 4  # the button that was held from the beginning is no press
 
 
+def test_the_first_screen_with_a_flash_full_of_files(host, tmp_path):
+    """`READING`, with the voltage of the battery, until the free room is known. A press in between is none."""
+    host.ok("format", str(1 << 20))
+    fill(host, {f"scan-{n:03d}.csv": SCAN + bytes(100_000) for n in range(1, 7)})
+    shown, _ = play_on(host, tmp_path, [(0, "battery 3810"), *tap(S, "down"), (20 * S, "look")], "--read", 5)
+    (first, _, reading), (then, _, menu), _ = shown
+    assert first < S and reading == "READING|3.81V|reading the files|-|-|-"
+    assert then > S + 100_000 and menu == looks(shown)[0] and menu.startswith("RECEIVER|3.81V|[Scan]|")
+
+
 def test_the_display_is_set_up(play):
     _, log = play({}, [(S, "look")])
     (reset, *_), (free, *_) = [line for line in log if line[1:3] == ("pin", "6")]
@@ -167,6 +177,22 @@ def test_a_press_while_the_screen_is_drawn(play):
     assert screens(shown)[-1] == MAIN
     assert all(t <= S + 40_000 for t, *_ in shown)
     assert min(t for t, word, *_ in log if word == "command" and t >= S) < S + 1000
+
+
+def test_a_screen_that_comes_while_another_one_is_drawn(play):
+    """The one that is being drawn becomes whole first, then the new one, dot by dot as when nothing hurries."""
+    def pictures(events):
+        shown, log = play({}, events)
+        panel, found = Panel(log), []
+        for time, _, screen in shown:
+            panel.go_on_to(time)
+            found.append((screen, panel.picture()))
+        return found
+    calm = dict(pictures(tap(S, "down")) + pictures(tap(S, "middle")))
+    for later in range(100, 3_900, 200):  # so long it takes to draw the first one
+        _, first, second = pictures([(S, "low down"), (S + later, "low middle"), (S + 100_000, "high middle")])
+        assert "[Refresh walk]" in first[0] and "NO PLAN" in second[0]
+        assert all((picture == calm[screen]).all() for screen, picture in (first, second)), later
 
 
 def test_screens_in_quick_succession(host, play):
@@ -368,6 +394,16 @@ def test_a_button_while_a_file_is_written(play):
     assert said(shown)[0][len(parts)] == "done" and "[Refresh walk]" in looks(shown)[0]
 
 
+def test_a_press_while_the_flash_waits_for_the_display(play, host):
+    """The last of three operations of 60 ms lets the display finish first. A press then does not lie there unseen."""
+    host.ok("format", str(1 << 20))
+    *before, end = putting(1, "a.txt", bytes(9_000))
+    for pressed in range(5 * S + 121_000, 5 * S + 128_000, 1_000):
+        shown, _ = play({}, [*lines_at(S, before), *tap(5 * S, "down"), *lines_at(5 * S + 2_000, [end]),
+                             *tap(pressed, "middle")], "--program", 60)
+        assert next(t for t, _, screen in shown if t > pressed and "NO PLAN" in screen) < pressed + 100_000
+
+
 # --- the recordings --------------------------------------------------------------------------------------------------
 
 def test_a_scan_gives_the_recording_of_the_command(host, tmp_path):
@@ -435,6 +471,16 @@ def test_every_frame_is_recorded_while_the_flash_is_busy(play, host):
     assert sum(b",-60.0,10.0" in line for line in host.files()["scan-001.csv"].splitlines()) == 40 * 4
 
 
+def test_every_frame_is_recorded_while_files_are_read(play, host):
+    """Reading is so slow that it takes 6 s to open the scan. The radio goes on meanwhile."""
+    plan = FAST.replace(b"#frames,2", b"#frames,40")
+    events = [*others(range(120), NOBODY), *tap(S, "middle"), *tap(8 * S, "middle"), *tap(11 * S, "middle"),
+              (place(120, 1), "look")]
+    host.ok("format", str(1 << 20))
+    play({"plan.csv": plan, "big.bin": bytes(700_000)}, events, "--read", 4)
+    assert sum(b",-60.0,10.0" in line for line in host.files()["scan-001.csv"].splitlines()) == 40 * 4
+
+
 # --- buttons, battery, pins ------------------------------------------------------------------------------------------
 
 def test_a_bouncing_button_is_one_press(play):
@@ -443,6 +489,16 @@ def test_a_bouncing_button_is_one_press(play):
                  (80_400, "low"), (81_000, "high"))]
     shown, _ = play({}, bouncing)
     assert len(shown) == 2 and "[Refresh walk]" in shown[1][2]
+
+
+def test_a_button_that_bounces_without_end_while_the_flash_is_erased(play):
+    """More changes than there is room for: the last one still counts, so the button is known to be held or not."""
+    parts = putting(1, "a.txt", bytes(9_000))
+    pressed = S + 400_000
+    for changes, chosen in ((60, "[Refresh walk]"), (61, "[Information]")):
+        bouncing = [(pressed + i * 3_000, f"{('low', 'high')[i % 2]} down") for i in range(changes)]
+        shown, _ = play({}, [*lines_at(S, parts), *bouncing, (6 * S, "look")], "--erase", 400)
+        assert chosen in looks(shown)[0]
 
 
 def test_the_battery(play):

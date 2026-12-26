@@ -6,6 +6,7 @@ import hashlib
 import re
 import struct
 import sys
+import time
 
 import emulator
 import pytest
@@ -94,6 +95,16 @@ def test_what_it_says_about_an_image(tmp_path, start, capsys, monkeypatch, lines
     assert said[-1] == f"emulator image receiver.bin {facts}" and "adc_oneshot_hal_convert" in said[0]
 
 
+def test_an_emulator_that_does_not_obey(start):
+    """It is ended after the longest wait, also when it has said all."""
+    qemu, _ = start("x", [])
+    ignore = "import signal, time; signal.signal(signal.SIGTERM, signal.SIG_IGN)"
+    qemu.write_text(f"#!{sys.executable}\n{ignore}\nprint('end', flush=True)\ntime.sleep(30)\n")
+    begin = time.monotonic()
+    run = emulator.run_image(qemu, b"", lambda run: True, longest=1)
+    assert run.lines == ["end"] and time.monotonic() - begin < 10
+
+
 def test_a_message_that_comes_again_and_again_stands_in_the_log_once():
     lines = [f"[{ms:6}][E][esp32-hal-adc.c:352] {what}" for ms in (368, 12_345, 1_234_567) for what in ("one", "two")]
     lines += ["E (368) adc_cali: three", "E (868) adc_cali: three", "", "alive 5", "alive 10"]
@@ -122,6 +133,8 @@ CYCLES = range(1000, 1060)
 @pytest.mark.parametrize("lines, wrong", [
     ([*BOOT, *ALIVE[:2], *sent(CYCLES), ALIVE[2]], None),
     ([*BOOT, *ALIVE[:2], *sent([*CYCLES][:59]), ALIVE[2]], "not come to the end"),
+    ([*BOOT, *sent([*CYCLES][:59]), "sent ac49f0E (5) x: y", ALIVE[2]], "not come to the end"),
+    ([*BOOT, *sent(CYCLES)[:9], "sent ac49f0E (5) x: y", *sent(range(1010, 1061)), "sent a", ALIVE[2]], None),
     ([*BOOT, *sent(range(1000, 1120, 2)), ALIVE[2]], "cycles are left out"),
     ([*BOOT, *sent([*CYCLES][::-1]), ALIVE[2]], "cycles are left out"),
     ([*BOOT, *sent(CYCLES), "abort() was called at PC 0x4037", ALIVE[2]], "1 starts, 1 faults"),
@@ -137,7 +150,7 @@ def test_what_it_says_about_a_station(start, fwhost, capsys, lines, wrong):
             "emulator file transmitter plan.csv 0 "
             + base64.b64encode(whole_devices.files_of("transmitter")["plan.csv"]).decode(),
             "emulator file transmitter station.txt 0 Mgo=",
-            *(f"emulator {line}" for line in sent(CYCLES)),
+            *(f"emulator {line}" for line in lines if line.startswith("sent ac") and "E" not in line),
             "emulator stack transmitter display 5924", "emulator stack transmitter radio 6928",
             "emulator memory transmitter 259092", "emulator end transmitter 1 0"]
 

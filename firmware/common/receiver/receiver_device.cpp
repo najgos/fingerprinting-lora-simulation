@@ -55,8 +55,11 @@ void ReceiverDevice::begin() {
     for (const int pin : BUTTON_PINS) {
         hardware_.make_input(pin, true);
         hardware_.watch_changes(pin);
-        if (!hardware_.read(pin)) receiver_.changed(button_at(pin), true, 0);
+        if (hardware_.read(pin)) continue;
+        events_.emplace(0, [this, button = button_at(pin)](int64_t at) { receiver_.changed(button, true, at); });
     }
+    measure_battery(hardware_.now());
+    receiver_.begin(battery_.millivolts());
 }
 
 void ReceiverDevice::measure_battery(int64_t now) {

@@ -31,8 +31,12 @@ uint8_t index_of(FileKind kind) {
 Receiver::Receiver(Store& store, Display& display, PositionTask& task, DiskDriver& usb, SerialPort& port,
                    const ReceiverMemory& memory, uint32_t seed)
     : store_(store), display_(display), task_(task), memory_(memory), seed_(seed),
-      disk_(store, usb, port, static_cast<uint8_t*>(memory.bytes), memory.disk_bytes, *this) {
+      disk_(store, usb, port, static_cast<uint8_t*>(memory.bytes), memory.disk_bytes, *this) {}
+
+void Receiver::begin(uint16_t millivolts) {
+    millivolts_ = millivolts;
     open_main_menu();
+    show_now();
 }
 
 // --- events ----------------------------------------------------------------------------------------------------------
@@ -71,7 +75,7 @@ void Receiver::changed(Button button, bool is_low, int64_t time) {
     if (!buttons_.changed(button, is_low, time)) return;
     // What was due before the press comes before it: a measurement that is over cannot be skipped any more.
     while (is_activity_ready() && activity_wake_at() <= time) run_activity(time);
-    if (!shown_.empty() && time >= shown_.front().accepts_from) {
+    if (time >= shown_.front().accepts_from) {
         const Action action = shown_.front().actions[static_cast<uint8_t>(button)];
         if (action.kind == Action::step_up || action.kind == Action::step_down) {
             held_ = action;
@@ -108,7 +112,6 @@ std::optional<RadioSettings> Receiver::radio() const {
 }
 
 int64_t Receiver::wake_at() const {
-    if (shown_.empty()) return NOW;
     const int64_t wake = std::min({buttons_.wake_at(), activity_wake_at(), disk_.wake_at()});
     return has_activity() ? std::min(wake, stations_.wake_at()) : wake;
 }
@@ -353,8 +356,10 @@ void Receiver::leave_when_over() {
 // --- main menu and information ---------------------------------------------------------------------------------------
 
 void Receiver::open_main_menu() {
-    is_reading_ = false;
+    is_reading_ = true;  // with a full flash it takes seconds to know the free room
+    show_now();
     ask_free();
+    is_reading_ = false;
     page_ = Page::main_menu;
     page_number_ = new_page();
     list_ = List(MAIN_MENU, main_line_);

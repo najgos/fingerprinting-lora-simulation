@@ -30,8 +30,9 @@ struct Counts {
 std::vector<std::string> make_names() {
     std::vector<std::string> names = {"(2).csv", "-3.txt",       "a.csv",       "map.bin",
                                       "plan.csv", "zz.csv", "station.txt", ".skipped-1", ".skipped-2"};
-    for (const char* start : {"#", "Route ", "route-", "scan-00", "walk-00", "a long name, so that the folder has more blocks and "
-                              "divides them more often, ", "the long name of a file at the end, "}) {
+    for (const char* start : {"#", "Route ", "route-", "scan-00", "walk-00",
+                              "a long name, so that the folder has more blocks and divides them more often, ",
+                              "the long name of a file at the end, "}) {
         for (int i = 1; i <= 12; i++) names.push_back(start + std::to_string(i) + ".csv");
     }
     return names;
@@ -149,7 +150,10 @@ private:
         lfs_t lfs;
         std::vector<int> uses(flash_.size() / BLOCK_BYTES, 0);
         lfs_mount(&lfs, &config);
-        const auto count = [](void* data, lfs_block_t block) { return ++(*static_cast<std::vector<int>*>(data))[block], 0; };
+        const auto count = [](void* data, lfs_block_t block) {
+            (*static_cast<std::vector<int>*>(data))[block]++;
+            return 0;
+        };
         const int result = lfs_fs_traverse(&lfs, count, &uses);
         lfs_dir_t folder;
         lfs_info info;

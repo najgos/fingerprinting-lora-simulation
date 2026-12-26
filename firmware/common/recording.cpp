@@ -51,8 +51,8 @@ std::optional<uint32_t> number_of(const std::string& name, const std::string& st
     return read_number(digits, number) ? std::optional(number) : std::nullopt;
 }
 
-// A number with more digits would not be recognised later: the next recording would get the same name and take the place
-// of this one.
+// A number with more digits would not be recognised later: the next recording would get the same name and take the
+// place of this one.
 std::string next_name(const std::vector<FileInfo>& files, const std::string& start) {
     uint32_t highest = 0;
     for (const FileInfo& file : files) highest = std::max(highest, number_of(file.name, start).value_or(0));

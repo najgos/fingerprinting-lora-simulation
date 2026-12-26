@@ -2,7 +2,6 @@
 
 #include <Arduino.h>
 #include <esp32-hal-tinyusb.h>
-#include <esp_timer.h>
 
 #include <algorithm>
 #include <cstring>
@@ -65,18 +64,6 @@ bool UsbDriver::take(UsbEvent::Kind& kind, int64_t& time) {
     time = (now - static_cast<uint32_t>(static_cast<uint32_t>(now) - event.time)) * 1000;
     kind = event.kind;
     return found;
-}
-
-void UsbDriver::run(DiskSession& session) {
-    UsbEvent::Kind kind;
-    int64_t time;
-    uint32_t now = millis();
-    while (take(kind, time)) {
-        happened(kind);
-        session.happened(kind, session_time(time));
-        now = millis();
-    }
-    session.run(now);  // everything before `now` has been told
 }
 
 void UsbDriver::show_disk() {

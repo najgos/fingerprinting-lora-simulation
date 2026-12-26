@@ -5,9 +5,8 @@
 #include <algorithm>
 #include <iostream>
 
-#include "device_events.h"
+#include "device_player.h"
 #include "fake_calculation.h"
-#include "fake_usb.h"
 #include "littlefs_files.h"
 #include "played_arduino.h"
 #include "played_board.h"
@@ -24,8 +23,8 @@ namespace {
 class ChipsPlayer : public Flash {
 public:
     ChipsPlayer(SimulatedFlash& flash, PlayedBoard& board)
-        : board_(board), painter_(board, bus_, [this](const Screen& screen) { show(screen); }), flash_(flash, painter_, board),
-          calculation_(board.world_time(), board.clock()) {}
+        : board_(board), painter_(board, bus_, [this](const Screen& screen) { show(screen); }),
+          flash_(flash, painter_, board), calculation_(board.world_time(), board.clock()) {}
 
     // Takes out those that are not for the board. False when one of them is wrong.
     bool read_options(std::vector<std::string>& options);
@@ -34,15 +33,16 @@ public:
 
 private:
     uint32_t size() const override { return flash_.size(); }
-    bool read(uint32_t address, void* data, uint32_t size) override { return flash_.read(address, data, size); }
+    bool read(uint32_t address, void* data, uint32_t size) override;
     bool program(uint32_t address, const void* data, uint32_t size) override {
-        return with_radio([&] { return flash_.program(address, data, size); });
+        return stop_chip([&] { return flash_.program(address, data, size); });
     }
     bool erase(uint32_t address) override {
-        return with_radio([&] { return flash_.erase(address); });
+        return stop_chip([&] { return flash_.erase(address); });
     }
     template <typename Operation>
-    bool with_radio(const Operation& operation);
+    bool stop_chip(const Operation& operation);
+    void run_radio();
 
     void tell_device();
     void show(const Screen& screen);
@@ -83,13 +83,25 @@ bool ChipsPlayer::read_options(std::vector<std::string>& options) {
     return true;
 }
 
-// The chip stands still during the operation. Before the next one the more important task of the radio has its turn.
+// The more important task of the radio has its turn after each operation of the flash.
+void ChipsPlayer::run_radio() {
+    if (device_ && !board_.is_off()) device_->run_radio();
+}
+
+bool ChipsPlayer::read(uint32_t address, void* data, uint32_t size) {
+    const int64_t start = board_.world_time();
+    const bool good = flash_.read(address, data, size);
+    if (board_.world_time() > start) run_radio();
+    return good;
+}
+
+// The chip stands still during the operation.
 template <typename Operation>
-bool ChipsPlayer::with_radio(const Operation& operation) {
+bool ChipsPlayer::stop_chip(const Operation& operation) {
     const int64_t start = board_.world_time();
     const bool good = operation();
     calculation_.stood_still_since(start);
-    if (device_ && !board_.is_off()) device_->run_radio();
+    run_radio();
     return good;
 }
 
@@ -119,22 +131,8 @@ int ChipsPlayer::play() {
 
 void ChipsPlayer::tell_device() {
     DeviceEvent event;
-    while (board_.take(event)) {
-        if (event.word == "serial") {
-            device_->wrote({event.bytes.begin(), event.bytes.end()}, event.time);
-            continue;
-        }
-        const auto change = read_disk_change(event.word);
-        if (!change) {
-            if (const auto kind = read_usb(event.word)) device_->happened(*kind, event.time);
-            continue;
-        }
-        if (!usb_.is_visible()) device_->run();  // first what has come before it
-        if (!usb_.is_visible()) return board_.stop("no disk is visible for " + event.word);
-        if (!carry_out(*change, reinterpret_cast<uint8_t*>(memory_.data()), disk_bytes_)) {
-            return board_.stop("impossible on the disk: " + event.word);
-        }
-        device_->happened(UsbEvent::written, event.time);
+    while (!board_.is_off() && board_.take(event)) {
+        tell(*device_, event, board_, usb_, reinterpret_cast<uint8_t*>(memory_.data()), disk_bytes_);
     }
     if (calculation_.wake_at() <= board_.now()) {
         const int64_t time = calculation_.wake_at();

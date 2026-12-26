@@ -12,7 +12,7 @@ constexpr int STEP_MV = 15;
 bool Battery::add(uint32_t millivolts) {
     values_[count_++ % VALUES] = std::min<uint32_t>(millivolts, UINT16_MAX);
     const uint32_t known = std::min(count_, VALUES);
-    uint32_t sorted[VALUES];
+    uint32_t sorted[VALUES]{};
     std::copy_n(values_, known, sorted);
     std::sort(sorted, sorted + known);
     const int middle = sorted[known / 2];

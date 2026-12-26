@@ -152,8 +152,8 @@ Status LittlefsFiles::free_blocks(uint32_t& blocks) {
     return status_of(used);
 }
 
-// littlefs writes a pair of blocks of the folder anew when it is full, and divides it if more than half a block is still
-// valid. `lfs_fs_gc` does it now, with every pair of which more than half a block is written.
+// littlefs writes a pair of blocks of the folder anew when it is full, and divides it if more than half a block is
+// still valid. `lfs_fs_gc` does it now, with every pair of which more than half a block is written.
 Status LittlefsFiles::arrange_folder() {
     if (!mounted_) return Status::failed;
     return status_of(lfs_fs_gc(&lfs_));

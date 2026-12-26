@@ -338,24 +338,33 @@ private:
         }
     }
 
-    // The next checkpoint, and its number at the nearest place where it covers nothing else; if there is none close by,
-    // only the line at the top of the screen tells the number.
+    // The next checkpoint, and its number at the nearest place where it covers nothing else and no other checkpoint is
+    // nearer to it; if there is none close by, only the line at the top of the screen tells the number.
     void place_next(uint32_t number, Pixel at) {
         PlacedSite& site = *layout_.site;
         site.marks.push_back({at, ATTENTION, NEXT_REACH});
         PlacedText text = {{}, NORMAL, ATTENTION, BLACK, std::to_string(number)};
         const int half_width = width_of(text.text.size(), NORMAL) / 2, half_height = ROW / 2;
         const int reach_x = half_width + NUMBER_AWAY, reach_y = half_height + NUMBER_AWAY;
+        const auto distance = [&](Pixel middle, Pixel mark) {  // from the number to a mark, squared
+            const int beside = std::max(std::abs(middle.x - mark.x) - half_width, 0);
+            const int above = std::max(std::abs(middle.y - mark.y) - half_height, 0);
+            return beside * beside + above * above;
+        };
+        const size_t own = site.marks.size() - 1;
         int nearest = INT_MAX;
         for (int y = -reach_y; y <= reach_y; y += 2) {
             for (int x = -reach_x; x <= reach_x; x += 2) {
-                const int beside = std::max(std::abs(x) - half_width, 0);
-                const int above = std::max(std::abs(y) - half_height, 0);
-                const int distance = beside * beside + above * above;
-                const PlacedText there = {{at.x + x - half_width, at.y + y - half_height}, NORMAL, ATTENTION, BLACK,
+                const Pixel middle = {at.x + x, at.y + y};
+                const int away = distance(middle, at);
+                const PlacedText there = {{middle.x - half_width, middle.y - half_height}, NORMAL, ATTENTION, BLACK,
                                           text.text};
-                if (distance >= nearest || !is_free_in_site(there.box())) continue;
-                nearest = distance;
+                if (away >= nearest || !is_free_in_site(there.box())) continue;
+                if (std::any_of(site.marks.begin(), site.marks.begin() + own,
+                                [&](const PlacedMark& other) { return distance(middle, other.at) < away; })) {
+                    continue;
+                }
+                nearest = away;
                 text = there;
             }
         }

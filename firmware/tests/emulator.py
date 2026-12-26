@@ -184,10 +184,10 @@ def run_image(qemu, image, is_over, options=(), longest=LONGEST_WAIT):
                 run.add(line.strip())
                 if is_over(run) or run.starts > 1:
                     break
-            timer.cancel()
             process.terminate()  # it still writes the flash then
             with contextlib.suppress(ValueError):
                 process.stdout.read()
+            timer.cancel()  # only now: it also ends one that does not obey
         run.flash = flash.read_bytes()
     return run
 

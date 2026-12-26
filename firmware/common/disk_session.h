@@ -79,8 +79,8 @@ public:
     bool is_unsaved() const { return save_waits_; }  // the computer has written to the visible disk
 
     // Changes were not saved. That ends when what is on the same disk is saved after all. When the disk has gone, it
-    // ends when a new one brings files or is ejected; a write alone says nothing, as Windows makes folders of its own on
-    // every new disk.
+    // ends when a new one brings files or is ejected; a write alone says nothing, as Windows makes folders of its own
+    // on every new disk.
     bool has_lost_copy() const { return has_failed_ || has_lost_copy_; }
     void file_came_otherwise() { has_failed_ = has_lost_copy_ = false; }  // through the serial port
 

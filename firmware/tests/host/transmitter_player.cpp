@@ -2,10 +2,8 @@
 
 #include <algorithm>
 
-#include "device_events.h"
-#include "fake_usb.h"
+#include "device_player.h"
 #include "littlefs_files.h"
-#include "played_board.h"
 #include "printing_serial.h"
 #include "site_commands.h"
 #include "station_device.h"
@@ -46,6 +44,7 @@ std::optional<RadioSettings> air_of(Store& store) {
 
 }  // namespace
 
+// With `--read` the radio gets no turn while files are read, which it does on the board.
 int play_transmitter(SimulatedFlash& flash, const std::vector<std::string>& options, std::istream& events) {
     if (!flash.load()) return refuse("the file of the flash cannot be read");
     PlayedBoard board(flash);
@@ -71,17 +70,7 @@ int play_transmitter(SimulatedFlash& flash, const std::vector<std::string>& opti
     uint32_t changes = store.changes();
     while (!board.is_off()) {
         DeviceEvent event;
-        if (board.take(event)) {
-            if (const auto kind = read_usb(event.word)) {
-                device.happened(*kind, event.time);
-            } else if (const auto change = read_disk_change(event.word)) {
-                if (!usb.is_visible()) return refuse("no disk is visible for " + event.word);
-                if (!carry_out(*change, disk.data(), disk.size())) return refuse("impossible: " + event.word);
-                device.happened(UsbEvent::written, event.time);
-            } else {
-                device.receive(event.bytes.data(), event.bytes.size());
-            }
-        }
+        if (board.take(event)) tell(device, event, board, usb, disk.data(), disk.size());
         radio.run();
         device.run();
         if (!board.is_off() && store.changes() != changes) {
@@ -90,5 +79,5 @@ int play_transmitter(SimulatedFlash& flash, const std::vector<std::string>& opti
         }
         if (!board.has_events()) board.sleep_until(std::min(radio.wake_at(), device.wake_at()));
     }
-    return 0;
+    return board.problem().empty() ? 0 : refuse(board.problem());
 }

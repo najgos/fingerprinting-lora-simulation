@@ -1,6 +1,6 @@
 // The whole receiver but its hardware: what the person sees and what the three buttons do, from power-up on. The main
-// menu, the choice of the files, information and messages are here; the scan, the walks and the USB disk have classes of
-// their own.
+// menu, the choice of the files, information and messages are here; the scan, the walks and the USB disk have classes
+// of their own.
 #pragma once
 
 #include "heard_stations.h"
@@ -41,6 +41,9 @@ public:
              const ReceiverMemory& memory, uint32_t seed);
     Receiver(const Receiver&) = delete;
     Receiver& operator=(const Receiver&) = delete;
+
+    // First of all: opens the main menu, with this voltage of the receiver.
+    void begin(uint16_t millivolts);
 
     // `end`: when the frame was completely received. `intact`: its checksum is right.
     void received(int64_t end, const uint8_t* bytes, uint32_t size, bool intact, Signal signal);
@@ -142,7 +145,7 @@ private:
     // Messages. The first one covers the page that comes after it.
     std::vector<WaitingMessage> messages_;
     bool has_radio_warning_ = false;  // to come or on the screen
-    uint16_t millivolts_ = 3900;
+    uint16_t millivolts_ = 0;
     static constexpr uint8_t DEVICES = 1 + STATIONS;  // the receiver, then the stations
     uint16_t weak_[DEVICES]{};     // the voltage of a weak battery, to be reported or reported
     uint8_t reported_ = 0;         // one bit for each

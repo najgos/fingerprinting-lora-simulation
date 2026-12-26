@@ -58,8 +58,9 @@ public:
     // that the display needs to begin. The result is whether there may be more to do.
     bool run();
 
-    // Whether a screen is still to come. May come from another task.
-    bool is_busy() const;
+    // Since when a screen is to be painted or being painted, NEVER while there is none. May come from another task.
+    int64_t busy_since() const;
+    bool is_busy() const { return busy_since() != NEVER; }
 
 private:
     static constexpr int BANDS = SCREEN_HEIGHT / Band::ROWS;
@@ -76,7 +77,7 @@ private:
     bool has_begun_ = false;
 
     mutable std::mutex lock_;  // for these four
-    bool is_busy_ = false;
+    int64_t busy_since_ = NEVER;
     std::optional<Screen> next_;
     uint32_t next_number_ = 0;
     std::deque<Appeared> appeared_;
@@ -85,7 +86,6 @@ private:
     uint32_t number_ = 0;
     Layout layout_;
     int band_ = 0;  // the next one
-    int left_ = 0;  // so many bands may still show another screen
     Band rows_;
     std::vector<uint16_t> shown_;  // every dot of the display
 };

@@ -46,7 +46,8 @@ def files_of(device):
 
 
 def sent_frames(lines):
-    return [line.removeprefix("sent ") for line in lines if line.startswith("sent ")]
+    """Without those of lines into which another message has got."""
+    return [line.removeprefix("sent ") for line in lines if re.fullmatch(r"sent ([0-9a-f]{2})+", line)]
 
 
 def is_done(device, lines):

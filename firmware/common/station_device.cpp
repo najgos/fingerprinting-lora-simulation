@@ -22,8 +22,8 @@ void StationDevice::happened(UsbEvent::Kind kind, int64_t time) {
     show_state();
 }
 
-void StationDevice::receive(const void* data, uint32_t size) {
-    serial_.receive(data, size, session_time(hardware_.now()));
+void StationDevice::wrote(const std::string& bytes, int64_t time) {
+    serial_.receive(bytes.data(), bytes.size(), session_time(time));
 }
 
 int64_t StationDevice::wake_at() const {

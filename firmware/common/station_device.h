@@ -21,8 +21,8 @@ public:
     StationDevice(Hardware& hardware, StationRadio& radio, Store& store, Light& light, DiskDriver& usb,
                   SerialPort& port, uint8_t* disk, uint32_t disk_bytes);
 
-    void happened(UsbEvent::Kind kind, int64_t time);  // see `DiskSession`
-    void receive(const void* data, uint32_t size);     // from the serial port
+    void happened(UsbEvent::Kind kind, int64_t time);    // see `DiskSession`
+    void wrote(const std::string& bytes, int64_t time);  // the computer, to the serial port
 
     void run();  // to be called at `wake_at()` and after every event. The first call begins everything
     int64_t wake_at() const;

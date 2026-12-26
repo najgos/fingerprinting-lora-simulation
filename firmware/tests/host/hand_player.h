@@ -33,6 +33,7 @@ private:
     void send(const std::string&) override {}  // nobody is at the serial port
 
     void change_disk(int64_t now, const std::string& command);
+    void print_screen() const;
 
     uint32_t seed_ = 0;
     FakeCalculation calculation_{now_, clock_};

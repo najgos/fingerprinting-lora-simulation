@@ -14,13 +14,7 @@
 
 namespace {
 
-// The light tells everything that is to be told.
-class Usb : public UsbDriver {
-    void saved(const std::vector<std::string>&) override {}
-    void failed(Status) override {}
-};
-
-Usb usb;  // see `UsbDriver`: it must be there before `setup`
+UsbDriver usb;
 UsbSerial port;
 Led light;
 Partition partition;
@@ -36,11 +30,7 @@ void run_radio(Board& board) {
 }
 
 void run_files(Board& board) {
-    UsbEvent::Kind kind;
-    int64_t time;
-    while (usb.take(kind, time)) device->happened(kind, time);
-    static char data[1024];
-    while (const uint32_t size = port.receive(data, sizeof data)) device->receive(data, size);
+    tell(*device, usb, port);
     device->run();
     tell_alive();
     board.rest(device->wake_at());

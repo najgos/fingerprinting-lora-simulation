@@ -278,6 +278,28 @@ def test_the_number_of_the_next_checkpoint_covers_nothing(host, tmp_path, place)
     assert np.ptp(shot.with_color(shot.colors["dot"]), axis=0).tolist() == [8, 8]  # the dot is whole
 
 
+@pytest.mark.parametrize("seed", range(8))
+def test_the_number_stands_at_its_own_checkpoint(host, tmp_path, seed):
+    """A route in narrow zigzags. No other checkpoint is nearer to the number, or there is no number."""
+    rng = random.Random(seed)
+    route = [(5.0 + 1.5 * i + rng.random(), rng.uniform(2, 8) if i % 2 else rng.uniform(8, 18)) for i in range(14)]
+    files = {**FILES, "route.csv": route_file(route)}
+    presses = [event for i in range(8) for event in tap(at(3 + i), "middle")]
+    shots = {at(3 + i, 0.9): str(i) for i in range(8)}
+    found = 0
+    for i, shot in enumerate(take(host, tmp_path, files, [*WALK, *STARTED, *hears(range(12)), *presses], shots)):
+        x0, y0, x1, y1 = shot.boxes["area"]
+        marks = [np.array((x0 + (x1 - x0) * x / 30, y1 - (y1 - y0) * y / 20)) for x, y in route]
+        for number in find(shot, str(i + 2)):
+            found += 1
+            half = np.array((6 * len(str(i + 2)), 8))
+            away = [np.hypot(*np.maximum(abs(mark - number) - half, 0)) for mark in marks]
+            others = [a for mark, a in zip(marks, away, strict=True)
+                      if (shot.pixels[tuple(mark.round().astype(int))[::-1]] == 255).all()]
+            assert len(others) >= 2 and away[i + 1] <= min(others) + 1.5  # they stand on whole pixels
+    assert found >= 4
+
+
 # --- what must not move ----------------------------------------------------------------------------------------------
 
 def places(shot, *texts):

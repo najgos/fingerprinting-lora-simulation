@@ -1,5 +1,7 @@
 #include "receiver_flash.h"
 
+#include <algorithm>
+
 namespace {
 
 constexpr int64_t PATIENCE_US = 100'000;      // of the person who waits for the screen
@@ -9,17 +11,12 @@ constexpr int64_t STEP_US = 5'000;            // of a sleep: in a much shorter o
 }  // namespace
 
 void ReceiverFlash::let_display_finish() {
-    if (!painter_.is_busy()) {
-        held_up_since_ = NEVER;
-        return;
-    }
     const int64_t now = hardware_.now();
-    if (held_up_since_ == NEVER) held_up_since_ = now;
-    if (now - held_up_since_ < PATIENCE_US) return;
+    if (now - std::max(painter_.busy_since(), waited_until_) < PATIENCE_US) return;
     while (painter_.is_busy() && hardware_.now() < now + LONGEST_WAIT_US) {
         hardware_.sleep_until(hardware_.now() + STEP_US);
     }
-    held_up_since_ = NEVER;
+    waited_until_ = hardware_.now();
 }
 
 template <typename Operation>

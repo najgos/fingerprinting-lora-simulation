@@ -23,8 +23,8 @@ struct Transmission {
 // overflow. The random numbers use all 32 bits. The events come in the order in which they happened.
 //
 // What the board does, in a loop: it listens, passes every frame to `received` and calls `run` at `wake_at()`, which
-// may be another moment after each of these calls. When `run` wants to send, the board stops listening, sends exactly at
-// the moment asked for, and listens again. Around that moment nothing may hold it up, e.g. erasing the flash.
+// may be another moment after each of these calls. When `run` wants to send, the board stops listening, sends exactly
+// at the moment asked for, and listens again. Around that moment nothing may hold it up, e.g. erasing the flash.
 class Station {
 public:
     static constexpr int64_t LEAD_US = 2000;    // from `wake_at()` to the start of the frame

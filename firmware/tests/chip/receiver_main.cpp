@@ -210,6 +210,9 @@ void setup() {
 void loop() {
     scan();
     walk();
-    say("person " + seconds() + " done");
-    vTaskDelete(nullptr);
+    const std::string done = "person " + seconds() + " done";
+    for (;;) {  // again and again: another message can get into a line
+        say(done);
+        vTaskDelay(pdMS_TO_TICKS(1000));
+    }
 }

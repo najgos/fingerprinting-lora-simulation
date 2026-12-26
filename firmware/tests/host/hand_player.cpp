@@ -64,7 +64,10 @@ int HandPlayer::play(Store& store, uint32_t flash_size) {
     disk_ = reinterpret_cast<uint8_t*>(memory.data());
     const ReceiverMemory shared = {memory.data(), LARGEST_MAP_MEMORY, disk_bytes_};
     receiver_.emplace(store, *this, calculation_, usb_, *this, shared, seed_);
-    receiver_->run(own_time());  // the first screen comes before any event
+    silent_ = true;  // no time goes by, so the person sees only the screen after `READING`
+    receiver_->begin(3900);
+    silent_ = false;
+    print_screen();
     play_events();
     receiver_.reset();
     return problem().empty() ? 0 : refuse(problem());
@@ -122,7 +125,12 @@ void HandPlayer::show(const Screen& screen, uint32_t number) {
     receiver_->appeared(number, own_time());
     if (is_off()) return;
     std::string text = text_form(screen);
-    if (text != shown_) std::cout << now_ << " screen " << text << "\n";
+    const bool is_new = text != shown_;
     shown_ = std::move(text);
     screen_ = screen;
+    if (is_new && !silent_) print_screen();
+}
+
+void HandPlayer::print_screen() const {
+    std::cout << now_ << " screen " << shown_ << "\n";
 }

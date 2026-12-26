@@ -103,8 +103,21 @@ public:
         say(std::string("NOT SAVED: ") + reason_of(status));
     }
 
-protected:
-    void happened(UsbEvent::Kind kind) override {
+    // Tells the session everything and lets its timers run.
+    void run(DiskSession& session) {
+        UsbEvent::Kind kind;
+        int64_t time;
+        uint32_t now = millis();
+        while (take(kind, time)) {
+            tell_person(kind);
+            session.happened(kind, session_time(time));
+            now = millis();
+        }
+        session.run(now);  // everything before `now` has been told
+    }
+
+private:
+    void tell_person(UsbEvent::Kind kind) {
         switch (kind) {
             case UsbEvent::connected: say("Computer: has set the device up"); break;
             case UsbEvent::suspended: say("Computer: silent (asleep, restarted, or the cable is pulled)"); break;
@@ -114,7 +127,6 @@ protected:
         }
     }
 
-private:
     uint32_t busy_since_ = 0;
     bool has_failed_ = false;
 };

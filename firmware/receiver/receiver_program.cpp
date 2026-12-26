@@ -14,12 +14,6 @@
 
 namespace {
 
-// The screen shows what the receiver itself says about it.
-class Usb : public UsbDriver {
-    void saved(const std::vector<std::string>&) override {}
-    void failed(Status) override {}
-};
-
 // The positions of a walk. One task asks, the one of lowest priority calculates.
 class Calculation : public PositionTask {
 public:
@@ -53,7 +47,7 @@ private:
     WalkPositions positions_;
 };
 
-Usb usb;  // see `UsbDriver`: it must be there before `setup`
+UsbDriver usb;
 UsbSerial port;
 Partition partition;
 Calculation calculation;
@@ -70,12 +64,9 @@ void run_radio(Board& board) {
 }
 
 void run_files(Board& board) {
-    UsbEvent::Kind kind;
-    int64_t time;
-    while (usb.take(kind, time)) device->happened(kind, time);
-    static char data[1024];
-    while (const uint32_t size = port.receive(data, sizeof data)) device->wrote(std::string(data, size), board.now());
+    tell(*device, usb, port);
     Position position;
+    int64_t time;
     if (calculation.take(position, time)) device->calculated(position, time);
     device->run();
     tell_alive();
@@ -95,8 +86,7 @@ void run_calculation(Board& board) {
 // but a scan goes on as usual.
 ReceiverMemory reserve_memory() {
     ReceiverMemory memory = {nullptr, LARGEST_MAP_MEMORY, partition.size() + DISK_EXTRA_BYTES};
-    memory.bytes = heap_caps_malloc(std::max(memory.map_bytes, memory.disk_bytes),
-                                           MALLOC_CAP_SPIRAM);
+    memory.bytes = heap_caps_malloc(std::max(memory.map_bytes, memory.disk_bytes), MALLOC_CAP_SPIRAM);
     if (memory.bytes == nullptr) memory.map_bytes = memory.disk_bytes = 0;
     return memory;
 }

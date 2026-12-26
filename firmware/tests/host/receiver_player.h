@@ -51,7 +51,7 @@ protected:
 
     int64_t now_ = 0;  // in the time of the events
     DeviceClock clock_{0, 1};
-    bool silent_ = false;  // after the end of stdin only an error is shown
+    bool silent_ = false;  // only an error is shown, e.g. after the end of stdin
 
 private:
     struct Event {
