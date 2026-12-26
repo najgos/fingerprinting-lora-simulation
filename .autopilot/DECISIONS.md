@@ -199,6 +199,8 @@ Commands (Linux; run in the repository root):
 - Radio trial: an answer starts 20 ms after the question was told; questions come every 11 times their time on air. A board that is asking does not answer another one and says so once, and an answer that would come too soon after the last one is left out: otherwise a board would send for more than a tenth of the time. Words during a test wait until it ends; `again` or `sf N` during `ping` stops it. A clock counts as good after 1.1 s of listening, so a chip that does not report a dead clock is found out too, if it stops listening.
 - The measured lateness was at most 38 us off with clocks 40 millionths wrong in opposite directions.
 - `usb_driver.cpp` registers its listener only when there is a `UsbDriver`: a trial without a disk would follow a null pointer.
+- `TrialProgram<Trial>` (`common/board/trial_program.h`): the two tasks, the lock and the text of the three new trials on the board. `Panel` (`common/receiver/panel.*`): the display at its pins, shared by receiver and screen trial.
+- The buttons trial switches the light's pin itself: the steps of 100 ms of `Light` can miss a short press. A button counts as let go after 20 ms up, as in the receiver. The screen trial does not use the green light, which is on the radio board.
 
 ## Tasks and the flash (shape for stage 4, kept to from stage 1 on)
 - One storage task does everything with the flash (`Store`, `DiskSession`, serial protocol have no locks). The radio has its own task of higher priority, with an interrupt in internal memory that notes the time, and a queue of frames to the logic. Between two flash operations the radio task gets its turn.

@@ -9,7 +9,7 @@ Stage: 5 / 5
 Iteration: 3 / 12
 No progress: 0 / 2
 Passing: all of E0; all of E1; all of E2; all of E3; all of E4; E5.K1, K2, K6
-Running: builder, iteration 3 of stage 5
+Running: none (waiting for GitHub Actions)
 Lock: cse_01YBX8EeGLkXehdB18gRbnXh, since 2026-12-26 18:15
 Waiting for: none
 
@@ -24,7 +24,7 @@ Iteration 3: the screen trial and the buttons trial, six images (E5.K3, K4, K5, 
 ## Tasks
 - [x] a radio that starts but never sends, or whose clock stands still: the new faults of the played chip, station and receiver tell them (E5.K6); `CLOCK_SUPPLY` and `SCREEN_ROTATION` in common/pins.h, which the devices and all tests follow (their part of E5.K9)
 - [x] what the trials share (log, words, reason of the start), taken from usb_disk_trial.cpp, and the radio trial (E5.K1, K2)
-- [ ] the screen trial and the buttons trial (E5.K3, K4, the rest of K9), the three environments, six images, all in the emulator (E5.K5)
+- [x] the screen trial and the buttons trial (E5.K3, K4, the rest of K9), the three environments, six images, all in the emulator (E5.K5)
 - [ ] firmware/README.md for everything (E5.K7), the three approved texts (E5.K8)
 - [ ] cleanup: the entries of NOTES.md about code still in use
 - [ ] closing: old-data/stage-5 if the format of anything stored has changed, full check, stage review
