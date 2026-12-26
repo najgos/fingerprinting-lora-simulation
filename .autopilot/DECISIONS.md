@@ -194,6 +194,12 @@ Commands (Linux; run in the repository root):
 - `CLOCK_SUPPLY` and `SCREEN_ROTATION` in `common/pins.h`; `static_assert`s allow only 1.8 or 3.0 and 0 to 3. Tests take them from `conftest.py`.
 - The played chip says "command failed" until any next command, reads included, the harder case for the driver.
 
+## The trials (stage 5)
+- Shared: `TrialText` (`common/trial_text.*`: `say` never waits, `log` and the words are built in), `serve_terminal` and `start_reason` (`common/board/terminal.*`); on the host `PlayedBoard::expect_trial` and `play` in `trial_player.cpp`. On the board the part under trial and the text are two tasks, because a computer that does not read holds the serial port up for 1 s.
+- Radio trial: an answer starts 20 ms after the question was told; questions come every 11 times their time on air. A board that is asking does not answer another one and says so once, and an answer that would come too soon after the last one is left out: otherwise a board would send for more than a tenth of the time. Words during a test wait until it ends; `again` or `sf N` during `ping` stops it. A clock counts as good after 1.1 s of listening, so a chip that does not report a dead clock is found out too, if it stops listening.
+- The measured lateness was at most 38 us off with clocks 40 millionths wrong in opposite directions.
+- `usb_driver.cpp` registers its listener only when there is a `UsbDriver`: a trial without a disk would follow a null pointer.
+
 ## Tasks and the flash (shape for stage 4, kept to from stage 1 on)
 - One storage task does everything with the flash (`Store`, `DiskSession`, serial protocol have no locks). The radio has its own task of higher priority, with an interrupt in internal memory that notes the time, and a queue of frames to the logic. Between two flash operations the radio task gets its turn.
 - The logic of stations and scan never waits and never reads a clock: it gets events with their time and is asked when it wants to be called next.

@@ -75,3 +75,4 @@
 - stage 5, iteration 1 | untried without a board: that a real chip reports a dead clock in its device errors. If not, the receiver would set it up again every second without a message
 - stage 5, review 1 | radio.cpp `has_clock`: RadioLib 7.8.1 says that the device errors may be 0 unless the chip is in standby, so the comment should say "untried on a real chip"; the station also counts lost ends
 - stage 5, review 1 | tests of the device cover only the rotation set in pins.h; E5.K9 and the screen trial cover 1 to 3
+- stage 5, iteration 2 | for the instructions: with three boards in the radio trial two answers collide; the trial sends by itself 2 to 3 s after power-up, so the antenna comes first; backspace does not work when typing a word; a board that asks does not answer
