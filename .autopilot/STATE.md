@@ -6,10 +6,10 @@ Push: yes
 Conversation language: Polish
 Phase: stage loop
 Stage: 4 / 5, contract 9 approved by the user on 2026-12-26
-Iteration: 3 / 12
+Iteration: 4 / 12
 No progress: 0 / 2
 Passing: all of E0; all of E1; all of E2; all of E3; E4.K1 to K5
-Running: none
+Running: builder, iteration 4, battery of a station, then the programs for the board
 Lock: cse_01YBX8EeGLkXehdB18gRbnXh, since 2026-12-25 23:51
 Waiting for: none
 
