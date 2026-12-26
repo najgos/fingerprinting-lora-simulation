@@ -75,3 +75,11 @@
 - stage 4, iteration 4 | the task watchdog does not fire in QEMU (it waits for an update bit that ESP-IDF does not set on this chip), so a hanging task of files shows there only as missing `alive` lines, and one of another task may go unseen
 - stage 4, iteration 4 | untried without a board: pins and both SPI buses, interrupts during an erase, ADC, USB with these tasks, the watchdog, task timing under load, whether Windows sets the FAT archive mark (if not, an interrupted copy keeps its notice until the eject)
 - stage 4, iteration 4 | the four apt packages of the emulator in the workflow have no fixed version
+- stage 4, review 4 | tests/emulator.py:176: the pattern that removes repeated messages of the ADC misses the time in `[   368][E]`: 1483 such lines in the log of run 51942929382
+- stage 4, review 4 | board/tasks.h:10 "it never runs before the radio" is not exact: the task `usbd` of the core has the same priority and no fixed core, so the radio can wait up to 1 ms
+- stage 4, review 4 | board/flash_files.cpp:17: reads give no sign to the watchdog; longest silence in the emulator 9.4 s (450 files); 400 equally large recordings moved into a folder could now restart the device (reasoned, not tried)
+- stage 4, review 4 | pin_changes.h:18: no test notices when a full list loses the newest change instead of the last stored one
+- stage 4, review 4 | test_transmitter.py `test_the_battery_is_the_middle_value` does not notice `sorted[4]`
+- stage 4, review 4 | the same small class `Usb` stands in transmitter_program.cpp:17 and receiver_program.cpp:17
+- stage 4, review 4 | for E4.K7: with the host's `PlayedRadio` in real-time QEMU preparing a frame took 2.7 ms and the station sent nothing; with `-icount shift=2,sleep=off` it sent
+- stage 4, review 4 | erases and long writes give the core away, so the display survives them; a full flash (6 MB of files) takes about 25,000 reads at power-up, plugging in and ejecting: 6 to 7 s in the emulator, 2 to 4 s guessed on the board
