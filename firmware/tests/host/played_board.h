@@ -35,6 +35,9 @@ public:
     // answers in between. What is wrong with one of them is known later: see `problem`.
     void expect_person(std::function<void(const DeviceEvent&)> answer) { answer_ = std::move(answer); }
 
+    // The device runs a trial program: it has neither files nor a disk, and `off` is the usual end.
+    void expect_trial() { is_trial_ = true; }
+
     // All events up to the end of `events`, when the power goes off. The result is what is wrong, or empty.
     std::string read_options(const std::vector<std::string>& options, std::istream& events);
 
@@ -101,6 +104,7 @@ private:
     std::istream* input_ = nullptr;
     std::function<void(const DeviceEvent&)> answer_;  // empty for a station
     std::function<bool()> others_;
+    bool is_trial_ = false;
     std::string problem_;
     int64_t latest_ = 0;              // the time of the last event read
     std::deque<DeviceEvent> events_;  // still to come

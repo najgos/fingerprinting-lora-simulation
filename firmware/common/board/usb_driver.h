@@ -11,7 +11,7 @@
 #include "usb_events.h"
 
 // There is one object, and it must be global: the core starts the USB before `setup`, and the disk must have been
-// announced by then.
+// announced by then. A program without it has only the serial port.
 class UsbDriver : public DiskDriver {
 public:
     UsbDriver();

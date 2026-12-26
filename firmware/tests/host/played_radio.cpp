@@ -206,10 +206,15 @@ void PlayedRadio::begin_mode(Mode mode, int64_t now) {
 }
 
 int64_t PlayedRadio::next() const {
-    return is_on_ && mode_ == sending ? sent_at_ : NEVER;
+    const int64_t sent = is_on_ && mode_ == sending ? sent_at_ : NEVER;
+    return arrivals_.empty() ? sent : std::min(sent, arrivals_.front().end + late_);
 }
 
 void PlayedRadio::go_on_to(int64_t now) {
+    while (!arrivals_.empty() && arrivals_.front().end + late_ <= now) {
+        take(arrivals_.front());
+        arrivals_.pop_front();
+    }
     if (now < next()) return;
     std::vector<uint8_t> bytes;
     for (int i = 0; i < value(SET_PACKET, 3); i++) bytes.push_back(buffer_[(value(SET_BASES, 0) + i) % buffer_.size()]);
@@ -218,8 +223,14 @@ void PlayedRadio::go_on_to(int64_t now) {
     if (is_lora()) sent_(now, bytes);
 }
 
-void PlayedRadio::arrive(const RadioSettings& sent, const std::vector<uint8_t>& bytes, Signal signal, bool intact,
+void PlayedRadio::arrive(const RadioSettings& settings, const std::vector<uint8_t>& bytes, Signal signal, bool intact,
                          int64_t now) {
+    if (late_ == 0) take({settings, bytes, signal, intact, now});
+    else arrivals_.push_back({settings, bytes, signal, intact, now});
+}
+
+void PlayedRadio::take(const Arrival& arrival) {
+    const auto& [sent, bytes, signal, intact, end] = arrival;
     if (!is_on_ || is_in_reset_ || mode_ != listening || !is_lora()) return;
     RadioSettings frame = sent;
     frame.payload = static_cast<uint8_t>(bytes.size());
@@ -229,7 +240,7 @@ void PlayedRadio::arrive(const RadioSettings& sent, const std::vector<uint8_t>& 
                          (value(SET_MODULATION, 3) != 0) == low_data_rate_optimisation(sent) &&
                          registers_[SYNC_WORD] == 0x14 && registers_[SYNC_WORD + 1] == 0x24 &&
                          value(SET_PACKET, 2) == 0 && value(SET_PACKET, 5) == 0;
-    if (!is_same || since_ > now - static_cast<int64_t>(time_on_air_us(frame)) || own.payload < bytes.size()) return;
+    if (!is_same || since_ > end - static_cast<int64_t>(time_on_air_us(frame)) || own.payload < bytes.size()) return;
 
     frame_place_ = place_;
     frame_size_ = static_cast<uint8_t>(bytes.size());

@@ -4,8 +4,6 @@
 
 #include <algorithm>
 
-#include "pins.h"
-
 namespace {
 
 constexpr uint32_t BUS_HERTZ = 8'000'000;  // the chip can take 16
@@ -104,8 +102,9 @@ Radio::~Radio() = default;
 
 // --- setting up ------------------------------------------------------------------------------------------------------
 
-void Radio::use(const RadioSettings& settings) {
+void Radio::use(const RadioSettings& settings, float clock_supply) {
     settings_ = settings;
+    clock_supply_ = clock_supply;
     state_ = State::broken;
     due_ = hardware_.now();
 }
@@ -147,7 +146,9 @@ bool Radio::has_status() {
 bool Radio::set_up() {
     // A chip that was dead may get its supply only after the reset. Then it needs another one.
     const bool was_busy = hardware_.read(pins::RADIO_BUSY);
+    fault_ = RadioFault::no_answer;
     if (!answers_after_reset() || (was_busy && !answers_after_reset())) return false;
+    fault_ = RadioFault::none;
     if (!settings_) {
         state_ = State::idle;
         due_ = hardware_.now() + CHECK_US;
@@ -156,7 +157,7 @@ bool Radio::set_up() {
     chip_ = std::make_unique<Chip>(hardware_);
     Sx1262& lora = chip_->lora;
     lora.resetOnStartup = false;  // it has been done; RadioLib would try it for 10 s with a chip that has just died
-    lora.tcxoVoltage = CLOCK_SUPPLY;
+    lora.tcxoVoltage = clock_supply_;
     lora.standbyXOSC = true;  // or the oscillator would have to start before each frame, which takes 5 ms
     chip_->module.spiConfig.timeout = ANSWER_US / 1000;
 
@@ -168,9 +169,18 @@ bool Radio::set_up() {
     config.syncWord = SYNC_WORD;
     config.power = settings_->power;
     config.preambleLength = PREAMBLE;
-    if (!chip_->is_good(lora.begin(config))) return false;
-    if (lora.tcxoVoltage <= 0) return false;  // RadioLib has gone on without the oscillator
-    return chip_->is_good(lora.setCurrentLimit(CURRENT_LIMIT)) && listen();
+    const int16_t begun = lora.begin(config);
+    const bool good = chip_->is_good(begun) && lora.tcxoVoltage > 0 &&
+                      chip_->is_good(lora.setCurrentLimit(CURRENT_LIMIT)) && listen();
+    if (!good) fault_ = begun == RADIOLIB_ERR_CHIP_NOT_FOUND ? RadioFault::no_answer : find_fault();
+    return good;
+}
+
+RadioFault Radio::find_fault() {
+    const uint8_t status = chip_->lora.getStatus();
+    if (chip_->hal.is_stuck() || status == 0x00 || status == 0xFF) return RadioFault::no_answer;
+    // RadioLib sets this to 0 when the oscillator has not started, and goes on without it.
+    return chip_->lora.tcxoVoltage <= 0 || !has_clock() ? RadioFault::no_clock : RadioFault::other;
 }
 
 bool Radio::listen() {
@@ -185,7 +195,8 @@ bool Radio::listen() {
 }
 
 // Without its oscillator the chip takes every command, but waits instead of listening or sending. It says so only in
-// these errors, which `begin` has cleared.
+// these errors, which `begin` has cleared. That is untried on a real chip: RadioLib 7.8.1 says that the errors may be 0
+// unless the chip is in standby, and here it has just been told to listen.
 bool Radio::has_clock() {
     return (chip_->lora.getDeviceErrors() & RADIOLIB_SX126X_XOSC_START_ERR) == 0;
 }
@@ -271,6 +282,7 @@ bool Radio::read(int64_t end, ReceivedFrame& frame) {
 // --- sending ---------------------------------------------------------------------------------------------------------
 
 void Radio::send(int64_t start, const uint8_t* bytes, uint8_t size) {
+    sent_until_ = NEVER;
     if (!is_listening()) return;
     Sx1262& lora = chip_->lora;
     RadioModeConfig_t mode = {};
@@ -296,5 +308,6 @@ bool Radio::has_sent(int64_t end) {
     const int64_t delay = std::clamp<int64_t>(end - time_on_air_us(*settings_) - launched_, 0, LONGEST_DELAY_US);
     delay_ += is_delay_known_ ? (delay - delay_) / 4 : delay - delay_;
     is_delay_known_ = true;
+    sent_until_ = end;
     return true;
 }

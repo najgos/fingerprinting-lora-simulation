@@ -5,6 +5,7 @@
 
 #include <array>
 #include <cstdint>
+#include <deque>
 #include <functional>
 #include <map>
 #include <vector>
@@ -22,6 +23,8 @@ public:
 
     void power(bool on, int64_t now);  // it has forgotten everything after that
     void set_clock_need(uint32_t millivolts) { clock_need_mv_ = millivolts; }  // its oscillator starts only with these
+    // So long after its last symbol the chip tells that a frame has come. The end of its own frames it tells at once.
+    void set_late(int64_t late) { late_ = late; }
     void reset(bool high, int64_t now);
     void transfer(const uint8_t* out, uint8_t* in, uint32_t size, int64_t now);  // `now`: its end
 
@@ -31,15 +34,24 @@ public:
     int64_t next() const;       // when something happens by itself, or NEVER
     void go_on_to(int64_t now);  // not beyond `next()`
 
-    // The last symbol of a frame arrives. The chip has it only if it has listened since the frame began, with the
-    // settings with which it was sent.
+    // The last symbol of a frame arrives. The chip has it only if it has listened since the frame began and until it
+    // tells of it, with the settings with which it was sent.
     void arrive(const RadioSettings& settings, const std::vector<uint8_t>& bytes, Signal signal, bool intact,
                 int64_t now);
 
 private:
     enum Mode : uint8_t { standby_rc = 2, standby_oscillator = 3, listening = 5, sending = 6 };
 
+    struct Arrival {
+        RadioSettings settings;
+        std::vector<uint8_t> bytes;
+        Signal signal;
+        bool intact;
+        int64_t end;
+    };
+
     void forget(int64_t now);
+    void take(const Arrival& frame);
     void obey(const uint8_t* out, uint32_t size, int64_t now);
     std::vector<uint8_t> answer(const uint8_t* out, uint32_t size) const;
     void begin_mode(Mode mode, int64_t now);
@@ -51,6 +63,8 @@ private:
     uint8_t status() const;
 
     const int64_t send_delay_;
+    int64_t late_ = 0;
+    std::deque<Arrival> arrivals_;  // not told yet
     const std::function<void(int64_t, const std::vector<uint8_t>&)> sent_;
 
     bool is_on_ = true, is_in_reset_ = false;

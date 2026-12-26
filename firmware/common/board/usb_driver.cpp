@@ -183,6 +183,10 @@ void tud_event_hook_cb(uint8_t, uint32_t event, bool) {
 // A driver that takes no part of the device, but hears when the device is reset (also by configuration 0) and set up,
 // in the right order between the accesses to the disk.
 const usbd_class_driver_t* usbd_app_driver_get_cb(uint8_t* count) {
+    if (driver == nullptr) {  // nobody to tell
+        *count = 0;
+        return nullptr;
+    }
     static const usbd_class_driver_t listener = [] {
         usbd_class_driver_t it = {};
         it.name = "listener";

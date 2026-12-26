@@ -10,6 +10,7 @@
 
 #include "frame.h"
 #include "hardware.h"
+#include "pins.h"
 #include "radio_settings.h"
 
 struct ReceivedFrame {
@@ -20,13 +21,22 @@ struct ReceivedFrame {
     uint8_t bytes[255];
 };
 
+// Why the chip could not be set up.
+enum class RadioFault : uint8_t {
+    none,
+    no_answer,
+    no_clock,  // it answers, but its oscillator does not run
+    other,     // it does not take all of its settings
+};
+
 // All calls come from one task, or under one lock.
 class Radio {
 public:
     explicit Radio(Hardware& hardware);
     ~Radio();
 
-    void use(const RadioSettings& settings);  // from the next `take` on it listens with them; sets the chip up anew
+    // From the next `take` on it listens with these settings; sets the chip up anew. Only trials take another supply.
+    void use(const RadioSettings& settings, float clock_supply = CLOCK_SUPPLY);
     // Neither listens nor sends, but notices when the chip does not answer. Its oscillator is not looked at then.
     void stop();
 
@@ -44,6 +54,11 @@ public:
     // that restarts now and then never comes so far.
     bool has_failed() const { return failures_ >= FAILURES || lost_ends_ >= LOST_ENDS; }
 
+    // For the trials.
+    RadioFault fault() const { return fault_; }        // of the latest attempt to set the chip up
+    int64_t send_delay() const { return delay_; }      // from the command to the first symbol, as learned so far
+    int64_t sent_until() const { return sent_until_; }  // the end of the latest own frame, NEVER if it was not told
+
     // Sends a frame whose first symbol leaves the antenna at `start`, at least 1 ms from now, and listens again after
     // it. Returns when the frame has begun. If it is too late, or the chip is not ready, nothing is sent.
     void send(int64_t start, const uint8_t* bytes, uint8_t size);
@@ -56,6 +71,7 @@ private:
 
     bool set_up();
     bool answers_after_reset();
+    RadioFault find_fault();
     bool has_status();
     void go_on(bool good);  // or set it up anew
     bool listen();
@@ -67,9 +83,11 @@ private:
     Hardware& hardware_;
     std::unique_ptr<Chip> chip_;  // with the objects of RadioLib
     std::optional<RadioSettings> settings_;
+    float clock_supply_ = CLOCK_SUPPLY;
     State state_ = State::off;
     int64_t due_ = 0;  // when broken: the next attempt; when sending: the end at last; otherwise the next check
     uint32_t starts_ = 0;
+    RadioFault fault_ = RadioFault::none;
     uint32_t failures_ = 0;   // attempts to set it up, since the last one that was good
     uint32_t lost_ends_ = 0;  // frames, since the last one whose end the chip has told
 
@@ -79,4 +97,5 @@ private:
     int64_t delay_;
     bool is_delay_known_ = false;
     int64_t launched_ = 0;  // when the command for the present frame was given
+    int64_t sent_until_ = NEVER;
 };

@@ -8,15 +8,15 @@
 // GPIO21 is never an output: a button of the radio board can connect it to ground.
 #include <Arduino.h>
 #include <esp_heap_caps.h>
-#include <esp_system.h>
 
-#include <deque>
 #include <optional>
 
 #include "board/flash_files.h"
 #include "board/led.h"
 #include "board/tasks.h"
+#include "board/terminal.h"
 #include "board/usb_driver.h"
+#include "trial_text.h"
 #include "usb_disk.h"
 
 namespace {
@@ -25,7 +25,6 @@ constexpr int GREEN_LED = 48;
 constexpr int BOOT_BUTTON = 0;  // to ground
 constexpr uint32_t BUTTON_MS = 50;  // so long a press or release must last
 
-constexpr size_t LOG_LINES = 100;
 constexpr uint32_t ROW_MS = 100;
 constexpr uint32_t ROWS_PER_CHECK = 50;  // of the free space
 
@@ -35,20 +34,11 @@ Partition partition;
 FlashFiles files(partition, partition);
 FlashFiles::Start started;
 std::optional<Store> store;
-std::deque<std::string> history;  // for a terminal that is opened later
+TrialText terminal(port);
 
 void say(const std::string& text) {
-    char time[16];
-    snprintf(time, sizeof time, "%8.3f  ", millis() / 1000.0);
-    history.push_back(time + text + "\r\n");
-    if (history.size() > LOG_LINES) history.pop_front();
-    port.send(history.back());
-}
-
-void show_history() {
-    std::string text;
-    for (const std::string& line : history) text += line;
-    port.send(text);  // at once: a computer that does not read makes each call wait
+    terminal.say(esp_timer_get_time(), text);
+    terminal.send_new();
 }
 
 std::string number(uint32_t value) {
@@ -228,24 +218,9 @@ PretendedMeasurement measurement;
 
 // --- the state -------------------------------------------------------------------------------------------------------
 
-const char* reset_reason() {
-    switch (esp_reset_reason()) {
-        case ESP_RST_POWERON: return "the power came on";
-        case ESP_RST_EXT:
-        case ESP_RST_USB: return "a reset";
-        case ESP_RST_SW: return "the program restarted itself";
-        case ESP_RST_BROWNOUT: return "THE VOLTAGE WAS TOO LOW";
-        case ESP_RST_PANIC: return "A FAULT IN THE PROGRAM";
-        case ESP_RST_INT_WDT:
-        case ESP_RST_TASK_WDT:
-        case ESP_RST_WDT: return "THE PROGRAM HUNG";
-        default: return "another one";
-    }
-}
-
 void show_state() {
     say(std::string("Trial of the USB disk, built ") + __DATE__ + " " + __TIME__);
-    say(std::string("Reason of the last start: ") + reset_reason());
+    say(std::string("Reason of the last start: ") + start_reason());
     if (ESP.getPsramSize() == 0) {
         say("FAULT: THE PSRAM IS MISSING. There will be no USB disk; files go through the serial port only");
     } else {
@@ -316,8 +291,6 @@ void obey(const std::string& word) {
         measurement.finish();
     } else if (word == "state" || word == "help") {
         show_state();
-    } else if (word == "log") {
-        show_history();
     } else if (word == "format" && started == FlashFiles::Start::unreadable && !store) {
         started = files.format() ? FlashFiles::Start::formatted : FlashFiles::Start::failed;
         if (started == FlashFiles::Start::formatted) open_files();
@@ -327,37 +300,10 @@ void obey(const std::string& word) {
     }
 }
 
-// Words between the requests of the serial fallback, which are lines that begin with @.
-void read_words(const char* data, uint32_t size) {
-    static std::string word;
-    static bool in_request = false;
-    for (const char c : std::string_view(data, size)) {
-        if (c == '\r' || c == '\n') {
-            if (!in_request && !word.empty()) {
-                port.send("\r\n");
-                obey(word);
-            }
-            word.clear();
-            in_request = false;
-        } else if (c == '@' || word.size() > 20) {
-            in_request = true;  // or something else that is no word
-        } else if (!in_request && c >= ' ' && c <= '~') {
-            word += c;
-            port.send(std::string(1, c));  // a terminal does not show by itself what is typed
-        }
-    }
-}
-
 void read_serial() {
-    static bool was_open = false;
-    const bool is_open = Serial;
-    if (is_open && !was_open) show_history();
-    was_open = is_open;
-    static char data[1024];
-    while (const uint32_t size = port.receive(data, sizeof data)) {
+    serve_terminal(port, terminal, obey, [](const char* data, uint32_t size) {
         if (serial_files) serial_files->receive(data, size, millis());
-        read_words(data, size);
-    }
+    });
 }
 
 void read_button() {

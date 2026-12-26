@@ -67,6 +67,7 @@ add_executable(fwhost
     site_commands.cpp
     station_player.cpp
     transmitter_player.cpp
+    trial_player.cpp
     walk_player.cpp
     ${FIRMWARE}/common/battery.cpp
     ${FIRMWARE}/common/crc32.cpp
@@ -108,11 +109,13 @@ add_executable(fwhost
     ${FIRMWARE}/common/station_radio.cpp
     ${FIRMWARE}/common/store.cpp
     ${FIRMWARE}/common/text.cpp
+    ${FIRMWARE}/common/trial_text.cpp
     ${FIRMWARE}/common/usb_disk.cpp
     ${FIRMWARE}/common/usb_events.cpp
     ${FIRMWARE}/common/walk.cpp
-    ${FIRMWARE}/common/walk_files.cpp)
-target_include_directories(fwhost PRIVATE ${FIRMWARE}/common)
+    ${FIRMWARE}/common/walk_files.cpp
+    ${FIRMWARE}/bringup/radio_trial/radio_trial.cpp)
+target_include_directories(fwhost PRIVATE ${FIRMWARE}/common ${FIRMWARE}/bringup)
 target_compile_options(fwhost PRIVATE -Wall -Wextra)
 # The chip has no hardware for double.
 set_source_files_properties(${FIRMWARE}/common/live_position.cpp ${FIRMWARE}/common/random_numbers.cpp

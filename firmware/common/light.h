@@ -8,6 +8,7 @@ class Light {
 public:
     static constexpr uint32_t STEP_MS = 100;
 
+    void dark() { pattern_ = DARK; }
     void light() { pattern_ = STEADY; }
     void blink(int times) { pattern_ = times; }  // so many times, a pause, again and again
     void blink_fast() { pattern_ = FAST; }

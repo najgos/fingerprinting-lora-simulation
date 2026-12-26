@@ -24,6 +24,7 @@
 #include "store.h"
 #include "text.h"
 #include "transmitter_player.h"
+#include "trial_player.h"
 #include "usb_disk.h"
 #include "usb_events.h"
 #include "walk_player.h"
@@ -257,6 +258,7 @@ int main(int count, char** values) {
     }
     if (args.size() >= 2 && args[0] == "stations") return play_stations(args[1], {args.begin() + 2, args.end()});
     if (args.size() >= 2 && args[0] == "position") return show_positions(args[1], {args.begin() + 2, args.end()});
+    if (!args.empty() && args[0] == "radio-trial") return play_radio_trial({args.begin() + 1, args.end()}, std::cin);
     if (!is_complete(args)) {
         return refuse("usage: fwhost [--cut N] [--count] format FLASH SIZE | list FLASH | (put|get|append) FLASH NAME"
                       " | disk-export FLASH IMAGE | disk-import FLASH IMAGE (--eject|--unplug)"
@@ -269,6 +271,7 @@ int main(int count, char** values) {
                       " [--shots DIR] [--chips LOG [--read MS]]"
                       " | transmitter FLASH [--seed N] [--ppm P] [--erase MS] [--program MS] [--send-delay US]"
                       " [--read MS] --chips LOG"
+                      " | radio-trial [--seed N] [--ppm P] [--send-delay US] [--late US] --chips LOG"
                       " | stations PLAN [--seed N] [--ppm A,B,C,D] [--battery MV]"
                       " | position MAPFILE [--seed N] [--numbers FILE] [--particles FILE] [--dump FILE]");
     }

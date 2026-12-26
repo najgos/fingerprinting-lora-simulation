@@ -45,7 +45,7 @@ std::string hex_text(const uint8_t* bytes, size_t size) {
 // --- options and events ----------------------------------------------------------------------------------------------
 
 std::string PlayedBoard::read_options(const std::vector<std::string>& options, std::istream& events) {
-    uint32_t send_delay = 300;
+    uint32_t send_delay = 300, late = 0;
     for (size_t i = 0; i < options.size(); i += 2) {
         const std::string& name = options[i];
         const std::string value = i + 1 < options.size() ? options[i + 1] : "";
@@ -53,9 +53,10 @@ std::string PlayedBoard::read_options(const std::vector<std::string>& options, s
         uint32_t seed = 0;
         if (name == "--chips" && !value.empty()) log_.open(value);
         const bool good = (name == "--chips" && log_.is_open()) || (name == "--ppm" && read_ppm(value, ppm)) ||
-                          (name == "--erase" && read_milliseconds(value, erase_us_)) ||
-                          (name == "--program" && read_milliseconds(value, program_us_)) ||
-                          (name == "--read" && read_milliseconds(value, read_us_)) ||
+                          (!is_trial_ && name == "--erase" && read_milliseconds(value, erase_us_)) ||
+                          (!is_trial_ && name == "--program" && read_milliseconds(value, program_us_)) ||
+                          (!is_trial_ && name == "--read" && read_milliseconds(value, read_us_)) ||
+                          (is_trial_ && name == "--late" && read_number(value, late) && late <= 100'000) ||
                           (name == "--send-delay" && read_number(value, send_delay) && send_delay <= 1000) ||
                           (name == "--seed" && read_number(value, seed));
         if (!good) return "wrong option " + name + " " + value;
@@ -66,6 +67,7 @@ std::string PlayedBoard::read_options(const std::vector<std::string>& options, s
     radio_.emplace(send_delay, [this](int64_t, const std::vector<uint8_t>& bytes) {
         say("sent", bytes.data(), bytes.size());
     });
+    radio_->set_late(late);
     input_ = &events;
     while (!answer_ && input_ != nullptr) read_next();
     return problem_;
@@ -108,7 +110,7 @@ std::string PlayedBoard::read_event(const std::string& line) {
                                 read_voltage(event.word, "clock ", millivolts);
         good = is_voltage || event.word == "off" || event.word == "radio off" || event.word == "radio on" ||
                event.word == "radio restart" || event.word == "dio1 off" || event.word == "dio1 on" ||
-               read_usb(event.word) || read_disk_change(event.word) || is_for_person(event.word);
+               (!is_trial_ && (read_usb(event.word) || read_disk_change(event.word))) || is_for_person(event.word);
     }
     if (good) {
         latest_ = event.time;
@@ -121,6 +123,7 @@ void PlayedBoard::happens(const DeviceEvent& event) {
     uint32_t millivolts;
     if (event.word == POWER_OFF) return switch_off();
     if (event.word == "off") {
+        if (is_trial_) return switch_off();
         log_.flush();
         flash_.power_off();
     }
