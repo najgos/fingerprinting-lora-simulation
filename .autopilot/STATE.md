@@ -10,7 +10,7 @@ Iteration: 6 / 12
 No progress: 0 / 2
 Passing: all of E0; all of E1; all of E2; all of E3; all of E4
 Running: none
-Lock: none
+Lock: cse_01YBX8EeGLkXehdB18gRbnXh, since 2026-12-26 18:15
 Waiting for: approval of contract 10 (stage 5) and of three texts in README.md and docs/device-files.md
 
 ## Now
