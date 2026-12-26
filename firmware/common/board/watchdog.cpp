@@ -4,7 +4,7 @@
 
 // Where littlefs finds a state that it does not expect it stops with an assertion, e.g. after a failed operation of the
 // flash. That has to restart the device: its files are then as after a power cut.
-#if defined(NDEBUG) || !CONFIG_COMPILER_OPTIMIZATION_ASSERTIONS_ENABLE || \
+#if defined(NDEBUG) || defined(LFS_NO_ASSERT) || !CONFIG_COMPILER_OPTIMIZATION_ASSERTIONS_ENABLE || \
     !(CONFIG_ESP_SYSTEM_PANIC_PRINT_REBOOT || CONFIG_ESP_SYSTEM_PANIC_SILENT_REBOOT)
 #error "A failed assertion must restart the device"
 #endif

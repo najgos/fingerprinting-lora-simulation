@@ -64,6 +64,7 @@ void StationDevice::read_files() {
 
 void StationDevice::show_state() {
     if (is_saving_ || session_.is_unsaved()) light_.light();
+    else if (!has_begun_) return;  // the light stays dark: whether the files are good is not known yet
     else if (number_ == 0 || session_.has_lost_copy() || has_no_disk_ || radio_.does_not_answer()) light_.blink_fast();
     else light_.blink(number_);
 }

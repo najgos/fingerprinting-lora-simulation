@@ -1,4 +1,4 @@
-"""The flash of the user still opens: one set per stage in old-data/, made by the version of that time.
+"""The flash of the user still opens: the sets in old-data/, one or two per stage, made by the version of that time.
 
 How a set is made, and what its files say, stands in make_old_data.py.
 """
@@ -12,6 +12,7 @@ from conftest import TESTS, Disk, Host, partition
 from test_receiver import tap
 from test_receiver_walks import finish
 from test_scan import at, frames, texts
+from test_transmitter import S, blinks, others, sent
 
 from lorasim.__main__ import main
 from lorasim.device_map import read_device_map
@@ -38,7 +39,7 @@ def open_set(fwhost, tmp_path, name):
 
 def test_there_is_old_data():
     # A set that is missing would be left out silently below.
-    assert {"stage-0", "stage-1", "stage-2", "stage-3"} <= set(SETS)
+    assert {"stage-0", "stage-1", "stage-2", "stage-3", "stage-4", "stage-4-station"} <= set(SETS)
 
 
 def test_the_files_stay_in_their_place():
@@ -57,8 +58,8 @@ def test_an_old_flash_still_opens(fwhost, tmp_path, name):
     # littlefs refuses a partition of another size than the one it was formatted for
     assert host.flash.stat().st_size == size == partition("files")[1]
 
-    expected.pop(".new")
-    assert host.operations("list") > 0, "the first command removes what the power cut left over"
+    is_cut = expected.pop(".new", None) is not None
+    assert (host.operations("list") > 0) == is_cut, "the first command removes what a power cut left over"
     assert host.operations("list") == 0
     shown = {file: entry for file, entry in expected.items() if not file.startswith(".")}
     files = host.files()
@@ -144,12 +145,13 @@ def stage_2(fwhost, tmp_path):
 
 @pytest.fixture
 def field(tmp_path, capsys):
-    """Runs a `field` command for the garden and gives its report. The site file and all others are in `tmp_path`."""
-    save_site(GARDEN_2, tmp_path / "garden.json")
-
-    def run(command, *names):
+    """Runs a `field` command for the site and gives its report. The site file and all others are in `tmp_path`."""
+    def run(command, *names, site=GARDEN_2):
+        path = tmp_path / f"{site.name}.json"
+        if not path.exists():
+            save_site(site, path)
         paths = [name if name.startswith("--") else str(tmp_path / name) for name in names]
-        assert main(["field", command, str(tmp_path / "garden.json"), *paths, "--json"]) == 0
+        assert main(["field", command, str(path), *paths, "--json"]) == 0
         return json.loads(capsys.readouterr().out)
     return run
 
@@ -259,18 +261,22 @@ def stage_3(fwhost, tmp_path):
     return open_set(fwhost, tmp_path, "stage-3").files()
 
 
+def use_receiver(host, before, events, *options):
+    """Gives the answers to `look`, and the files that are new or have changed: {name: (content before, content after)}.
+    It is the first program that opens the old flash, with the files `before`."""
+    shown = host.play("receiver", *options, events=events)
+    after = host.files()
+    assert set(before) <= set(after)
+    return ([what.removeprefix("look ") for _, what in shown if what.startswith("look ")],
+            {name: (before.get(name, b""), data) for name, data in after.items() if before.get(name) != data})
+
+
 @pytest.fixture
 def by_hand(fwhost, tmp_path, stage_3):
-    """Presses these buttons from the power-up on, then plays the events. Gives the answers to `look`, and the files
-    that are new or have changed: {name: (content before, content after)}. It is the first program that opens the old
-    flash."""
+    """Presses these buttons from the power-up on, then plays the events, see `use_receiver`."""
     def run(buttons, events):
-        host = open_set(fwhost, tmp_path, "stage-3")
-        shown = host.play("receiver", events=[*tap(100_000, *buttons.split(" ")), *events])
-        after = host.files()
-        assert set(stage_3) <= set(after)
-        return ([what.removeprefix("look ") for _, what in shown if what.startswith("look ")],
-                {name: (stage_3.get(name, b""), data) for name, data in after.items() if stage_3.get(name) != data})
+        return use_receiver(open_set(fwhost, tmp_path, "stage-3"), stage_3,
+                            [*tap(100_000, *buttons.split(" ")), *events])
     return run
 
 
@@ -351,3 +357,118 @@ def test_the_program_reads_the_files_of_stage_3(stage_3, tmp_path, field):
         assert (b",undo,2," in stage_3[f"walk-00{number}.csv"]) == (number in (2, 3))
     field("map", "scan-001.csv", "--refresh", "walk-002.csv", "--out", "new.bin")
     assert (tmp_path / "new.bin").read_bytes() == stage_3["map.bin"]
+
+
+# --- stage 4 ---------------------------------------------------------------------------------------------------------
+# The whole devices. The lists show `plan łąki.csv`, `plan.csv`, then `map.bin`, `mapa bez poprawki.bin`, then
+# `refresh.csv`, `trasa wokół sadu.csv`. The orchard has the short period of the other band.
+
+ORCHARD_4 = Site("orchard", Settings(width_m=30.0, height_m=20.0, spacing_m=10.0, sub_band="869.4-869.65", sf=8,
+                                     bw_khz=250, payload_bytes=12), 5)
+MEADOW_4 = Site("meadow", Settings(width_m=20.0, height_m=10.0, spacing_m=10.0), 3)
+START_4 = 4 * S  # when cycle 0 of the stations begins
+FAST_4 = 413_000
+
+
+def around_4(cycles, me=0):
+    """The stations of the orchard but this one. Its frames have two bytes more than what they say."""
+    return [(time, what.replace(" 120 40", "0000 120 40"))
+            for time, what in others(cycles, me, FAST_4, START_4, ORCHARD_4.id)]
+
+
+@pytest.fixture
+def stage_4(fwhost, tmp_path):
+    """{name: content}"""
+    return open_set(fwhost, tmp_path, "stage-4").files()
+
+
+@pytest.fixture
+def whole_receiver(fwhost, tmp_path, stage_4):
+    """Presses these buttons from the first second on, then plays the events, see `use_receiver`."""
+    def run(buttons, events):
+        return use_receiver(open_set(fwhost, tmp_path, "stage-4"), stage_4, [
+            (0, "battery 3900"), *tap(S, *buttons.split(" ")), *events], "--chips", tmp_path / "chips.txt")
+    return run
+
+
+def test_the_finished_scan_of_stage_4(whole_receiver):
+    """One direction of the 12 nodes was skipped."""
+    shown, changed = whole_receiver("middle down middle", [(3 * S, "look"), *tap(4 * S, "middle"), (5 * S, "look")])
+    assert shown == [f"SCAN|3.90V|orchard|site {ORCHARD_4.id}|nodes 12|left 0|room for all|back|start|other plan",
+                     "SCAN|3.90V|ALL MEASURED|skipped 1|2 direction 3|-|-|menu"]
+    assert changed == {}
+
+
+def test_the_scan_of_stage_4_goes_on_where_it_was_switched_off(whole_receiver, tmp_path):
+    """Of 24 measurements 5 are complete; 1 3 and node 2 were skipped, 1 2 repeated, 4 2 chosen by hand and broken
+    off."""
+    def cycle(number):
+        return START_4 + number * 4_122_000
+
+    heard = others(range(9), 0, 4_122_000, START_4, MEADOW_4.id)
+    shown, changed = whole_receiver("middle middle", [(3 * S, "look"), *tap(cycle(0), "middle"), *heard,
+                                                      *tap(cycle(2) - S, "middle"), (cycle(7), "look")])
+    assert shown[0] == f"SCAN|3.90V|meadow|site {MEADOW_4.id}|nodes 6|left 14|room for all|back|start|other plan"
+    assert shown[1].startswith("SCAN|3.90V|node 3|direction 3|x 20.0|y 0.0|")
+    (name, (before, after)), = changed.items()
+    assert name == "scan-002.csv" and after == before + rows_of("4,2", 3).encode()
+    complete = {(1, 1), (1, 2), (1, 4), (3, 1), (3, 2)}
+    for content, measured in ((before, complete), (after, complete | {(4, 2)})):
+        (tmp_path / name).write_bytes(content)
+        assert set(read_scan(MEADOW_4, [tmp_path / name]).measurements) == measured
+
+
+def test_the_next_walk_of_stage_4_uses_the_corrected_map(whole_receiver, tmp_path, field, stage_4):
+    (tmp_path / "map.bin").write_bytes(stage_4["map.bin"])
+    corrected = read_device_map(tmp_path / "map.bin", ORCHARD_4)
+    assert corrected.refreshed
+    begin = START_4 + 5 * FAST_4  # the walk begins with this cycle
+    shown, changed = whole_receiver("down down middle down middle middle down middle", [
+        (START_4 - S // 2, "look"), *around_4(range(80)), *tap(begin - FAST_4 // 2, "middle"),
+        *tap(begin + 5 * S, "middle"), *tap(begin + 12 * S, "middle"), *finish(begin + 21 * S),
+        (begin + 23 * S, "look")])
+    before, saved = shown
+    assert re.fullmatch(rf"WALK\|3.90V\|site {ORCHARD_4.id}\|map {corrected.id}\|route 5 points\|room for \d+ h"
+                        r"\|back\|start\|other files", before)
+    assert saved == "WALK|3.90V|SAVED|walk-006.csv|-|ok|-"  # 001 was deleted, 002 to 005 are there
+    (name, (_, walk)), = changed.items()
+    assert name == "walk-006.csv"
+    (tmp_path / name).write_bytes(walk)
+    report = field("walk", "map.bin", name, site=ORCHARD_4)
+    assert report["warnings"] == [] and report["recorded_with"] == report["map"] == corrected.id
+    assert report["updates"] == 10 and report["points_pressed"] == [1, 2]  # 21.8 s, 2.065 s each
+
+
+def test_the_program_reads_the_files_of_stage_4(stage_4, tmp_path, field):
+    """Walk 2: the refresh walk, 6 skipped. 3: with the first map. 4: with the corrected one, 3 skipped. 5: without a
+    map. In 2 and 3 checkpoint 2 was pressed too early and taken back."""
+    for name, data in stage_4.items():
+        (tmp_path / name).write_bytes(data)
+    for name, site in (("plan.csv", ORCHARD_4), ("plan łąki.csv", MEADOW_4)):
+        assert stage_4[name].decode().splitlines() == site.plan_lines()
+    assert len(read_scan(ORCHARD_4, [tmp_path / "scan-001.csv"]).measurements) == 47
+    first, corrected = (read_device_map(tmp_path / name, ORCHARD_4).id
+                        for name in ("mapa bez poprawki.bin", "map.bin"))
+    for number, map_id, points in ((2, None, [1, 2, 3, 4, 5, 7, 8]), (3, first, [1, 2, 3, 4, 5]),
+                                   (4, corrected, [1, 2, 4, 5]), (5, None, [1, 2, 3, 4, 5])):
+        report = field("walk", "map.bin", f"walk-00{number}.csv", site=ORCHARD_4)
+        assert (report["recorded_with"], report["points_pressed"]) == (map_id, points)
+        assert (b",undo,2," in stage_4[f"walk-00{number}.csv"]) == (number in (2, 3))
+    field("map", "scan-001.csv", "--refresh", "walk-002.csv", "--out", "new.bin", site=ORCHARD_4)
+    assert (tmp_path / "new.bin").read_bytes() == stage_4["map.bin"]
+
+
+def test_the_station_of_stage_4_goes_on_sending(fwhost, tmp_path, stage_4):
+    """Its files took the place of those of the meadow. It is number 3 in the orchard, after 2 and 4."""
+    host, log = open_set(fwhost, tmp_path, "stage-4-station"), tmp_path / "chips.txt"
+    before = host.files()
+    assert before == {"station.txt": b"3", **{name: stage_4[name] for name in ("plan.csv", "map.bin")}}
+    heard, end = around_4(range(41), 3), START_4 + 41 * FAST_4
+    shown = host.play("transmitter", "--chips", log, code=3, events=[(0, "battery 3700"), *heard, (end, "off")])
+    found = {raw: time for time, raw in sent(shown)}
+    missing = [(time, what.split(" ")[1]) for time, what in around_4(range(10, 41)) if (time, what) not in heard]
+    assert len(missing) == 31 and all(abs(found.get(raw, 0) - time) <= 150 for time, raw in missing)
+    lines = [line.split(" ") for line in log.read_text().splitlines()]
+    pattern = blinks([(int(time), *rest) for time, *rest in lines], S, end)
+    assert "1400 200 200 200 200 200 1400" in " ".join(map(str, pattern))
+    assert host.files() == before

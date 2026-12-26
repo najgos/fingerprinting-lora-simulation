@@ -10,7 +10,7 @@ import zlib
 
 import pytest
 from conftest import fill, putting, request
-from test_plan import PLAN
+from test_plan import PLAN, larger_plan
 
 S = 1_000_000
 START = 700_000
@@ -263,6 +263,19 @@ def test_the_light_before_the_files_are_read(station):
     changes = [(t, rest[1]) for t, word, *rest in log if word == "pin" and rest[0] == "48"]
     assert changes[0] == (0, "0") and changes[1][0] > S
     assert set(blinks(log, changes[1][0], 20 * S)) == {200, 1400}
+
+
+def test_the_light_with_the_cable_in_at_power_up(station, host):
+    """The computer gets its disk at once, and the files are read only then. With a large plan that takes seconds, in
+    which the light says nothing: fast would mean that the files are wrong."""
+    host.ok("format", str(1 << 20))
+    files = {**FILES, "plan.csv": larger_plan(9000)}
+    shown, log = station(files, [(0, "connect"), (20 * S, "off")], "--read", 1, code=3)
+    [disk] = when(shown, "disk-on")
+    changes = [(t, rest[1]) for t, word, *rest in log if word == "pin" and rest[0] == "48"]
+    first = next(t for t, state in changes if state == "1")
+    assert changes[0] == (0, "0") and disk < S and disk + S < first < disk + 5 * S
+    assert set(blinks(log, first, 20 * S)) == {200, 1400}
 
 
 def test_the_light_while_files_are_copied(station, copy):
