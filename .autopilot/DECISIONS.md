@@ -149,7 +149,7 @@ Commands (Linux; run in the repository root):
 - The program restarts itself when it hangs or meets a fault (watchdog); everything recorded is safe by then.
 
 **The drivers (from stage 4, iteration 1):**
-- `Radio` (`radio.*`: `use`, `stop`, `take`, `does_not_answer`) is shared by station and receiver and stands on the thin layer `hardware.h`; `StationRadio` sends, `StationDevice` is the whole station. The RadioLib objects are made anew at each setting up, because `begin` on the same object leaves out the image calibration.
+- `Radio` (`radio.*`: `use`, `stop`, `take`, `has_failed`) is shared by station and receiver and stands on the thin layer `hardware.h`; `StationRadio` sends, `StationDevice` is the whole station. The RadioLib objects are made anew at each setting up, because `begin` on the same object leaves out the image calibration.
 - The chip waits with its oscillator running (otherwise about 5 ms before each frame). Current limit 140 mA; RadioLib would leave 60 mA, too little for 22 dBm.
 - A listening chip is asked every second whether it still has its settings, one that does not answer is tried again every second.
 - An erase waits for a pause of the radio of 90 ms, but at the latest goes ahead after the station's own turn. A frame whose time is not known after a long erase is dropped.
@@ -188,6 +188,11 @@ Commands (Linux; run in the repository root):
 - Each screen is drawn whole before the next one begins. `READING` stands on the screen whenever files or the free space are read, also at power-up and when the main menu opens again; the light of a station stays dark until its files are read.
 - An assertion of littlefs restarts the device; files survive it (tried in the emulator). The build for the board fails when assertions or the restart are switched off (`watchdog.cpp`).
 - `fwhost transmitter --read` gives the played radio no turn between reads: not for judging what is sent.
+
+## The radio's faults and the two constants (stage 5)
+- `Radio::has_failed()`: 2 failed set-ups in a row, or 3 frames in a row whose end was not told; any frame whose end is told clears the second count. `listen()` reads the device errors after SetRx: a dead clock is a failed set-up. After a failed `begin` the same look tells "no clock" from "no answer", because a dead chip answers 0.
+- `CLOCK_SUPPLY` and `SCREEN_ROTATION` in `common/pins.h`; `static_assert`s allow only 1.8 or 3.0 and 0 to 3. Tests take them from `conftest.py`.
+- The played chip says "command failed" until any next command, reads included, the harder case for the driver.
 
 ## Tasks and the flash (shape for stage 4, kept to from stage 1 on)
 - One storage task does everything with the flash (`Store`, `DiskSession`, serial protocol have no locks). The radio has its own task of higher priority, with an interrupt in internal memory that notes the time, and a queue of frames to the logic. Between two flash operations the radio task gets its turn.

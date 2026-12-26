@@ -9,7 +9,7 @@ Stage: 5 / 5
 Iteration: 1 / 12
 No progress: 0 / 2
 Passing: all of E0; all of E1; all of E2; all of E3; all of E4
-Running: builder, iteration 1 of stage 5
+Running: none (waiting for GitHub Actions)
 Lock: cse_01YBX8EeGLkXehdB18gRbnXh, since 2026-12-26 18:15
 Waiting for: none
 
@@ -22,7 +22,7 @@ Iteration 1: a radio that never sends (E5.K6), and the two constants in pins.h (
 - The reference program of the check review (scratchpad check7, c7 and check8) is never shown to builders nor copied into the project.
 
 ## Tasks
-- [ ] a radio that starts but never sends, or whose clock stands still: the new faults of the played chip, station and receiver tell them (E5.K6); `CLOCK_SUPPLY` and `SCREEN_ROTATION` in common/pins.h, which the devices and all tests follow (their part of E5.K9)
+- [x] a radio that starts but never sends, or whose clock stands still: the new faults of the played chip, station and receiver tell them (E5.K6); `CLOCK_SUPPLY` and `SCREEN_ROTATION` in common/pins.h, which the devices and all tests follow (their part of E5.K9)
 - [ ] what the trials share (log, words, reason of the start), taken from usb_disk_trial.cpp, and the radio trial (E5.K1, K2)
 - [ ] the screen trial and the buttons trial (E5.K3, K4, the rest of K9), the three environments, six images, all in the emulator (E5.K5)
 - [ ] firmware/README.md for everything (E5.K7), the three approved texts (E5.K8)
