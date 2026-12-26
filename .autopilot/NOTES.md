@@ -80,3 +80,8 @@
 - stage 4, review 4 | erases and long writes give the core away, so the display survives them; a full flash (6 MB of files) takes about 25,000 reads at power-up, plugging in and ejecting: 6 to 7 s in the emulator, 2 to 4 s guessed on the board
 - stage 4, iteration 5 | reads give the watchdog a sign (no test), so an endless loop of reads would not be caught by it
 - stage 4, iteration 5 | in a scratch run the output of the core once mixed into a line of `write_line`; not seen in the runs of the devices, but such a `sent` or `person` line would fail the job
+- stage 4, review 5 | receiver_flash.cpp:11-23: `held_up_since_` is only updated at a flash operation, so the files task can wait up to 100 ms although nothing held the display up (from reading)
+- stage 4, review 5 | tests/host/chips_player.cpp:36: with `--read MS` the played radio gets no turn between two reads, so frames are lost that the board would not lose: give it its turn, or say that `--read` is not for judging recordings
+- stage 4, review 5 | tests/emulator.py:187-190: the timer is cancelled before the last `read()`; a QEMU that ignores SIGTERM would hold the job
+- stage 4, review 5 | lines above 120 characters: common/board/tasks.h:10, tests/host/chips_player.cpp:27
+- stage 4, review 5 | common/battery.cpp:18: the host build on GitHub warns that `sorted` may be uninitialized (false alarm, the only warning)

@@ -8,13 +8,13 @@ Phase: stage loop
 Stage: 4 / 5, contract 9 approved by the user on 2026-12-26
 Iteration: 5 / 12
 No progress: 0 / 2
-Passing: all of E0; all of E1; all of E2; all of E3; E4.K1 to K6
-Running: reviewer, iteration 5
+Passing: all of E0; all of E1; all of E2; all of E3; all of E4
+Running: none
 Lock: cse_01YBX8EeGLkXehdB18gRbnXh, since 2026-12-25 23:51
 Waiting for: none
 
 ## Now
-Iterations 1 to 4 are done; E4.K1 to K6 pass. Iteration 5: the blocking finding of review 4 (the screen while files are read), then scan, walk and station in the emulator (E4.K7). Both are built (WIP commit), the run on GitHub and the review are still to come.
+Iterations 1 to 5 are done, all criteria of stage 4 pass. Iteration 6: small repairs and cleanup in one go; then closing the stage (old-data/stage-4 with a flash of a station, full check, stage review).
 - At the end of the stage show the user the pictures of all screens made by the finished code.
 - The look for the builder of the pictures: scratchpad sketch/receiver-screens-draft-3.png.
 - The user has no devices yet: trials on a board are postponed, not a condition for going on (NOTES.md).
@@ -30,9 +30,9 @@ Iterations 1 to 4 are done; E4.K1 to K6 pass. Iteration 5: the blocking finding 
 - [x] faults and side paths of the receiver: `RADIO FAILED`, a chip that restarts, smoothing of the battery, files by the serial port; old flashes in both devices (E4.K4, K5)
 - [x] BLOCKING: a voltage dip while a station powers up is sent as its battery for 5.5 s (station_device.cpp:28 passes `battery_.millivolts()` on although it is not steady); the receiver then shows a false `BATTERY WEAK, station N`, and the only warning for that station is used up
 - [x] the programs for the board: environments `transmitter` and `receiver` with tasks, watchdog and pinned libraries, the three images from GitHub Actions, a second try of the download, start in the emulator (E4.K6)
-- [ ] BLOCKING: on the board the receiver shows an old screen while the flash is only read (6 s in the emulator with 6 MB of files, when the cable is plugged in and after an eject); `READING` and `SAVING` never appear. The display task has the lower priority on the core of the files task (receiver_program.cpp:109, board/tasks.h:11, receiver_flash.cpp:12); with the display on the other core they come after 39 and 25 ms
-- [ ] scan, walk and station in the emulator with real tasks and flash (E4.K7)
-- [ ] small repairs: what is left of the minor findings of the reviews 1 to 4; the notice of an earlier copy goes too early (receiver and station); `WalkNames` and `read_walk_files` only for the test host; littlefs assertions after a failed operation; reading times at power-up
+- [x] BLOCKING: on the board the receiver shows an old screen while the flash is only read (6 s in the emulator with 6 MB of files, when the cable is plugged in and after an eject); `READING` and `SAVING` never appear. The display task has the lower priority on the core of the files task (receiver_program.cpp:109, board/tasks.h:11, receiver_flash.cpp:12); with the display on the other core they come after 39 and 25 ms
+- [x] scan, walk and station in the emulator with real tasks and flash (E4.K7)
+- [ ] small repairs: what is left of the minor findings of the reviews 1 to 5; the notice of an earlier copy goes too early (receiver and station); `WalkNames` and `read_walk_files` only for the test host; littlefs assertions after a failed operation; reading times at power-up
 - [ ] cleanup
 
 ## What failed
