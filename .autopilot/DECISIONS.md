@@ -148,6 +148,14 @@ Commands (Linux; run in the repository root):
 - The screen gets only what has changed.
 - The program restarts itself when it hangs or meets a fault (watchdog); everything recorded is safe by then.
 
+**The drivers (from stage 4, iteration 1):**
+- `Radio` (`radio.*`: `use`, `stop`, `take`, `does_not_answer`) is shared by station and receiver and stands on the thin layer `hardware.h`; `StationRadio` sends, `StationDevice` is the whole station. The RadioLib objects are made anew at each setting up, because `begin` on the same object leaves out the image calibration.
+- The chip waits with its oscillator running (otherwise about 5 ms before each frame). Current limit 140 mA; RadioLib would leave 60 mA, too little for 22 dBm.
+- A listening chip is asked every second whether it still has its settings, one that does not answer is tried again every second.
+- An erase waits for a pause of the radio of 90 ms, but at the latest goes ahead after the station's own turn. A frame whose time is not known after a long erase is dropped.
+- After a failed copy the light stays fast until a used disk is saved or files come by the serial port.
+- On the board one lock around `StationRadio` for the tasks of radio and files; `PatientFlash` sits between partition and littlefs.
+
 ## Tasks and the flash (shape for stage 4, kept to from stage 1 on)
 - One storage task does everything with the flash (`Store`, `DiskSession`, serial protocol have no locks). The radio has its own task of higher priority, with an interrupt in internal memory that notes the time, and a queue of frames to the logic. Between two flash operations the radio task gets its turn.
 - The logic of stations and scan never waits and never reads a clock: it gets events with their time and is asked when it wants to be called next.

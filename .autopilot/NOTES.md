@@ -59,3 +59,7 @@
 - contract 9, check review 1 | for the builder of the real devices: `Adafruit_ST7789::init` waits 400 ms for its reset alone, the first picture is due within 1 s after power-up; RadioLib leaves the image calibration out when `begin` is called again on the same object
 - contract 9, check review 1 | in QEMU 9.2.2 every image with the ADC driver hangs before `setup` in the self-calibration (`read_cal_channel`, adc_hal_common.c:128); tried and working: `-Wl,--wrap=adc_hal_self_calibration -Wl,--wrap=adc_oneshot_hal_convert`
 - contract 9, check review 1 | the way the picture is turned on the real screen: ask the user in stage 5
+- stage 4, iteration 1 | untried without a board: the real send delay, how late the interrupt for the end of a frame comes, 1.8 V at DIO3, real erase times, whether preparing a frame of 255 bytes fits (played: 0.42 of about 1.5 ms), that the chip stores frames one behind the other
+- stage 4, iteration 1 | a chip that restarts within the few ms after a reset is set up without another reset: harmless, but the check would call its settings unknown (6 of 240 random restarts)
+- stage 4, iteration 1 | no test of the project notices that the second reset of a chip that was dead is left out; E4.K2 does
+- stage 4, iteration 1 | for the receiver: `PlayedBoard` reads all events at the start, the live `look` needs them one by one
