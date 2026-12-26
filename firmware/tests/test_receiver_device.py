@@ -116,6 +116,9 @@ def test_the_display_is_set_up(play):
     (reset, *_), (free, *_) = [line for line in log if line[1:3] == ("pin", "6")]
     first = next(t for t, word, *_ in log if word == "command")
     assert free - reset >= 10 and first - free >= 5000
+    bus = next(n for n, line in enumerate(log) if line[1:3] == ("bus", "screen"))
+    risen = next(n for n, line in enumerate(log) if line[1:4] == ("pin", "6", "1"))
+    assert bus < risen, "without CS every edge of the clock counts"
     panel = Panel(log)
     panel.go_on_to(S)
     assert {0x11, 0x21, 0x29} <= panel.settings.keys() and panel.settings[0x3A] == b"\x55"

@@ -19,11 +19,15 @@ Panel::Panel(Hardware& hardware, SPIClass& bus)
     : Adafruit_ST7789(&bus, NO_PIN, pins::SCREEN_DC, NO_PIN), hardware_(hardware), bus_(bus) {}
 
 void Panel::start() {
+    // The bus rests at its level before the reset ends: the display has no CS, so it would count any edge of the clock.
+    bus_.begin(pins::SCREEN_SCL, NO_PIN, pins::SCREEN_SDA, NO_PIN);
+    bus_.beginTransaction(SPISettings(BUS_HERTZ, MSBFIRST, SPI_MODE3));
+    bus_.endTransaction();
+
     hardware_.make_output(pins::SCREEN_RESET, false);
     hardware_.wait_until(hardware_.now() + RESET_US);
     hardware_.write(pins::SCREEN_RESET, true);
     hardware_.wait_until(hardware_.now() + AFTER_RESET_US);
-    bus_.begin(pins::SCREEN_SCL, NO_PIN, pins::SCREEN_SDA, NO_PIN);
     init(SCREEN_WIDTH, SCREEN_HEIGHT, SPI_MODE3);
     setRotation(SCREEN_ROTATION);
     setSPISpeed(BUS_HERTZ);  // `init` has set its own

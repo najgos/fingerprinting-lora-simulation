@@ -212,7 +212,7 @@ Type `ping` in the terminal. Your board asks the other one 10 questions, and one
 
 | The text says | Meaning | What to do |
 |---|---|---|
-| `ping 1: here -48 dBm, 9.5 dB, there -50 dBm, 9.2 dB` | It was answered. `here`: how strongly your board heard the answer. `there`: how strongly the other one heard the question. The closer to 0, the stronger: -60 dBm is strong, -110 weak. The second number is the distance to the noise, more is better | Both should be strong in one room, and differ by a few dB only. By calculation it is about -20 dBm at 3 m, in a real room less. If they are weaker than about -80, look at both antennas |
+| `ping 1: here -48 dBm, 9.5 dB, there -50 dBm, 9.2 dB` | It was answered. `here`: how strongly your board heard the answer. `there`: how strongly the other one heard the question. The closer to 0, the stronger: -60 dBm is strong, -110 weak. The second number is the distance to the noise, more is better | Both should be strong in one room, and differ by a few dB only. By calculation it is about -20 dBm at 3 m, in a real room less. If they are weaker than about -80, look at both antennas. If it stays so with good antennas and with other boards too, tell the numbers to whoever writes the code: the antenna switch of the radio board (GPIO38) may need another setting |
 | `ping 4: no answer` | the question or the answer was lost | In one room this should not happen. Is the other board on, is its light on, has it the same `sf`, is it not asking itself, is there no third board? Then look at the antennas |
 | `PING: 10 of 10 answered, a frame is told 120 us late` | the result, and how much too late the chip tells that a frame has arrived | Write both numbers down |
 
@@ -231,8 +231,8 @@ Connect: the screen to the XIAO that will be the receiver, with the cable pulled
 | In `edges`: a thin white line all around at the very edge; a red square at the upper left, green at the upper right, blue at the lower left, yellow at the lower right; an arrow and the word `up` that point up as you will hold the receiver. Then four plain colours, then an even grey without stripes | All is well |
 | The same, but turned | Type `rotation 1`, `rotation 2`, `rotation 3` or `rotation 0`, until the arrow points up. Write down this number, then [change](#change-a-setting) `SCREEN_ROTATION` to it |
 | Nothing, and the screen is dark | The backlight has no power: check supply and ground |
-| Nothing, but the screen is lit | Check the four wires `SCL`, `SDA`, `RES`, `DC`, above all whether two of them are swapped |
-| Flicker, stripes or wrong dots | Make the wires shorter and the contacts firm |
+| Nothing, but the screen is lit | Check the four wires `SCL`, `SDA`, `RES`, `DC`, above all whether two of them are swapped. If they are right, tell whoever writes the code: the data may come too fast for this screen (40 MHz) |
+| Flicker, stripes or wrong dots | Make the wires shorter and the contacts firm. If that does not help, tell whoever writes the code, as in the line above |
 | The white line is missing on a side, the picture is a mirror image, or the colours are others than the text says | Your screen is of another kind. Take a photo of `edges` and of `red`: the code has to be changed |
 
 After about 7 minutes `log` no longer shows the first lines, because it keeps only 100. When you have seen enough, unplug the board.
@@ -357,7 +357,7 @@ python C:\lora\serial_files.py --port COM6 delete plan.csv
 |---|---|---|
 | blinks 1 to 4 times, pause | all is well; this is the number of the station | |
 | on all the time | files on the disk are not saved yet | Wait, do not pull the cable |
-| blinks fast and evenly | `plan.csv` or `station.txt` is missing or wrong, or could not be saved, or the radio has failed | Copy both files again and **Eject**. Look for `station.txt.txt`. If that does not help, flash `radio-trial` |
+| blinks fast and evenly | `plan.csv` or `station.txt` is missing or wrong, or could not be saved, or the radio has failed | Copy both files again and **Eject**. Look for `station.txt.txt`. If that does not help, flash `radio-trial`. If no disk appears although the computer is on the cable, the memory for the files cannot be read: flash `usb-disk` and type `state`; if it says `THE FILES IN THE FLASH CANNOT BE READ`, the word `format` helps, and it deletes all files |
 | dark | right after the start: it reads its files, which takes seconds when there are many. Longer: no power, or the radio board has no contact | Check switch, battery and radio board |
 
 - Until it has heard the others, a station listens first: it begins to send after a few seconds, with the default radio settings after about 12 at the latest.
