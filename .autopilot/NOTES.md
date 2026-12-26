@@ -49,7 +49,6 @@
 - stage 3, review 4 | names with a long part behind the second difference are still only numbered; accepted
 - contract of stage 4 | found in the maker's own firmware for this kit (github.com/Seeed-Studio/one_channel_hub, branch xiao-esp32s3-sx1262-bt-config, 311b9645, components/smtc_ral/bsp/sx126x/seeed_xiao_esp32s3_devkit_sx1262.c, lorahub_hal.c): the same pins as in GOAL.md, GPIO38 set high once and left so, DIO2 switches the antenna for sending (this agrees with Meshtastic), TCXO at DIO3 with 3.0 V and 4.7 ms to start (Meshtastic: 1.8 V). The maker's page says only that there is a TCXO fed by DIO3. So the antenna question is answered; the voltage is one constant, and the radio trial of stage 5 can try both
 - contract of stage 4 | RadioLib 8.0.0 (72be77dafe64ed10d8ade01b59744f684accf21c, 2026-11-07, MIT) drops the old `begin(...)` with many arguments, which 7.8.1 (2325a38a89dd0f0e402c19f67fe910111da1e246) marks as deprecated; `begin(ConfigLoRa_t)` exists in both
-- stage 3, stage review | usb_disk_by_hand.cpp:58, :115: the notice "an earlier copy was not saved" goes with ANY write to the new disk, also one Windows makes by itself (`System Volume Information`); then only `SAVED` is seen. Clear it only when a take-over really changed a file, or after an eject
 - stage 3, stage review | `WalkNames` and `read_walk_files` (walk_files.h:11, :31) are used only by tests/host/walk_player.cpp; `Receiver` does the same itself: move them to the test host or let `Receiver` use them
 - contract of stage 4, stage review | `Receiver` never says which radio settings to use, nor when to listen (hardest): e.g. `listen(RadioSettings)` and `stop()`; settings come from the plan, and in a walk with a map from `MapHeader`, checked before use
 - contract of stage 4, stage review | the serial fallback cannot be joined to `Receiver`: `SerialFiles` needs the `DiskSession` that is private in `UsbDiskByHand`; no screen for a take-over begun by the serial port; the main menu would keep its old free space
@@ -63,16 +62,13 @@
 - stage 4, iteration 1 | a chip that restarts within the few ms after a reset is set up without another reset: harmless, but the check would call its settings unknown (6 of 240 random restarts)
 - stage 4, iteration 1 | no test of the project notices that the second reset of a chip that was dead is left out; E4.K2 does
 - stage 4, iteration 1 | for the receiver: `PlayedBoard` reads all events at the start, the live `look` needs them one by one
-- stage 4, review 1 | firmware/tests/test_transmitter.py:178 `test_only_whole_frames_count` cannot fail: the damaged frames are behind, not ahead; `000003` instead of `000001`
-- stage 4, review 1 | station_device.cpp `saved`: no test notices the condition `if (is_used_)`; missing: interrupted copy, reconnect, sleep with an untouched disk (the light must stay fast)
-- stage 4, review 1 | station_device.cpp: after an interrupted copy any write to the new disk ends the fast light, also one Windows makes by itself; to be repaired together with the same notice of the receiver (usb_disk_by_hand.cpp)
 - stage 4, review 1 | layout.cpp `place_next`: the number of the next checkpoint can stand nearer to another checkpoint than to its own (zigzag routes); refuse such places
 - stage 4, iteration 2 | recordings can differ from those without `--chips` when a press falls into the few ms before the new screen is whole (it counts for the old one), and when the calculation is much slower than the updates (1500 ms at 207 or 412 ms): 18 of 1400 random sessions
 - stage 4, iteration 2 | untried without a board: 40 MHz on the display, the short reset, processor time for painting, button interrupts
-- stage 4, review 2 | receiver_device.cpp `time_ += flash_.busy() - busy;`: no test notices when it is missing; needed: a slow erase right at a start
 - stage 4, review 2 | screen_painter.cpp `left_ = BANDS;`: no test notices `BANDS - band_`; compare the dots of the display when a screen comes in the middle of a drawing
-- stage 4, review 2 | no test fails without `if (stays)` (receiver.cpp `appeared`), without the case of a button held at power-up (receiver_device.cpp `begin`; its bounce when let go is no press), without `frames_.clear()` (receiver_radio.cpp)
-- stage 4, review 2 | for the tasks on the board, from reading: receiver_flash.cpp `sleep_until` in the middle of a flash operation can use up the wake-up of a button, then a queued change waits up to 0.5 s; `wake_at()` should know of it
-- stage 4, review 2 | chips_player.cpp:94: with the power off at time 0 the test host goes on with an unmounted littlefs (heap-use-after-free, test program only)
 - stage 4, review 2 | screen_painter.h `on_screen()` is only for the test host, but the device copies every screen for it
 - stage 4, review 2 | screen_painter.cpp `run`: a new screen starts the round of 30 bands anew; if screens came faster than a round, `appeared` would never come (played: 23 ms per round against 50 ms). Let a round end first, or measure on the board
+- stage 4, iteration 3 | untried without a board: that a chip in standby answers GetStatus every second, noise and dips of a real battery, the serial port under real tasks
+- stage 4, iteration 3 | receiver_flash.cpp: that `run` collects once more at its end (the wake-up of a button) has no test, because the test host calls `run` again anyway
+- stage 4, iteration 3 | while `RADIO FAILED` or `BATTERY WEAK` stands over the main menu the serial port refuses changes until `ok`, as the USB disk also waits: for the instructions of stage 5
+- stage 4, iteration 3 | PlatformIO takes its build tool `tool-scons` from its registry within a range of versions (said in README.md)

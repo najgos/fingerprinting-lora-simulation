@@ -9,12 +9,12 @@ Stage: 4 / 5, contract 9 approved by the user on 2026-12-26
 Iteration: 3 / 12
 No progress: 0 / 2
 Passing: all of E0 but K7; all of E1 but K8; all of E2; all of E3; E4.K1, K2, K3, K5
-Running: builder, iteration 3, first the build for the board, then E4.K4
+Running: reviewer, iteration 3
 Lock: cse_01YBX8EeGLkXehdB18gRbnXh, since 2026-12-25 23:51
 Waiting for: none
 
 ## Now
-Iteration 1 is done (review OK). Iteration 2, the receiver at its pins, is done, `--stage 4` 20/25. Its review found one blocking fault in platformio.ini, the first part of iteration 3; then the faults and side paths of the receiver (E4.K4).
+Iteration 1 is done (review OK). Iteration 2, the receiver at its pins, is done, `--stage 4` 20/25. Its review found one blocking fault in platformio.ini. Iteration 3 is built (WIP commits): the board build works again (run 51931127809), faults and side paths of the receiver, `--stage 4` 20/22 with E4.K1 to K5 OK; it waits for its review.
 - At the end of the stage show the user the pictures of all screens made by the finished code.
 - The look for the builder of the pictures: scratchpad sketch/receiver-screens-draft-3.png.
 - The user has no devices yet: trials on a board are postponed, not a condition for going on (NOTES.md).

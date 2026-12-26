@@ -164,6 +164,12 @@ Commands (Linux; run in the repository root):
 - The painter keeps a copy of the display (115 kB, PSRAM) and sends only what differs.
 - Adafruit ST7735 and ST7789 Library 1.12.0 names seesaw and SD for other displays. Two empty libraries in `firmware/stubs/` stand in for them and are installed before `pio run`, so nothing is taken from the registry unpinned; a step of the workflow checks the source of every library. `SD` must never stand in `lib_ignore`: pioarduino then removes FatFs.
 
+**Faults (from stage 4, iteration 3):**
+- The chip is asked once a second also in the main menu. `RADIO FAILED` comes after 2 failed attempts in a row, about 2 s; a mere restart gives no message, and a failure that is over before it could be shown is dropped. The fast light of a station follows the same rule.
+- The battery is the middle one of 11 values, with at least 5 s between changes; the warning needs 5.5 s of values, so a dip at power-up does not use it up, and a weak battery is told about 6 s after power-up.
+- The serial port changes files only in the main menu. An upload under way when a scan opens is given up. Refusal: "the device is not in its main menu, or it is measuring: go back to the menu first".
+- A write to the disk that brings no file does not end the notice of a lost copy, in station and receiver.
+
 ## Tasks and the flash (shape for stage 4, kept to from stage 1 on)
 - One storage task does everything with the flash (`Store`, `DiskSession`, serial protocol have no locks). The radio has its own task of higher priority, with an interrupt in internal memory that notes the time, and a queue of frames to the logic. Between two flash operations the radio task gets its turn.
 - The logic of stations and scan never waits and never reads a clock: it gets events with their time and is asked when it wants to be called next.
