@@ -38,7 +38,6 @@
 - stage 2, review 4 | recording.cpp:26: on a flash of up to 1 MB with about 36 or fewer blocks free littlefs may take 2 blocks that `fits` does not hold back; seen once with wear made 64 times more frequent, nothing lost; the board has 7 MB
 - stage 2, stage review | PSRAM: image 7,274,496, largest map 820,000, screen 115,200 of 8,388,608 bytes, about 179 kB are left: reserve once at power-up. If the map shares the memory of the image, `finish_measurement` only after `needs_map()` is false
 - stage 2, stage review | for stage 4: `WalkFiles` drops the plan's radio settings, which a walk without a map needs
-- stage 2, stage review | for the old data of stage 3: a corrected map in use as `map.bin`
 - stage 3, review 2 | the check E3.K5 does not try a disk that comes back while the message of the earlier one still waits
 - stage 3, iteration 2 | the same hiccup of GitHub as in stage 1 (runs Firmware of 7ed433ea6 and 96866bcf9, 3 of 56 in all: "Artifact not found for name: firmware-images" 0.3 s after the upload); the next run with the same code passed. For the contract of stage 4: allow a second try of the download in the workflow and in E0.K7
 - stage 3, iteration 3 | for the user: 60 screens drawn by firmware/tests/draw_screens.py; show them at the end of the stage
@@ -66,5 +65,5 @@
 - stage 4, iteration 4 | the four apt packages of the emulator in the workflow have no fixed version
 - stage 4, review 4 | erases and long writes give the core away, so the display survives them; a full flash (6 MB of files) takes about 25,000 reads at power-up, plugging in and ejecting: 6 to 7 s in the emulator, 2 to 4 s guessed on the board
 - stage 4, iteration 5 | reads give the watchdog a sign (no test), so an endless loop of reads would not be caught by it
-- stage 4, review 6 | station_device.cpp:20-23: with the cable already in at power-up a station blinks fast until its plan is read (seen for 1.5 s with a plan of 541 kB); skip `show_state()` while `!has_begun_`, and test it with a cable
-- stage 4, review 6 | board/watchdog.cpp:7: the guard does not notice `LFS_NO_ASSERT`
+- stage 4, closing | with the cable in at power-up a station makes the disk before it reads its files, so with a full flash it starts sending later; unplug it before use (instructions of stage 5)
+- stage 4, closing | no set of old data holds a walk of the present version cut by a power failure (stage-2 has an older one)
