@@ -3,7 +3,8 @@
 
 #include <cstdint>
 
-constexpr uint32_t HANGS_AFTER_MS = 30'000;  // the longest piece of work without a sign: reading a full flash
+// Each operation of the flash gives a sign too, so work on many files may take longer than this.
+constexpr uint32_t HANGS_AFTER_MS = 30'000;
 
 void begin_watchdog();  // first of all in `setup`
 void watch_this_task();

@@ -20,6 +20,7 @@ const std::map<std::string, int> BUTTON_PINS = {{"up", 2}, {"middle", 3}, {"down
 constexpr int64_t READ_US = 1;       // of a pin
 constexpr int64_t MEASURE_US = 50;   // of a voltage
 constexpr int64_t TRANSFER_US = 4;   // around the bytes of a transfer
+constexpr int64_t AWAKE_US = 2000;   // at the end of a sleep
 
 const std::string POWER_OFF = "power off";  // nothing that can be read has this name
 
@@ -50,6 +51,7 @@ std::string PlayedBoard::read_options(const std::vector<std::string>& options, s
         const bool good = (name == "--chips" && log_.is_open()) || (name == "--ppm" && read_ppm(value, ppm)) ||
                           (name == "--erase" && read_milliseconds(value, erase_us_)) ||
                           (name == "--program" && read_milliseconds(value, program_us_)) ||
+                          (name == "--read" && read_milliseconds(value, read_us_)) ||
                           (name == "--send-delay" && read_number(value, send_delay) && send_delay <= 1000) ||
                           (name == "--seed" && read_number(value, seed));
         if (!good) return "wrong option " + name + " " + value;
@@ -199,14 +201,21 @@ void PlayedBoard::wait_until(int64_t time) {
     go_on_to(clock_.time_of(time));
 }
 
+// The board lets others work only for whole ticks of its clock, and waits awake for the rest: after a short sleep they
+// have done nothing.
 void PlayedBoard::sleep_until(int64_t time) {
-    while (others_ && !is_woken_ && now() < time && others_()) {}
+    while (others_ && !is_woken_ && time - now() > AWAKE_US && others_()) {}
     if (time > now()) go_on_to(time == NEVER ? NEVER : clock_.time_of(time), true);
     is_woken_ = false;
 }
 
-// Nothing of the program runs meanwhile, only interrupts that need no flash: that of DIO1.
+// Nothing of the program runs while the flash is written, only interrupts that need no flash: that of DIO1. A read
+// stops nothing, but the task that reads has the processor for itself, for all less important ones.
 void PlayedBoard::before(FlashOperation operation) {
+    if (operation == FlashOperation::read) {
+        if (read_us_ > 0) go_on_to(now_ + read_us_);
+        return;
+    }
     log_.flush();  // the power may fail in this operation
     stands_still_ = true;
     go_on_to(now_ + (operation == FlashOperation::erase ? erase_us_ : program_us_));

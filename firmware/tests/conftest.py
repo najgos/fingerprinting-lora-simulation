@@ -1,5 +1,6 @@
 """The host program for the tests, built once, and the disk it makes. mtools play the computer."""
 import base64
+import csv
 import pathlib
 import re
 import subprocess
@@ -57,6 +58,14 @@ class Host:
 def fill(host, content):
     for name, data in content.items():
         host.ok("put", name, data=data)
+
+
+def partition(name):
+    """Its offset and its size in partitions.csv."""
+    with open(TESTS.parent / "partitions.csv", encoding="utf-8") as table:
+        rows = csv.reader(line for line in table if not line.startswith("#"))
+        found, = ((int(row[3], 0), int(row[4], 0)) for row in rows if row[0] == name)
+    return found
 
 
 def tool(*args):

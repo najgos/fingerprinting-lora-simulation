@@ -8,7 +8,7 @@
 
 #include "flash.h"
 
-enum class FlashOperation { program, erase };
+enum class FlashOperation { read, program, erase };
 
 // Lets time pass while the flash is busy.
 class FlashTimer {

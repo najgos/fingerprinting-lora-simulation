@@ -1,5 +1,5 @@
 # Tests the code of the firmware on the computer, compiles the images for the board and leaves them to download:
-# firmware/README.md tells how to flash them.
+# firmware/README.md tells how to flash them. A second job lets station and receiver work in an emulator of the chip.
 name: Firmware
 
 on:
@@ -91,4 +91,34 @@ jobs:
           sudo apt-get update
           sudo env DEBIAN_FRONTEND=noninteractive apt-get install -y libslirp0 libpixman-1-0 libgcrypt20 libsdl2-2.0-0
       - name: Start each image in the emulator
-        run: .venv/bin/python firmware/tests/emulator.py --images images --builds firmware/.pio/build
+        run: PYTHONPATH=. .venv/bin/python firmware/tests/emulator.py --images images --builds firmware/.pio/build
+
+  # Nothing of this job is for a board. It runs beside the other one, to save time.
+  devices:
+    runs-on: ubuntu-latest
+    env:
+      PLATFORMIO_SETTING_ENABLE_TELEMETRY: "no"
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
+        id: python
+        with:
+          python-version: "3.13"
+      - name: Install what the tests need
+        run: sh firmware/tests/setup.sh
+      - name: Keep the compiler and the Arduino core between runs
+        uses: actions/cache@v6
+        with:
+          path: ~/.platformio
+          key: platformio-6.2.0-${{ steps.python.outputs.python-version }}-${{ hashFiles('firmware/platformio.ini') }}
+      - name: Compile station and receiver with played radio, buttons and battery
+        run: |
+          python -m pip install platformio==6.2.0
+          python -m platformio pkg install -d firmware --no-save -l file://stubs/SD -l file://stubs/seesaw
+          python -m platformio run -d firmware -e transmitter-emulator -e receiver-emulator
+      - name: Install the libraries of the emulator
+        run: |
+          sudo apt-get update
+          sudo env DEBIAN_FRONTEND=noninteractive apt-get install -y libslirp0 libpixman-1-0 libgcrypt20 libsdl2-2.0-0
+      - name: Let them work in the emulator
+        run: PYTHONPATH=. .venv/bin/python firmware/tests/emulator.py --devices --builds firmware/.pio/build

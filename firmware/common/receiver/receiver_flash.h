@@ -1,5 +1,6 @@
-// The flash of the receiver. Its operations stop the whole chip, one after the other. When they have held up the
-// display for a while it may finish its screen in between: so the person sees `SAVING` when that takes long.
+// The flash of the receiver. Writing stops the whole chip, and reading keeps the task of the files at work, which comes
+// before that of the display. When one operation after the other has held up the display for a while, it may finish its
+// screen in between: so the person sees `READING` or `SAVING` when that takes long.
 #pragma once
 
 #include "flash.h"
@@ -13,13 +14,14 @@ public:
     int64_t busy() const { return busy_; }  // for how long it has stopped the chip so far, in us
 
     uint32_t size() const override { return flash_.size(); }
-    bool read(uint32_t address, void* data, uint32_t size) override { return flash_.read(address, data, size); }
+    bool read(uint32_t address, void* data, uint32_t size) override;
     bool program(uint32_t address, const void* data, uint32_t size) override;
     bool erase(uint32_t address) override;
 
 private:
+    void let_display_finish();
     template <typename Operation>
-    bool operate(const Operation& operation);
+    bool stop_chip(const Operation& operation);
 
     Flash& flash_;
     const ScreenPainter& painter_;

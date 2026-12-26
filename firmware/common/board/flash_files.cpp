@@ -15,6 +15,7 @@ bool Partition::check(esp_err_t error) {
 }
 
 bool Partition::read(uint32_t address, void* data, uint32_t size) {
+    still_alive();
     return is_usable() && check(esp_partition_read(partition_, address, data, size));
 }
 

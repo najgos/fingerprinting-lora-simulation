@@ -82,6 +82,7 @@ bool ReceiverPlayer::read_event(const std::string& line, Event& event) const {
 // The chip stands still during the operation. The radio notes the time of a frame that ends meanwhile, but keeps only
 // the last one.
 void ReceiverPlayer::before(FlashOperation operation) {
+    if (operation == FlashOperation::read) return;  // it costs no time here
     const int64_t end = now_ + (operation == FlashOperation::erase ? erase_us_ : program_us_);
     std::optional<size_t> kept;
     for (fetched_ = std::max(fetched_, next_);; fetched_++) {

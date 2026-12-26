@@ -266,9 +266,9 @@ int main(int count, char** values) {
                       " | walk FLASH [--map NAME] [--plan NAME] [--route NAME] [--seed N] [--ppm P] [--erase MS]"
                       " [--program MS] [--calculate MS]"
                       " | receiver FLASH [--seed N] [--ppm P] [--erase MS] [--program MS] [--calculate MS]"
-                      " [--shots DIR] [--chips LOG]"
+                      " [--shots DIR] [--chips LOG [--read MS]]"
                       " | transmitter FLASH [--seed N] [--ppm P] [--erase MS] [--program MS] [--send-delay US]"
-                      " --chips LOG"
+                      " [--read MS] --chips LOG"
                       " | stations PLAN [--seed N] [--ppm A,B,C,D] [--battery MV]"
                       " | position MAPFILE [--seed N] [--numbers FILE] [--particles FILE] [--dump FILE]");
     }

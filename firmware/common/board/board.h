@@ -8,7 +8,7 @@
 #include "hardware.h"
 
 // Its interrupts lie in the internal memory, so they come also while the flash is erased. There is one object, and it
-// stays for ever.
+// stays for ever. For the emulator tests/chip/chip_board.h plays what lies behind some of the pins.
 class Board : public Hardware {
 public:
     void begin();  // in `setup`, before everything else here
@@ -25,7 +25,7 @@ public:
 
     void watch(int pin) override;
     bool take_rise(int64_t& time) override;
-    void set_radio_task(TaskHandle_t task);  // to be woken by such a rise
+    virtual void set_radio_task(TaskHandle_t task);  // to be woken by such a rise
 
     void watch_changes(int pin) override;  // wakes the task that calls this
     bool take_change(PinChange& change) override;

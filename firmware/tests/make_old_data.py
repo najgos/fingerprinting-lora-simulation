@@ -18,7 +18,6 @@ copied. The last copy was cut off by the battery. What happened, and what the re
 are made up here.
 """
 import argparse
-import csv
 import hashlib
 import lzma
 import pathlib
@@ -26,7 +25,7 @@ import sys
 import tempfile
 
 from build_host import build
-from conftest import TESTS, Host
+from conftest import TESTS, Host, partition
 from test_receiver import S, tap
 from test_scan import at, frame, frames
 
@@ -57,14 +56,6 @@ LATE_MS = 300  # so much later than the virtual person the one with the buttons 
 
 def text(lines):
     return "".join(line + "\n" for line in lines).encode()
-
-
-def partition(name):
-    """Its offset and its size in partitions.csv."""
-    with open(TESTS.parent / "partitions.csv", encoding="utf-8") as table:
-        rows = csv.reader(line for line in table if not line.startswith("#"))
-        found, = ((int(row[3], 0), int(row[4], 0)) for row in rows if row[0] == name)
-    return found
 
 
 def by_the_program(folder):

@@ -17,9 +17,10 @@ def settings():
 def test_every_library_has_a_fixed_version():
     """PlatformIO takes a library that another one names from its registry, unless one of that name is there already."""
     workflow = (FIRMWARE.parent / ".github/workflows/firmware.yml").read_text()
-    there = set()
-    for stub in re.findall(r" -l file://(stubs/\w+)", workflow[:workflow.index("platformio run")]):
-        there.add(json.loads((FIRMWARE / stub / "library.json").read_text())["name"])
+    before = [re.findall(r" -l file://(stubs/\w+)", job[:job.index("platformio run")])
+              for job in workflow.split("  devices:\n")]
+    assert len(before) == 2 and before[0] == before[1]
+    there = {json.loads((FIRMWARE / stub / "library.json").read_text())["name"] for stub in before[0]}
     pinned = settings()["env"]["lib_deps"].split()
     assert len(pinned) == 4
     for library in pinned:
@@ -43,8 +44,11 @@ def test_each_program_has_an_image_of_its_own():
     ini = settings()
     workflow = (FIRMWARE.parent / ".github/workflows/firmware.yml").read_text()
     names = ini["platformio"]["default_envs"].split(", ")
-    assert names == ["transmitter", "receiver", "usb-disk"] == [s[4:] for s in ini.sections() if s.startswith("env:")]
+    everything = [section[4:] for section in ini.sections() if section.startswith("env:")]
+    assert names == ["transmitter", "receiver", "usb-disk"]
+    assert everything == [*names, "transmitter-emulator", "receiver-emulator"]
     assert f"for name in {' '.join(names)}; do" in workflow
+    assert workflow.count("images/") == 2  # what this loop copies, and what is uploaded
     for name in names:
         everything, common, own = ini[f"env:{name}"]["build_src_filter"].split()
         assert (everything, common) == ("-<*>", "+<common/>")

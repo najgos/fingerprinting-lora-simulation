@@ -7,7 +7,9 @@
 #include <functional>
 
 // The higher one goes first. Nothing holds up the radio but the flash, which stops the whole chip.
-constexpr UBaseType_t RADIO_PRIORITY = configMAX_PRIORITIES - 1;  // that of the USB too: it never runs before the radio
+// The task `usbd` of the core has the same priority as the radio and may run on either core: the radio waits for it up to
+// 1 ms.
+constexpr UBaseType_t RADIO_PRIORITY = configMAX_PRIORITIES - 1;
 constexpr UBaseType_t FILES_PRIORITY = 5, DISPLAY_PRIORITY = 3, CALCULATION_PRIORITY = 2;
 
 // The radio and the long calculations have one core, everything else the other one.
@@ -26,3 +28,7 @@ TaskHandle_t start_task(const char* name, uint32_t stack_bytes, UBaseType_t prio
 // that it has never used. firmware/tests/emulator.py reads that. UART0 is free on the pins of a station; in the
 // receiver the display has its pin, so nobody sees it there.
 void tell_alive();
+
+// Writes this as a line of its own to UART0, at most 124 characters, from any task. It never waits: when there is no
+// room yet for the whole line nothing is written, and the result is false.
+bool write_line(const char* text);

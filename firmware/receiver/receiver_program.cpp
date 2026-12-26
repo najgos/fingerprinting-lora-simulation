@@ -103,9 +103,9 @@ ReceiverMemory reserve_memory() {
 
 }  // namespace
 
-void start_receiver(Board& board) {
+void start_receiver(Board& board, ScreenPainter::Watcher watcher) {
     port.begin();
-    painter.emplace(board, screen_bus);
+    painter.emplace(board, screen_bus, std::move(watcher));
     start_task("display", 8192, DISPLAY_PRIORITY, FILES_CORE, [&board] { run_display(board); });
     flash.emplace(partition, *painter, board);
     files.emplace(partition, *flash);

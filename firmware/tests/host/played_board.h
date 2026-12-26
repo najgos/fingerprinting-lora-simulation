@@ -92,7 +92,7 @@ private:
 
     SimulatedFlash& flash_;
     std::ofstream log_;
-    int64_t erase_us_ = 0, program_us_ = 0;
+    int64_t erase_us_ = 0, program_us_ = 0, read_us_ = 0;
     std::mt19937 random_{0};
 
     int64_t now_ = 0;  // in the time of the world

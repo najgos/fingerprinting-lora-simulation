@@ -8,8 +8,7 @@ import lzma
 import re
 
 import pytest
-from conftest import TESTS, Disk, Host
-from make_old_data import partition
+from conftest import TESTS, Disk, Host, partition
 from test_receiver import tap
 from test_receiver_walks import finish
 from test_scan import at, frames, texts

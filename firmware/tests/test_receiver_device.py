@@ -4,6 +4,7 @@ The stations are those of test_scan.py, or of test_transmitter.py for the shorte
 power-up. What the bytes to the radio chip and to the display mean stands in the data sheets of the SX1262 and ST7789.
 """
 import concurrent.futures
+import re
 import subprocess
 
 import numpy as np
@@ -408,6 +409,21 @@ def test_the_display_goes_on_while_files_are_written(play):
     shown, _ = play({"plan.csv": PLAN}, events, "--erase", 400)
     saving, saved = screens(shown)[-2:]
     assert "SAVING" in saving and "SAVED" in saved
+
+
+def test_the_display_goes_on_while_files_are_read(host, tmp_path):
+    """A flash full of files is read for seconds after a computer has come and after its eject. The display does not
+    show for long what was before."""
+    host.ok("format", str(1 << 20))
+    fill(host, {f"scan-{n:03d}.csv": SCAN + bytes(100_000) for n in range(1, 7)})
+    shown, _ = play_on(host, tmp_path, [(2 * S, "connect"), (20 * S, "eject"), (40 * S, "look")], "--read", 1)
+    seen = [(t, re.search("RECEIVER|READING|copy your files|SAVING|SAVED", screen)[0]) for t, word, screen in shown
+            if word == "screen"]
+    when, words = zip(*seen, strict=True)
+    assert words == ("RECEIVER", "READING", "copy your files", "SAVING", "SAVED")
+    _, reading, there, saving, saved = when
+    assert reading < 2 * S + 200_000 and saving < 20 * S + 200_000
+    assert there - reading > S and saved - saving > S  # it takes long, or this would say nothing
 
 
 def test_every_frame_is_recorded_while_the_flash_is_busy(play, host):

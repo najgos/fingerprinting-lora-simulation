@@ -27,6 +27,8 @@ bool SimulatedFlash::save() const {
 bool SimulatedFlash::read(uint32_t address, void* data, uint32_t size) {
     if (is_off_) return false;
     check(address, size);
+    if (timer_ != nullptr) timer_->before(FlashOperation::read);
+    if (is_off_) return false;
     std::memcpy(data, &bytes_[address], size);
     return true;
 }

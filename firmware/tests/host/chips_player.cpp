@@ -24,7 +24,7 @@ namespace {
 class ChipsPlayer : public Flash {
 public:
     ChipsPlayer(SimulatedFlash& flash, PlayedBoard& board)
-        : board_(board), painter_(board, bus_), flash_(flash, painter_, board),
+        : board_(board), painter_(board, bus_, [this](const Screen& screen) { show(screen); }), flash_(flash, painter_, board),
           calculation_(board.world_time(), board.clock()) {}
 
     // Takes out those that are not for the board. False when one of them is wrong.
@@ -45,7 +45,7 @@ private:
     bool with_radio(const Operation& operation);
 
     void tell_device();
-    bool paint();
+    void show(const Screen& screen);
     void answer(const DeviceEvent& question);
 
     PlayedBoard& board_;
@@ -60,7 +60,8 @@ private:
     std::vector<float> memory_;
     uint32_t disk_bytes_ = 0;
     std::optional<ReceiverDevice> device_;
-    std::string shown_ = text_form(Screen{});
+    Screen screen_;  // what the person sees, and its text form
+    std::string shown_ = text_form(screen_);
 };
 
 bool ChipsPlayer::read_options(std::vector<std::string>& options) {
@@ -77,7 +78,7 @@ bool ChipsPlayer::read_options(std::vector<std::string>& options) {
         }
     }
     options = std::move(others);
-    board_.meanwhile([this] { return paint(); });
+    board_.meanwhile([this] { return painter_.run(); });
     board_.expect_person([this](const DeviceEvent& question) { answer(question); });
     return true;
 }
@@ -107,7 +108,7 @@ int ChipsPlayer::play() {
         device_->run();
         board_.set_air(device_->radio());  // the stations around are those of the plan or map in use
         if (painter_.is_busy()) {
-            paint();
+            painter_.run();
         } else if (!board_.has_events()) {
             board_.sleep_until(std::min({device_->wake_at(), device_->radio_wake_at(), calculation_.wake_at()}));
         }
@@ -141,12 +142,11 @@ void ChipsPlayer::tell_device() {
     }
 }
 
-bool ChipsPlayer::paint() {
-    const bool has_more = painter_.run();
-    std::string text = text_form(painter_.on_screen());
+void ChipsPlayer::show(const Screen& screen) {
+    std::string text = text_form(screen);
     if (text != shown_) board_.say("screen " + text);
     shown_ = std::move(text);
-    return has_more;
+    screen_ = screen;
 }
 
 void ChipsPlayer::answer(const DeviceEvent& question) {
@@ -155,7 +155,7 @@ void ChipsPlayer::answer(const DeviceEvent& question) {
         return;
     }
     const std::string name = question.word.substr(question.word.find(' ') + 1);
-    if (shots_.empty() || !take_shot(painter_.on_screen(), shots_ + "/" + name)) {
+    if (shots_.empty() || !take_shot(screen_, shots_ + "/" + name)) {
         board_.stop("the picture cannot be written: " + question.word);
     }
 }

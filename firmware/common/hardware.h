@@ -35,8 +35,8 @@ public:
     virtual void wait_until(int64_t time) = 0;  // to the microsecond, by asking the clock again and again at the end
 
     // Lets others work until then, or until something happens: a watched pin does what is noted, or an event of the
-    // USB comes.
-    // With NEVER only until something happens.
+    // USB comes. With NEVER only until something happens. The board waits awake for the last one or two milliseconds,
+    // so in a shorter sleep nobody else works.
     virtual void sleep_until(int64_t time) = 0;
 
     virtual uint32_t random() = 0;  // all 32 bits

@@ -5,6 +5,7 @@
 #include <Adafruit_ST7789.h>
 
 #include <deque>
+#include <functional>
 #include <mutex>
 #include <vector>
 
@@ -40,7 +41,10 @@ private:
 
 class ScreenPainter : public Display {
 public:
-    ScreenPainter(Hardware& hardware, SPIClass& bus);
+    using Watcher = std::function<void(const Screen&)>;
+
+    // `watcher`, for tests: gets every screen when it is whole, within `run`.
+    ScreenPainter(Hardware& hardware, SPIClass& bus, Watcher watcher = nullptr);
 
     void show(const Screen& screen, uint32_t number) override;  // may come from another task, as `take_appeared`
 
@@ -57,9 +61,6 @@ public:
     // Whether a screen is still to come. May come from another task.
     bool is_busy() const;
 
-    // What the person sees, empty before the first screen is whole. Only for the task that calls `run`.
-    const Screen& on_screen() const { return on_screen_; }
-
 private:
     static constexpr int BANDS = SCREEN_HEIGHT / Band::ROWS;
     static_assert(BANDS * Band::ROWS == SCREEN_HEIGHT);
@@ -71,6 +72,7 @@ private:
     Hardware& hardware_;
     SPIClass& bus_;
     Adafruit_ST7789 display_;
+    const Watcher watcher_;
     bool has_begun_ = false;
 
     mutable std::mutex lock_;  // for these four
@@ -79,7 +81,7 @@ private:
     uint32_t next_number_ = 0;
     std::deque<Appeared> appeared_;
 
-    Screen screen_, on_screen_;  // the one that is being painted, and the latest whole one
+    Screen screen_;  // the one that is being painted
     uint32_t number_ = 0;
     Layout layout_;
     int band_ = 0;  // the next one

@@ -22,9 +22,9 @@ void Band::fillRect(int16_t x, int16_t y, int16_t width, int16_t height, uint16_
 }
 
 // The library would hold up the first screen for 400 ms with a reset of its own, so it does not get the pin.
-ScreenPainter::ScreenPainter(Hardware& hardware, SPIClass& bus)
+ScreenPainter::ScreenPainter(Hardware& hardware, SPIClass& bus, Watcher watcher)
     : hardware_(hardware), bus_(bus), display_(&bus, NO_PIN, pins::SCREEN_DC, NO_PIN),
-      shown_(SCREEN_WIDTH * SCREEN_HEIGHT, 0) {}
+      watcher_(std::move(watcher)), shown_(SCREEN_WIDTH * SCREEN_HEIGHT, 0) {}
 
 void ScreenPainter::show(const Screen& screen, uint32_t number) {
     const std::lock_guard<std::mutex> guard(lock_);
@@ -59,7 +59,7 @@ bool ScreenPainter::run() {
     paint_band();
     band_ = (band_ + 1) % BANDS;
     if (--left_ > 0) return true;
-    on_screen_ = screen_;
+    if (watcher_) watcher_(screen_);
     const std::lock_guard<std::mutex> guard(lock_);
     appeared_.push_back({number_, hardware_.now()});
     is_busy_ = next_.has_value();

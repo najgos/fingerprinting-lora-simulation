@@ -32,12 +32,8 @@ void go_on(void* argument) {
     }
 }
 
-// Never waits: the rest of a text for which there is no room is lost.
-void write_to_uart(const char* text, size_t size) {
-    uart_dev_t* const uart = UART_LL_GET_HW(0);
-    const uint32_t room = uart_ll_get_txfifo_len(uart);
-    uart_ll_write_txfifo(uart, reinterpret_cast<const uint8_t*>(text), std::min<uint32_t>(size, room));
-}
+constexpr size_t UART_BYTES = 128;  // so much UART0 can hold until it is sent
+portMUX_TYPE uart_lock = portMUX_INITIALIZER_UNLOCKED;
 
 }  // namespace
 
@@ -52,19 +48,28 @@ TaskHandle_t start_task(const char* name, uint32_t stack_bytes, UBaseType_t prio
     return task.handle;
 }
 
+bool write_line(const char* text) {
+    char line[UART_BYTES + 1];  // it begins with a line end too: the core also writes there
+    const uint32_t size = std::min<size_t>(snprintf(line, sizeof line, "\r\n%s\r\n", text), UART_BYTES);
+    uart_dev_t* const uart = UART_LL_GET_HW(0);
+    portENTER_CRITICAL(&uart_lock);
+    const bool has_room = uart_ll_get_txfifo_len(uart) >= size;
+    if (has_room) uart_ll_write_txfifo(uart, reinterpret_cast<const uint8_t*>(line), size);
+    portEXIT_CRITICAL(&uart_lock);
+    return has_room;
+}
+
 void tell_alive() {
     static int64_t begin = esp_timer_get_time(), next = begin;
     const int64_t now = esp_timer_get_time();
     if (now < next) return;
     next = now + EVERY_US;
-    char line[128];  // as much as UART0 can hold
+    char line[UART_BYTES];
     const uint32_t memory = heap_caps_get_minimum_free_size(MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT);
-    int size = snprintf(line, sizeof line, "\r\nalive %d memory %lu",
-                        static_cast<int>((now - begin) / 1'000'000), memory);
+    int size = snprintf(line, sizeof line, "alive %d memory %lu", static_cast<int>((now - begin) / 1'000'000), memory);
     for (size_t i = 0; i < count; i++) {
         size += snprintf(line + size, sizeof line - size, " %s %u", tasks[i].name,
                          static_cast<unsigned>(uxTaskGetStackHighWaterMark(tasks[i].handle)));
     }
-    size += snprintf(line + size, sizeof line - size, "\r\n");
-    write_to_uart(line, std::min<size_t>(size, sizeof line - 1));
+    write_line(line);
 }
