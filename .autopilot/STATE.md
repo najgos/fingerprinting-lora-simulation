@@ -6,10 +6,10 @@ Push: yes
 Conversation language: Polish
 Phase: stage loop
 Stage: 4 / 5, contract 9 approved by the user on 2026-12-26
-Iteration: 1 / 12
+Iteration: 2 / 12
 No progress: 0 / 2
 Passing: all of E0; all of E1; all of E2; all of E3; E4.K2
-Running: none
+Running: builder, iteration 2, the receiver at its pins
 Lock: cse_01YBX8EeGLkXehdB18gRbnXh, since 2026-12-25 23:51
 Waiting for: none
 
