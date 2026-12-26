@@ -4,6 +4,7 @@
 
 #include <deque>
 #include <fstream>
+#include <functional>
 #include <istream>
 #include <map>
 #include <optional>
@@ -29,14 +30,24 @@ class PlayedBoard : public Hardware, public FlashTimer {
 public:
     explicit PlayedBoard(SimulatedFlash& flash) : flash_(flash) {}
 
+    // The device is a receiver in the hand of a person: there are events of the buttons, and questions, which `answer`
+    // gets at once. An event is read only when everything before it is done, so that whoever sends them can look at the
+    // answers in between. What is wrong with one of them is known later: see `problem`.
+    void expect_person(std::function<void(const DeviceEvent&)> answer) { answer_ = std::move(answer); }
+
     // All events up to the end of `events`, when the power goes off. The result is what is wrong, or empty.
     std::string read_options(const std::vector<std::string>& options, std::istream& events);
 
-    void power_on(Light& light);                    // what happens at 0 holds from now on
+    void power_on(Light* light = nullptr);          // what happens at 0 holds from now on
     void set_air(std::optional<RadioSettings> air) { air_ = air; }  // of the stations around: none are there
 
     bool take(DeviceEvent& event);  // the next one of the USB or the serial port
     bool has_events() const { return !waiting_.empty(); }
+    // What another task does while the program sleeps, piece by piece. The result is whether there is more to do.
+    void meanwhile(std::function<bool()> others) { others_ = std::move(others); }
+
+    void stop(const std::string& problem);  // like the end of the events
+    const std::string& problem() const { return problem_; }
 
     // The program ends as usual then, but nothing gets into the flash any more and nothing is printed.
     bool is_off() const { return is_off_; }
@@ -53,8 +64,15 @@ public:
     uint32_t millivolts(int pin) override;
     void watch(int pin) override;
     bool take_rise(int64_t& time) override;
+    void watch_changes(int pin) override;
+    bool take_change(PinChange& change) override;
     void begin_bus(uint32_t hertz, int sck, int miso, int mosi, int nss) override;
     void transfer(const uint8_t* out, uint8_t* in, uint32_t size) override;
+    void use_screen_bus(uint32_t hertz, int mode, int scl, int sda);
+    void send_to_screen(bool is_data, const std::vector<uint8_t>& bytes);
+    const int64_t& world_time() const { return now_; }
+    const DeviceClock& clock() const { return clock_; }  // of the device
+
     int64_t now() override { return clock_.shown_at(now_); }
     void wait_until(int64_t time) override;
     void sleep_until(int64_t time) override;
@@ -62,8 +80,11 @@ public:
 
 private:
     std::string read_event(const std::string& line);
+    bool is_for_person(const std::string& event) const;
+    void read_next();
+    void press(int pin, bool is_low);
     void go_on_to(int64_t time, bool stops_when_woken = false);
-    int64_t next() const;
+    int64_t next();
     void happens(const DeviceEvent& event);
     void switch_off();
     void look_at_dio1();
@@ -76,8 +97,12 @@ private:
 
     int64_t now_ = 0;  // in the time of the world
     DeviceClock clock_{0, 1};
-    std::vector<DeviceEvent> events_;
-    size_t next_event_ = 0;
+    std::istream* input_ = nullptr;
+    std::function<void(const DeviceEvent&)> answer_;  // empty for a station
+    std::function<bool()> others_;
+    std::string problem_;
+    int64_t latest_ = 0;              // the time of the last event read
+    std::deque<DeviceEvent> events_;  // still to come
     std::deque<DeviceEvent> waiting_;  // for the program
     bool is_off_ = false;
     bool stands_still_ = false;  // the chip, during a flash operation
@@ -86,7 +111,14 @@ private:
     std::optional<PlayedRadio> radio_;
     std::optional<RadioSettings> air_;
     std::map<int, bool> outputs_;
+    struct ButtonPin {
+        bool is_high = true, is_input = false, is_watched = false;
+    };
+    std::map<int, ButtonPin> buttons_;
+    std::deque<PinChange> changes_;  // of the watched ones
     uint32_t hertz_ = 0;
+    std::string screen_bus_;
+    uint32_t screen_hertz_ = 0;
     uint32_t cell_mv_ = 3900;
     bool is_watched_ = false, was_high_ = false;
     std::optional<int64_t> rise_;  // of DIO1, by the clock of the device

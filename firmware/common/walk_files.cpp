@@ -14,7 +14,7 @@ uint32_t frames_without_map(uint32_t period_ms) {
 
 void WalkFiles::take_from(const Plan& plan) {
     site = plan.site;
-    payload = plan.radio.payload;
+    radio = plan.radio;
     period_ms = plan.period_ms;
     frames = frames_without_map(plan.period_ms);
 }
@@ -22,7 +22,7 @@ void WalkFiles::take_from(const Plan& plan) {
 void WalkFiles::take_from(const Map& chosen) {
     map = chosen;
     site = chosen.header.site;
-    payload = chosen.header.payload;
+    radio = chosen.radio();
     period_ms = chosen.header.period_ms;
     frames = chosen.header.frames;
 }

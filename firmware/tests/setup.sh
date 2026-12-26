@@ -40,6 +40,9 @@ fetch esp-idf https://github.com/espressif/esp-idf a45de8ccca14543ede6e6342f1e16
 # Adafruit GFX 1.13.0 (BSD), which draws the screens of the receiver
 fetch adafruit-gfx https://github.com/adafruit/Adafruit-GFX-Library 85ce269b270eb1241e36a22cceec2c5e0905f48c
 
+# Adafruit ST7735 and ST7789 Library 1.12.0 (MIT), the driver of the display
+fetch adafruit-st7789 https://github.com/adafruit/Adafruit-ST7735-Library d568339f957380ceb05dda57f6712c2704a6394f
+
 # RadioLib 7.8.1 (MIT), the driver of the radio chip
 fetch radiolib https://github.com/jgromes/RadioLib 2325a38a89dd0f0e402c19f67fe910111da1e246 src
 

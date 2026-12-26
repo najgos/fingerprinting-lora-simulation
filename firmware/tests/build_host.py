@@ -11,7 +11,8 @@ TESTS = pathlib.Path(__file__).resolve().parent
 
 
 def build(out):
-    if not all((TESTS.parent / ".deps" / name).is_dir() for name in ("esp-idf", "adafruit-gfx", "radiolib")):
+    sources = "esp-idf", "adafruit-gfx", "adafruit-st7789", "radiolib"
+    if not all((TESTS.parent / ".deps" / name).is_dir() for name in sources):
         sys.exit("sources are missing in firmware/.deps: run  sh firmware/tests/setup.sh")
     for command in (["cmake", "-S", TESTS / "host", "-B", out], ["cmake", "--build", out, "--parallel", "4"]):
         done = subprocess.run(command, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)

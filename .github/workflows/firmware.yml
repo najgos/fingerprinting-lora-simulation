@@ -32,6 +32,7 @@ jobs:
       - name: Compile
         run: |
           python -m pip install platformio==6.2.0
+          python -m platformio pkg install -d firmware --skip-dependencies  # only the versions in platformio.ini
           python -m platformio run -d firmware
       - name: Collect the images for address 0
         run: |

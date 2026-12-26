@@ -15,6 +15,8 @@ namespace {
 // By the document of the board and not by pins.h, so that a mistake there is noticed.
 constexpr int BATTERY = 1, YELLOW_LIGHT = 21, DIO1 = 39, BUSY = 40, RESET = 42, GREEN_LIGHT = 48;
 
+const std::map<std::string, int> BUTTON_PINS = {{"up", 2}, {"middle", 3}, {"down", 4}};
+
 constexpr int64_t READ_US = 1;       // of a pin
 constexpr int64_t MEASURE_US = 50;   // of a voltage
 constexpr int64_t TRANSFER_US = 4;   // around the bytes of a transfer
@@ -58,20 +60,33 @@ std::string PlayedBoard::read_options(const std::vector<std::string>& options, s
     radio_.emplace(send_delay, [this](int64_t, const std::vector<uint8_t>& bytes) {
         say("sent", bytes.data(), bytes.size());
     });
+    input_ = &events;
+    while (!answer_ && input_ != nullptr) read_next();
+    return problem_;
+}
+
+// After the last event the power goes off at the same moment.
+void PlayedBoard::read_next() {
     std::string line;
-    while (std::getline(events, line)) {
-        const std::string problem = read_event(line);
-        if (!problem.empty()) return problem;
+    if (!std::getline(*input_, line) || !(problem_ = read_event(line)).empty()) {
+        events_.push_back({latest_, POWER_OFF, {}});
+        input_ = nullptr;
     }
-    events_.push_back({events_.empty() ? 0 : events_.back().time, POWER_OFF, {}});
-    return "";
+}
+
+bool PlayedBoard::is_for_person(const std::string& event) const {
+    if (!answer_) return false;
+    const size_t space = event.find(' ');
+    const std::string word = event.substr(0, space), rest = space == std::string::npos ? "" : event.substr(space + 1);
+    return event == "look" || event == "break" || ((word == "low" || word == "high") && BUTTON_PINS.count(rest) > 0) ||
+           (word == "shot" && !rest.empty() && rest.find('/') == std::string::npos);
 }
 
 std::string PlayedBoard::read_event(const std::string& line) {
     const std::string problem = "wrong event " + line;
     std::istringstream text(line);
     DeviceEvent event{};
-    if (!(text >> event.time >> event.word) || event.time < (events_.empty() ? 0 : events_.back().time)) return problem;
+    if (!(text >> event.time >> event.word) || event.time < latest_) return problem;
     bool good = true;
     if (is_frame(event.word)) {
         good = read_frame_event(text, event.bytes, event.signal);
@@ -85,9 +100,13 @@ std::string PlayedBoard::read_event(const std::string& line) {
         uint32_t cell;
         const bool is_battery = event.word.rfind("battery ", 0) == 0 && read_number(event.word.substr(8), cell);
         good = is_battery || event.word == "off" || event.word == "radio off" || event.word == "radio on" ||
-               event.word == "radio restart" || read_usb(event.word) || read_disk_change(event.word);
+               event.word == "radio restart" || read_usb(event.word) || read_disk_change(event.word) ||
+               is_for_person(event.word);
     }
-    if (good) events_.push_back(std::move(event));
+    if (good) {
+        latest_ = event.time;
+        events_.push_back(std::move(event));
+    }
     return good ? "" : problem;
 }
 
@@ -103,6 +122,14 @@ void PlayedBoard::happens(const DeviceEvent& event) {
         radio_->power(event.word != "radio off", now_);
     } else if (event.word.rfind("battery ", 0) == 0) {
         read_number(event.word.substr(8), cell_mv_);
+    } else if (event.word == "break") {
+        flash_.break_down();
+    } else if (event.word.rfind("low ", 0) == 0) {
+        press(BUTTON_PINS.at(event.word.substr(4)), true);
+    } else if (event.word.rfind("high ", 0) == 0) {
+        press(BUTTON_PINS.at(event.word.substr(5)), false);
+    } else if (is_for_person(event.word)) {
+        answer_(event);
     } else {
         waiting_.push_back(event);
         waiting_.back().time = clock_.shown_at(event.time);
@@ -119,24 +146,34 @@ bool PlayedBoard::take(DeviceEvent& event) {
 
 // --- time ------------------------------------------------------------------------------------------------------------
 
-void PlayedBoard::power_on(Light& light) {
-    light_ = &light;
-    light_at_ = int64_t{1000} * Light::STEP_MS;
+void PlayedBoard::power_on(Light* light) {
     radio_->power(true, 0);
-    make_output(GREEN_LIGHT, false);
+    if (light != nullptr) {
+        light_ = light;
+        light_at_ = int64_t{1000} * Light::STEP_MS;
+        make_output(GREEN_LIGHT, false);
+    }
     go_on_to(0);
+}
+
+void PlayedBoard::stop(const std::string& problem) {
+    problem_ = problem;
+    switch_off();
 }
 
 void PlayedBoard::switch_off() {
     is_off_ = is_woken_ = true;
     flash_.break_down();
     light_at_ = NEVER;
+    events_.clear();
+    input_ = nullptr;
     std::cout.flush();
     log_.close();
 }
 
-int64_t PlayedBoard::next() const {
-    const int64_t event = next_event_ < events_.size() ? events_[next_event_].time : NEVER;
+int64_t PlayedBoard::next() {
+    if (events_.empty() && input_ != nullptr) read_next();
+    const int64_t event = events_.empty() ? NEVER : events_.front().time;
     return std::min({event, radio_->next(), stands_still_ ? NEVER : light_at_});
 }
 
@@ -145,8 +182,10 @@ void PlayedBoard::go_on_to(int64_t time, bool stops_when_woken) {
         now_ = std::max(now_, next());
         if (radio_->next() <= now_) {
             radio_->go_on_to(now_);
-        } else if (next_event_ < events_.size() && events_[next_event_].time <= now_) {
-            happens(events_[next_event_++]);
+        } else if (!events_.empty() && events_.front().time <= now_) {
+            const DeviceEvent event = std::move(events_.front());
+            events_.pop_front();
+            happens(event);
         } else {
             write(GREEN_LIGHT, light_->step());
             light_at_ += int64_t{1000} * Light::STEP_MS;
@@ -161,6 +200,7 @@ void PlayedBoard::wait_until(int64_t time) {
 }
 
 void PlayedBoard::sleep_until(int64_t time) {
+    while (others_ && !is_woken_ && now() < time && others_()) {}
     if (time > now()) go_on_to(time == NEVER ? NEVER : clock_.time_of(time), true);
     is_woken_ = false;
 }
@@ -205,6 +245,11 @@ void PlayedBoard::write(int pin, bool high) {
 }
 
 void PlayedBoard::make_input(int pin, bool pull_up) {
+    for (const auto& button : BUTTON_PINS) {
+        if (button.second != pin) continue;
+        if (!pull_up) refuse_pin("a button needs a pull-up", pin);
+        buttons_[pin].is_input = true;
+    }
     log("input " + std::to_string(pin) + (pull_up ? " pullup" : " none"));
 }
 
@@ -212,6 +257,9 @@ bool PlayedBoard::read(int pin) {
     go_on_to(now_ + READ_US);
     if (pin == BUSY) return radio_->is_busy(now_);
     if (pin == DIO1) return radio_->dio1();
+    if (const auto button = buttons_.find(pin); button != buttons_.end() && button->second.is_input) {
+        return button->second.is_high;
+    }
     refuse_pin("nothing to read", pin);
 }
 
@@ -240,6 +288,41 @@ bool PlayedBoard::take_rise(int64_t& time) {
     time = *rise_;
     rise_.reset();
     return true;
+}
+
+void PlayedBoard::watch_changes(int pin) {
+    const auto button = buttons_.find(pin);
+    if (button == buttons_.end() || !button->second.is_input) refuse_pin("nothing to watch", pin);
+    button->second.is_watched = true;
+}
+
+bool PlayedBoard::take_change(PinChange& change) {
+    if (changes_.empty()) return false;
+    change = changes_.front();
+    changes_.pop_front();
+    return true;
+}
+
+void PlayedBoard::press(int pin, bool is_low) {
+    ButtonPin& button = buttons_[pin];
+    if (button.is_high == !is_low) return;
+    button.is_high = !is_low;
+    if (!button.is_watched) return;
+    changes_.push_back({pin, button.is_high, now()});
+    is_woken_ = true;
+}
+
+void PlayedBoard::use_screen_bus(uint32_t hertz, int mode, int scl, int sda) {
+    std::string text = "bus screen " + std::to_string(hertz) + " " + std::to_string(mode) + " " + std::to_string(scl) +
+                       " " + std::to_string(sda);
+    screen_hertz_ = hertz;
+    if (text != screen_bus_) log(text);
+    screen_bus_ = std::move(text);
+}
+
+void PlayedBoard::send_to_screen(bool is_data, const std::vector<uint8_t>& bytes) {
+    go_on_to(now_ + (int64_t{8'000'000} * bytes.size() + screen_hertz_ - 1) / screen_hertz_);
+    log((is_data ? "data " : "command ") + hex_text(bytes.data(), bytes.size()));
 }
 
 void PlayedBoard::begin_bus(uint32_t hertz, int sck, int miso, int mosi, int nss) {

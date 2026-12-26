@@ -64,7 +64,7 @@ int play_transmitter(SimulatedFlash& flash, const std::vector<std::string>& opti
     flash.set_timer(&board);
 
     Light light;
-    board.power_on(light);
+    board.power_on(&light);
     StationRadio radio(board);
     PatientFlash patient(flash, radio, board);
     LittlefsFiles files(patient);

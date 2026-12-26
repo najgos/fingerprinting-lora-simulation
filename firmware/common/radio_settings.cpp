@@ -2,6 +2,8 @@
 
 #include <algorithm>
 
+#include "frame.h"
+
 namespace {
 
 uint32_t symbol_us(const RadioSettings& radio) {
@@ -9,6 +11,12 @@ uint32_t symbol_us(const RadioSettings& radio) {
 }
 
 }  // namespace
+
+bool is_possible(uint32_t frequency, uint32_t bandwidth, uint32_t spreading_factor, uint32_t payload) {
+    return frequency >= 863'000'000 && frequency <= 870'000'000 &&
+           (bandwidth == 125'000 || bandwidth == 250'000 || bandwidth == 500'000) && spreading_factor >= 7 &&
+           spreading_factor <= 12 && payload >= FRAME_BYTES && payload <= 255;
+}
 
 bool low_data_rate_optimisation(const RadioSettings& radio) {
     return symbol_us(radio) > 16000;

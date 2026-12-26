@@ -82,7 +82,7 @@ void Walk::received(int64_t end, const uint8_t* bytes, uint32_t size, bool intac
         if ((state_ == State::started || state_ == State::waiting) && !foreign_since_) foreign_since_ = end;
         return;
     }
-    if (size != files_.payload) return;
+    if (size != files_.radio.payload) return;
     go_on_to(end);
     const CycleClock::Heard heard = clock_.received(end, frame);
     if (state_ == State::waiting) first_ = clock_.next(end);

@@ -14,8 +14,9 @@ class Display {
 public:
     virtual ~Display() = default;
 
-    // Shows this instead of what was there. The result is since when the person sees it, by the receiver's own clock.
-    virtual int64_t show(const Screen& screen) = 0;
+    // Shows this instead of what was there, and never waits for that. When the person sees the whole screen,
+    // `Receiver::appeared` must be called with its number, at once or later, unless another screen has come before.
+    virtual void show(const Screen& screen, uint32_t number) = 0;
 };
 
 // One block, placed for floats. It holds the map, and at other times the image of the USB disk.
@@ -47,6 +48,10 @@ public:
     void measured_battery(uint16_t millivolts, int64_t now);  // of the receiver
     void happened(UsbEvent::Kind kind, int64_t time);         // what the board must report: see `DiskSession`
     void calculated(const Position& position, int64_t now);   // what `task` was asked for last
+    void appeared(uint32_t number, int64_t time);             // a screen, see `Display`
+
+    // What the radio must listen with, from this call on. Without a value it need not listen.
+    std::optional<RadioSettings> radio() const;
 
     int64_t wake_at() const;  // may be another moment after every call
     void run(int64_t now);
@@ -55,9 +60,10 @@ private:
     enum class Activity : uint8_t { scan, refresh_walk, walk };  // in the order of the main menu
     enum class Page : uint8_t { main_menu, files, information };  // while there is no scan or walk
 
-    struct Shown {  // a screen and since when it is there
-        int64_t since;
-        int64_t accepts_from;  // earlier presses do not count
+    struct Shown {  // a screen and since when the person sees it, NEVER when that is still to come
+        uint32_t number;
+        int64_t since = NEVER;
+        int64_t accepts_from = NEVER;  // earlier presses do not count
         uint32_t message;
         Action actions[BUTTONS];
     };
@@ -125,6 +131,7 @@ private:
     Action held_;  // the step that repeats
     uint32_t last_page_ = 0;
     std::vector<Shown> shown_;  // the screens that a press may still count for, the present one last
+    uint32_t last_shown_ = 0;   // its number
     std::string shown_text_;    // of the present one
 
     // Messages. The first one covers the page that comes after it.

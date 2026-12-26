@@ -21,9 +21,9 @@ public:
     explicit MeasurementSet(uint32_t nodes) : nodes_(nodes), bits_((nodes + 1) / 2) {}
 
     bool can_have(Measurement m) const;  // whether the site has this node and direction
-    bool has(Measurement m) const { return (bits_[(m.node - 1) / 2] & bit(m)) != 0; }
-    void add(Measurement m) { bits_[(m.node - 1) / 2] |= bit(m); }
-    void remove(Measurement m) { bits_[(m.node - 1) / 2] &= ~bit(m); }
+    bool has(Measurement m) const { return (bits_[(m.node - 1) / 2] & place(m)) != 0; }
+    void add(Measurement m) { bits_[(m.node - 1) / 2] |= place(m); }
+    void remove(Measurement m) { bits_[(m.node - 1) / 2] &= ~place(m); }
     uint32_t count_with(const MeasurementSet& other) const;  // those in this set, in the other one, or in both
     void clear() { bits_.assign(bits_.size(), 0); }
     bool operator==(const MeasurementSet& other) const { return bits_ == other.bits_; }
@@ -32,7 +32,7 @@ public:
     const std::vector<uint8_t>& bytes() const { return bits_; }
 
 private:
-    static uint8_t bit(Measurement m) { return 1 << ((m.node - 1) % 2 * DIRECTIONS + m.direction - 1); }
+    static uint8_t place(Measurement m) { return 1 << ((m.node - 1) % 2 * DIRECTIONS + m.direction - 1); }
 
     uint32_t nodes_;
     std::vector<uint8_t> bits_;

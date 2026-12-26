@@ -21,6 +21,7 @@ DAMAGED = "the map is damaged"
 NUMBERS = "the map holds numbers that are not allowed"
 OTHER_SITE = "the map is of another site"
 TOO_LARGE = "the map is too large for this receiver"
+RADIO = "the map has impossible radio settings"
 
 # Offset, type and value of every number of the header, from the table of the document.
 HEADER = {
@@ -95,7 +96,10 @@ def test_the_map_of_the_program(maps, tmp_path):
 
 @pytest.mark.parametrize("changes", [
     {"nx": 100, "ny": 100, "particles": 10_000}, {"nx": 50, "ny": 50, "particles": 100}, {"nx": 2, "ny": 5000},
-    {"nx": 1250, "ny": 2}, {"usable": 0x01}, {"frames": 65535}, {"period": 2 ** 32 - 1}, {"frames": 1, "period": 1},
+    {"nx": 1250, "ny": 2}, {"usable": 0x01}, {"frames": 65535}, {"period": 2 ** 32 - 1},
+    # four frames take 164.864 ms, see AN1200.13; with SF 12, 125 kHz and 255 bytes 4 x 9019.392 ms
+    {"frames": 1, "period": 165}, {"sf": 12, "payload": 255, "period": 36_078}, {"sf": 12, "bandwidth": 500_000},
+    {"frequency": 863_000_000}, {"frequency": 870_000_000, "bandwidth": 250_000},
     {"offset_sd": 0.0, "body1": 0.0, "body2": 0.0}, {"x1": -1e30, "offset": 1e30, "noise": 1e-40}])
 def test_the_ends_of_what_is_allowed(maps, changes):
     assert isinstance(shown(maps, map_file(**changes)), list)
@@ -127,6 +131,16 @@ def test_the_first_check_that_fails_gives_the_reason(maps):
         assert shown(maps, content, "--plan", "other.csv", "--memory", 0) == reason, (content[:20], len(content))
     assert shown(maps, good, "--plan", "other.csv", "--memory", 0) == OTHER_SITE
     assert shown(maps, good, "--memory", 0) == TOO_LARGE
+
+
+@pytest.mark.parametrize("changes", [
+    {"sf": 6}, {"sf": 13}, {"sf": 0}, {"bandwidth": 0}, {"bandwidth": 62_500}, {"bandwidth": 124_999},
+    {"bandwidth": 375_000}, {"frequency": 862_999_999}, {"frequency": 870_000_001}, {"payload": 9}, {"period": 164},
+    {"sf": 12, "payload": 255, "period": 36_077}], ids=str)
+def test_impossible_radio_settings(maps, changes):
+    assert shown(maps, map_file(**changes), "--plan", "plan.csv") == RADIO
+    assert shown(maps, map_file(**changes), "--plan", "other.csv") == OTHER_SITE
+    assert shown(maps, map_file(**changes), "--memory", 0) == TOO_LARGE
 
 
 def test_a_map_changed_anywhere_is_damaged(maps):

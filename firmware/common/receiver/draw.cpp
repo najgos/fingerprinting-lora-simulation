@@ -1,8 +1,16 @@
 #include "draw.h"
 
+#include <algorithm>
+
 namespace {
 
 constexpr int SIGN_REACH = 5;
+
+struct Rows {
+    int first, last;
+
+    bool touch(int y0, int y1) const { return y0 <= last && y1 >= first; }
+};
 
 void paint_box(const PlacedBox& placed, Adafruit_GFX& display) {
     const Box& box = placed.box;
@@ -41,9 +49,13 @@ void paint_text(const PlacedText& text, Adafruit_GFX& display) {
     }
 }
 
-void paint_site(const PlacedSite& site, Adafruit_GFX& display) {
-    for (const PlacedWay& way : site.ways) display.drawLine(way.from.x, way.from.y, way.to.x, way.to.y, way.color);
+void paint_site(const PlacedSite& site, Adafruit_GFX& display, const Rows& rows) {
+    for (const PlacedWay& way : site.ways) {
+        if (!rows.touch(std::min(way.from.y, way.to.y), std::max(way.from.y, way.to.y))) continue;
+        display.drawLine(way.from.x, way.from.y, way.to.x, way.to.y, way.color);
+    }
     for (const PlacedMark& mark : site.marks) {
+        if (!rows.touch(mark.at.y - mark.reach, mark.at.y + mark.reach)) continue;
         const int side = 2 * mark.reach + 1;
         display.fillRect(mark.at.x - mark.reach, mark.at.y - mark.reach, side, side, mark.color);
     }
@@ -54,11 +66,15 @@ void paint_site(const PlacedSite& site, Adafruit_GFX& display) {
 
 }  // namespace
 
-void draw(const Layout& layout, Adafruit_GFX& display) {
+void draw(const Layout& layout, Adafruit_GFX& display, int first, int last) {
+    const Rows rows = {first, last};
     display.fillScreen(0);
     for (const PlacedBox& box : layout.boxes) paint_box(box, display);
-    if (layout.site) paint_site(*layout.site, display);
-    for (const PlacedText& text : layout.texts) paint_text(text, display);
+    if (layout.site) paint_site(*layout.site, display, rows);
+    for (const PlacedText& text : layout.texts) {
+        const Box box = text.box();
+        if (rows.touch(box.y0, box.y1)) paint_text(text, display);
+    }
 
     const auto [up, middle, down] = layout.signs;
     display.fillTriangle(up.x, up.y - SIGN_REACH, up.x - SIGN_REACH, up.y + SIGN_REACH, up.x + SIGN_REACH,

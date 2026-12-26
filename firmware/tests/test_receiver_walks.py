@@ -90,6 +90,12 @@ def test_without_a_map_the_next_checkpoint_shows(without_map):
     assert shown[2] == f"REFRESH|3.90V|0:11|ROUTE FINISHED|pressed 3|{HEARD}|LEAVING 3 now|-|menu"
 
 
+def test_a_map_with_impossible_radio_settings(walk):
+    fill(walk, {"map.bin": site_map(sf=6)})
+    opened = last(walk, WALK)
+    assert opened == ("WALK|3.90V|MAP REFUSED|map.bin|the map has|impossible radio|settings|-|ok|-")
+
+
 def test_a_refresh_walk_never_uses_a_map(walk):
     shown = screens(walk, [*REFRESH, *frames(range(5)), *STARTED, *tap(at(3), "down", "down", "middle", "down")])
     assert shown[-1] == "REFRESH WALK|3.90V|SAVED|walk-001.csv|-|ok|-"

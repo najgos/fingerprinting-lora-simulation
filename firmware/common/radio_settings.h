@@ -17,6 +17,9 @@ struct RadioSettings {
     }
 };
 
+// Whether the devices can use these numbers from a file.
+bool is_possible(uint32_t frequency, uint32_t bandwidth, uint32_t spreading_factor, uint32_t payload);
+
 bool low_data_rate_optimisation(const RadioSettings& radio);  // on for symbols longer than 16 ms
 
 uint32_t time_on_air_us(const RadioSettings& radio);  // of one frame, exact

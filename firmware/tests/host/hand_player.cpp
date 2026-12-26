@@ -112,11 +112,11 @@ void HandPlayer::answer(int64_t time, const std::string& question) {
     }
 }
 
-int64_t HandPlayer::show(const Screen& screen) {
-    if (is_off()) return own_time();
+void HandPlayer::show(const Screen& screen, uint32_t number) {
+    receiver_->appeared(number, own_time());
+    if (is_off()) return;
     std::string text = text_form(screen);
     if (text != shown_) std::cout << now_ << " screen " << text << "\n";
     shown_ = std::move(text);
     screen_ = screen;
-    return own_time();
 }

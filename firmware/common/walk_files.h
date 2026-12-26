@@ -18,7 +18,7 @@ struct WalkFiles {
 
     // From the map if there is one, otherwise from the plan.
     uint32_t site;
-    uint8_t payload;
+    RadioSettings radio;
     uint32_t period_ms;
     uint32_t frames;  // cycles in one update
 

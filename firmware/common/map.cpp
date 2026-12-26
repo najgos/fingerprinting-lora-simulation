@@ -37,9 +37,20 @@ bool is_allowed(const Map& map) {
     return std::isfinite(h.offset_mean);
 }
 
+// The document does not ask for this, but a radio cannot be set to anything else.
+bool has_possible_radio(const Map& map) {
+    const MapHeader& h = map.header;
+    return is_possible(h.frequency, h.bandwidth, h.spreading_factor, h.payload) &&
+           uint64_t{time_on_air_us(map.radio())} * STATIONS <= uint64_t{h.period_ms} * 1000;
+}
+
 }  // namespace
 
-// The checks in the order of the document.
+RadioSettings Map::radio() const {
+    return {header.frequency, header.bandwidth, header.spreading_factor, 0, header.payload};
+}
+
+// The checks in the order of the document, then that of the radio.
 std::string read_map(OpenFile& file, std::optional<uint32_t> site, void* memory, uint32_t memory_bytes, Map& map) {
     const char* const CUT = "the map is damaged: it was cut or is too long";
     map = Map{};
@@ -74,6 +85,7 @@ std::string read_map(OpenFile& file, std::optional<uint32_t> site, void* memory,
     if (kept == nullptr || memory_bytes - grids < PARTICLE_BYTES * header.particles) {
         return "the map is too large for this receiver";
     }
+    if (!has_possible_radio(map)) return "the map has impossible radio settings";
     map.rssi = reinterpret_cast<const int16_t*>(kept);
     map.variance = reinterpret_cast<const uint16_t*>(kept + grids / 2);
     map.rest = kept + grids;

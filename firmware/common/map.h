@@ -7,6 +7,7 @@
 
 #include "file_system.h"
 #include "frame.h"
+#include "radio_settings.h"
 
 // The first bytes of the file, as they are there. The names are those of the document where it has some.
 struct MapHeader {
@@ -45,6 +46,7 @@ struct Map {
     const uint16_t* variance;
     void* rest;  // of the memory, behind the grids: room for PARTICLE_BYTES for each particle, placed for floats
 
+    RadioSettings radio() const;  // of the stations; their power is not known
     uint32_t cells() const { return uint32_t{header.nx} * header.ny; }
     bool is_usable(uint8_t station) const { return (header.usable_bits >> (station - 1) & 1) != 0; }
     bool is_refreshed() const { return (header.refresh_bits & 1) != 0; }  // corrected by a refresh walk

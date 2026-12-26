@@ -85,6 +85,12 @@ void Receiver::calculated(const Position& position, int64_t now) {
     update();
 }
 
+std::optional<RadioSettings> Receiver::radio() const {
+    if (scan_) return plan_.radio;
+    if (walk_) return walk_files_.radio;
+    return {};
+}
+
 int64_t Receiver::wake_at() const {
     if (shown_.empty()) return NOW;
     const int64_t wake = std::min({buttons_.wake_at(), activity_wake_at(), disk_.wake_at()});
@@ -165,15 +171,29 @@ void Receiver::drop_disk_messages() {
 void Receiver::show_now() {
     const View view = this->view();
     std::string text = text_form(view.screen);
-    if (shown_.empty() || text != shown_text_) {
-        const bool stays = view.message != 0 && !shown_.empty() && view.message == shown_.back().message;
-        const int64_t message_since = stays ? shown_.back().accepts_from : 0;
-        const int64_t since = display_.show(view.screen);
-        const int64_t accepts_from = stays ? message_since : view.message != 0 ? since + MESSAGE_US : since;
-        shown_.push_back({since, accepts_from, view.message, {}});
+    const bool is_new = shown_.empty() || text != shown_text_;
+    if (is_new) {
+        shown_.push_back({});
+        shown_.back().number = ++last_shown_;
+        shown_.back().message = view.message;
         shown_text_ = std::move(text);
     }
     std::copy(std::begin(view.actions), std::end(view.actions), std::begin(shown_.back().actions));
+    if (is_new) display_.show(view.screen, last_shown_);
+}
+
+// Screens that were to come before this one were never whole.
+void Receiver::appeared(uint32_t number, int64_t time) {
+    const auto shown = std::find_if(shown_.begin(), shown_.end(), [&](const Shown& s) { return s.number == number; });
+    if (shown == shown_.end()) return;
+    const auto is_to_come = [](const Shown& s) { return s.since == NEVER; };
+    const auto first = std::find_if(shown_.begin(), shown, is_to_come);
+    shown->since = time;
+    shown->accepts_from = shown->message != 0 ? time + MESSAGE_US : time;
+    // A message that has only changed its battery at the top does not begin anew.
+    const bool stays = shown->message != 0 && first != shown_.begin() && (first - 1)->message == shown->message;
+    if (stays) shown->accepts_from = (first - 1)->accepts_from;
+    shown_.erase(first, shown);
 }
 
 // The disk, or a message, or what is under it. The battery comes after all other messages, and never covers a measurement

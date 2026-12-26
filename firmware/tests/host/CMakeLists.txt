@@ -22,8 +22,13 @@ add_library(fatfs STATIC
 target_include_directories(fatfs SYSTEM PUBLIC ${FATFS}/src ${FATFS}/diskio esp-idf)
 
 set(GFX ${DEPS}/adafruit-gfx)
-add_library(gfx STATIC ${GFX}/Adafruit_GFX.cpp)
-target_include_directories(gfx SYSTEM PUBLIC ${GFX} arduino)
+set(ST7789 ${DEPS}/adafruit-st7789)
+add_library(gfx STATIC
+    ${GFX}/Adafruit_GFX.cpp
+    ${GFX}/Adafruit_SPITFT.cpp
+    ${ST7789}/Adafruit_ST7789.cpp
+    ${ST7789}/Adafruit_ST77xx.cpp)
+target_include_directories(gfx SYSTEM PUBLIC ${GFX} ${ST7789} arduino)
 target_compile_definitions(gfx PUBLIC ARDUINO=10800)
 
 # Apart from the program: with the definitions of `gfx` it would look for the Arduino core.
@@ -47,8 +52,10 @@ set_source_files_properties(${FIRMWARE}/common/radio.cpp PROPERTIES COMPILE_OPTI
 
 add_executable(fwhost
     main.cpp
+    chips_player.cpp
     device_events.cpp
     hand_player.cpp
+    played_arduino.cpp
     played_board.cpp
     played_radio.cpp
     position_command.cpp
@@ -81,8 +88,12 @@ add_executable(fwhost
     ${FIRMWARE}/common/receiver/layout.cpp
     ${FIRMWARE}/common/receiver/page.cpp
     ${FIRMWARE}/common/receiver/receiver.cpp
+    ${FIRMWARE}/common/receiver/receiver_device.cpp
+    ${FIRMWARE}/common/receiver/receiver_flash.cpp
+    ${FIRMWARE}/common/receiver/receiver_radio.cpp
     ${FIRMWARE}/common/receiver/scan_by_hand.cpp
     ${FIRMWARE}/common/receiver/screen.cpp
+    ${FIRMWARE}/common/receiver/screen_painter.cpp
     ${FIRMWARE}/common/receiver/site_files.cpp
     ${FIRMWARE}/common/receiver/usb_disk_by_hand.cpp
     ${FIRMWARE}/common/receiver/walk_by_hand.cpp

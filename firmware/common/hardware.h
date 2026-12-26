@@ -6,6 +6,12 @@
 
 #include "times.h"
 
+struct PinChange {
+    int pin;
+    bool is_high;  // from now on
+    int64_t time;
+};
+
 // Every time is in microseconds since power-up, by the clock of the device.
 class Hardware {
 public:
@@ -21,6 +27,11 @@ public:
     virtual void watch(int pin) = 0;
     virtual bool take_rise(int64_t& time) = 0;  // the latest one; false when there was none since the last call
 
+    // The same for every change of such a pin, of which there may be several. The oldest one is taken first. When too
+    // many wait, some in between are lost, but never the last one of a pin.
+    virtual void watch_changes(int pin) = 0;
+    virtual bool take_change(PinChange& change) = 0;
+
     // The bus of the radio, SPI mode 0. One transfer is from pulling `nss` low to letting it go.
     virtual void begin_bus(uint32_t hertz, int sck, int miso, int mosi, int nss) = 0;
     virtual void transfer(const uint8_t* out, uint8_t* in, uint32_t size) = 0;
@@ -28,7 +39,8 @@ public:
     virtual int64_t now() = 0;
     virtual void wait_until(int64_t time) = 0;  // to the microsecond, by asking the clock again and again at the end
 
-    // Lets others work until then, or until something happens: the watched pin rises, or an event of the USB comes.
+    // Lets others work until then, or until something happens: a watched pin does what is noted, or an event of the
+    // USB comes.
     // With NEVER only until something happens.
     virtual void sleep_until(int64_t time) = 0;
 

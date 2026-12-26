@@ -59,12 +59,12 @@ bool read_radio(std::string_view line, RadioSettings& radio) {
     std::string_view parts[6];
     uint32_t frequency, spreading_factor, bandwidth, payload;
     int8_t power;
-    if (!split(line, parts) || parts[0] != "#radio" || !in_range(parts[1], 863000000, 870000000, frequency) ||
-        !in_range(parts[2], 7, 12, spreading_factor) || !read_number(parts[3], bandwidth) ||
-        !read_power(parts[4], power) || !in_range(parts[5], FRAME_BYTES, 255, payload)) {
+    if (!split(line, parts) || parts[0] != "#radio" || !read_number(parts[1], frequency) ||
+        !read_number(parts[2], spreading_factor) || !read_number(parts[3], bandwidth) ||
+        !read_power(parts[4], power) || !read_number(parts[5], payload) ||
+        !is_possible(frequency, bandwidth, spreading_factor, payload)) {
         return false;
     }
-    if (bandwidth != 125000 && bandwidth != 250000 && bandwidth != 500000) return false;
     radio = {frequency, bandwidth, static_cast<uint8_t>(spreading_factor), power, static_cast<uint8_t>(payload)};
     return true;
 }

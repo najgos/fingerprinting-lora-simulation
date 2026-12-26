@@ -17,7 +17,7 @@ public:
     int play(Store& store, uint32_t flash_size);  // the exit code
 
     void before(FlashOperation operation) override;
-    int64_t show(const Screen& screen) override;
+    void show(const Screen& screen, uint32_t number) override;
 
 private:
     static std::string shot_name(const std::string& event);  // of `shot NAME`; empty for all others

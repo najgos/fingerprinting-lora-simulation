@@ -10,4 +10,8 @@ constexpr int RADIO_RESET = 42, RADIO_BUSY = 40, RADIO_DIO1 = 39;
 constexpr int ANTENNA_SWITCH = 38;  // its supply: always high
 constexpr int LIGHT = 48;           // green, lit when high
 
+// Only the receiver. The buttons connect to ground.
+constexpr int BUTTON_UP = 2, BUTTON_MIDDLE = 3, BUTTON_DOWN = 4;
+constexpr int SCREEN_SCL = 44, SCREEN_SDA = 43, SCREEN_RESET = 6, SCREEN_DC = 5;
+
 }  // namespace pins

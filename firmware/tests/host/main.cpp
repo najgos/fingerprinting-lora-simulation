@@ -12,6 +12,7 @@
 #include <string>
 #include <vector>
 
+#include "chips_player.h"
 #include "hand_player.h"
 #include "littlefs_files.h"
 #include "position_command.h"
@@ -265,15 +266,17 @@ int main(int count, char** values) {
                       " | walk FLASH [--map NAME] [--plan NAME] [--route NAME] [--seed N] [--ppm P] [--erase MS]"
                       " [--program MS] [--calculate MS]"
                       " | receiver FLASH [--seed N] [--ppm P] [--erase MS] [--program MS] [--calculate MS]"
-                      " [--shots DIR]"
+                      " [--shots DIR] [--chips LOG]"
                       " | transmitter FLASH [--seed N] [--ppm P] [--erase MS] [--program MS] [--send-delay US]"
                       " --chips LOG"
                       " | stations PLAN [--seed N] [--ppm A,B,C,D] [--battery MV]"
                       " | position MAPFILE [--seed N] [--numbers FILE] [--particles FILE] [--dump FILE]");
     }
 
+    const bool is_on_chips = args[0] == "receiver" && std::find(args.begin(), args.end(), "--chips") != args.end();
     SimulatedFlash flash(args[1], cut_at);
     int code = args[0] == "format"        ? format(flash, args[2])
+               : is_on_chips              ? play_receiver_on_chips(flash, {args.begin() + 2, args.end()}, std::cin)
                : args[0] == "transmitter" ? play_transmitter(flash, {args.begin() + 2, args.end()}, std::cin)
                                           : run_on_files(flash, args);
     if (flash.operations() > 0 && !flash.save()) code = refuse("the file of the flash cannot be written");
