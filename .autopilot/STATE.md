@@ -6,15 +6,15 @@ Push: yes
 Conversation language: Polish
 Phase: stage loop
 Stage: 5 / 5
-Iteration: 2 / 12
+Iteration: 3 / 12
 No progress: 0 / 2
 Passing: all of E0; all of E1; all of E2; all of E3; all of E4; E5.K1, K2, K6
-Running: none
+Running: builder, iteration 3 of stage 5
 Lock: cse_01YBX8EeGLkXehdB18gRbnXh, since 2026-12-26 18:15
 Waiting for: none
 
 ## Now
-Iteration 2: what the trials share, and the radio trial (E5.K1, K2).
+Iteration 3: the screen trial and the buttons trial, six images (E5.K3, K4, K5, K9), and the minor findings of review 2.
 - The look for the builder of the pictures: scratchpad sketch/receiver-screens-draft-3.png.
 - The user has no devices yet: trials on a board are postponed, not a condition for going on (NOTES.md).
 - No branch but this one may be pushed. Agents are agreed to by the user. Slow commands: run independent ones at the same time.
