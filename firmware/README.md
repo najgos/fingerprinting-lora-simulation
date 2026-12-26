@@ -145,19 +145,20 @@ Everything has a fixed version.
 | [RadioLib](https://github.com/jgromes/RadioLib), which talks to the radio chip; not part of the image yet | 7.8.1 (`2325a38a8`) | MIT |
 | [FatFs](http://elm-chan.org/fsw/ff/) by ChaN, changed by Espressif | R0.15 | its own, like BSD with one clause |
 
-Only fetched, never compiled: [Adafruit seesaw Library](https://github.com/adafruit/Adafruit_Seesaw) 1.8.0 (`0c345c1df`, BSD), which the library of the display names for other displays.
+The library of the display also names the libraries seesaw and SD, for other displays. They are neither fetched nor compiled: empty ones in `stubs/` take their place.
 
 Only used as tools, not part of the image: [PlatformIO Core](https://github.com/platformio/platformio-core) 6.2.0 (Apache-2.0), [esptool](https://github.com/espressif/esptool) 5.6.0 (GPL-2.0-or-later), [pyserial](https://github.com/pyserial/pyserial) 3.5 (BSD-3-Clause).
 
 ## For developers
 
-`sh firmware/tests/setup.sh` and `.venv/bin/python -m pytest -q firmware/tests` run the tests on Debian or Ubuntu, without a board. `pio pkg install -d firmware --skip-dependencies` and then `pio run -d firmware` with PlatformIO Core 6.2.0 compile: without the first command PlatformIO would look up a library in its registry that is pinned here anyway. The merged image is `firmware/.pio/build/usb-disk/firmware.factory.bin`.
+`sh firmware/tests/setup.sh` and `.venv/bin/python -m pytest -q firmware/tests` run the tests on Debian or Ubuntu, without a board. With PlatformIO Core 6.2.0, `pio pkg install -d firmware --no-save -l file://stubs/SD -l file://stubs/seesaw` and then `pio run -d firmware` compile. Without the first command PlatformIO would take the newest SD library from its registry and compile it; it is needed again when `firmware/.pio` was deleted. The merged image is `firmware/.pio/build/usb-disk/firmware.factory.bin`.
 
 - `common/`: what all programs share; `common/board/` needs the board, the rest also runs in the tests. `common/receiver/` is what the person sees on the receiver and what its buttons do, without the hardware: `layout.*` puts a screen in its place, `draw.*` paints it with Adafruit GFX. `radio.*` is the driver of the radio chip for stations and receiver, `station_device.*` and `station_radio.*` are the whole station, `receiver/receiver_device.*` with `receiver_radio.*`, `receiver_flash.*` and `screen_painter.*` the whole receiver. They reach pins, bus and clock only through `hardware.h`, the display through its library. `common/littlefs/` is littlefs with a change that keeps files from being overwritten: do not replace it without reading its README
 - `PYTHONPATH=. .venv/bin/python firmware/tests/draw_screens.py --out DIR` draws all kinds of screens of the receiver into `DIR/sheet.png`
 - `firmware/docs/receiver-screens.png` is such a sheet; draw it again when a screen changes
 - `bringup/`: the trial program and the serial tool
 - `tests/`: the tests, in Python. `tests/build_host.py --out DIR` compiles `tests/host/` together with `common/` for the computer, with a simulated flash, radio, display and USB. `fwhost transmitter FLASH --chips LOG` plays a whole station with its radio chip and writes down everything that happens at its pins; `fwhost receiver FLASH --chips LOG` does the same with the receiver, its display, buttons and battery. `tests/old-data/` holds the flash of older versions, which newer ones must be able to read
+- `stubs/`: empty libraries in place of two that nothing here uses, see `platformio.ini`
 - `partitions.csv`: 1.25 MB for the program, 6.7 MB for files. All programs must keep it, so that the files survive a change of the program
 - The disk is announced when the program starts, in the constructor of `UsbDriver`. The class `USBMSC` of the Arduino core must not be used beside it
 - GPIO21, the yellow light of the XIAO, must never be an output: a button of the radio board connects it to ground

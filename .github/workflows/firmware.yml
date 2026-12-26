@@ -32,8 +32,13 @@ jobs:
       - name: Compile
         run: |
           python -m pip install platformio==6.2.0
-          python -m platformio pkg install -d firmware --skip-dependencies  # only the versions in platformio.ini
+          python -m platformio pkg install -d firmware --no-save -l file://stubs/SD -l file://stubs/seesaw
           python -m platformio run -d firmware
+      - name: Check that every library has a fixed version
+        run: |
+          # a library from PlatformIO's registry, taken in its newest version, has no address in its file .piopm
+          grep -r --include=.piopm -o '"uri": .*' firmware/.pio/libdeps
+          if grep -r --include=.piopm -L '"uri": "' firmware/.pio/libdeps | grep .; then exit 1; fi
       - name: Collect the images for address 0
         run: |
           mkdir images
