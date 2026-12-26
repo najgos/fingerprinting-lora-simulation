@@ -79,6 +79,6 @@
 - stage 5, review 2 | for the instructions: do not repeat `again` endlessly at SF 12, a test sends 3 s there
 - stage 5, review 2 | the fix in usb_driver.cpp (no listener without a disk) has no test that fails without it; the emulator has no USB
 - stage 5, iteration 3 | for the instructions: the screen trial says its lines also without a display, two every 5 s, so after about 4 minutes `log` no longer shows the reason of the start; very fast bounces of a button can be counted too low
-- stage 5, review 3 | buttons_trial.cpp `measure_battery`: no test covers `!battery_.is_steady()` (a dip at power-up told as the first line); `text.insert(text.size() - 1, " ")` depends on the form of the receiver's text
-- stage 5, review 3 | screen_trial.cpp `run`: `to be seen now: ...` comes with every picture in every round and pushes the start and the words out of `log`; only in the first round and after `rotation N` would do
-- stage 5, review 3 | tests/host/trial_player.cpp: the names of the trials stand in two places, and an unknown one plays the radio trial
+- stage 5, iteration 4 | the wiring of supply and ground in firmware/README.md is from the user's two drawings of 2026-12-24 (transmitter x4, receiver), looked at again
+- stage 5, iteration 4 | a measurement during which one or all stations are silent runs to its end and counts as done, with only a red `silent`; the instructions warn. A question on the screen would be a new wish: name it in the final report
+- stage 5, iteration 4 | from general knowledge, not from code: names of buttons on the pages of GitHub and Windows, "up to 0.1 V beside the multimeter", "-80 dBm in one room", "at least 1 m apart"
