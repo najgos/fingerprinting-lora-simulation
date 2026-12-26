@@ -4,10 +4,6 @@ namespace {
 
 constexpr uint32_t KEPT_ROWS = 4;  // for the names of files that were not taken over
 
-uint32_t milliseconds(int64_t time) {
-    return static_cast<uint32_t>(time / 1000);
-}
-
 const char* reason_of(Status status) {
     switch (status) {
         case Status::interrupted: return "the copying was interrupted, copy again";
@@ -46,40 +42,28 @@ void add_kept(Screen& screen, const std::vector<std::string>& kept) {
 
 void UsbDiskByHand::happened(UsbEvent::Kind kind, int64_t time) {
     now_ = time;
-    const uint32_t now = milliseconds(time);
-    switch (kind) {
-        case UsbEvent::connected: return session_.connected(now);
-        case UsbEvent::suspended: return session_.suspended(now);
-        case UsbEvent::resumed: return session_.resumed(now);
-        case UsbEvent::ejected:
-            is_used_ = true;
-            return session_.ejected(now);
-        case UsbEvent::written:
-            is_used_ = true;
-            result_.clear();
-            return session_.written(now);
-    }
+    if (kind == UsbEvent::ejected || kind == UsbEvent::written) is_used_ = true;
+    if (kind == UsbEvent::written) result_.clear();
+    session_.happened(kind, session_time(time));
 }
 
 int64_t UsbDiskByHand::wake_at() const {
-    const std::optional<uint32_t> wake = session_.wake_at();
-    if (!wake) return NEVER;
-    return (now_ / 1000 + static_cast<int32_t>(*wake - milliseconds(now_))) * 1000;  // the 32 bits may overflow
+    return ::wake_at(session_, now_);
 }
 
 void UsbDiskByHand::run(int64_t now) {
     now_ = now;
-    session_.run(milliseconds(now));
+    session_.run(session_time(now));
 }
 
 bool UsbDiskByHand::keep_away(int64_t now) {
     now_ = now;
-    return session_.start_measurement(milliseconds(now));
+    return session_.start_measurement(session_time(now));
 }
 
 void UsbDiskByHand::let_come(int64_t now) {
     now_ = now;
-    session_.finish_measurement(milliseconds(now));
+    session_.finish_measurement(session_time(now));
 }
 
 // --- what the session does -------------------------------------------------------------------------------------------

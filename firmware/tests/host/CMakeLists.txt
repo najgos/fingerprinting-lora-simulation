@@ -26,9 +26,31 @@ add_library(gfx STATIC ${GFX}/Adafruit_GFX.cpp)
 target_include_directories(gfx SYSTEM PUBLIC ${GFX} arduino)
 target_compile_definitions(gfx PUBLIC ARDUINO=10800)
 
+# Apart from the program: with the definitions of `gfx` it would look for the Arduino core.
+set(RADIOLIB ${DEPS}/radiolib/src)
+add_library(radio STATIC
+    ${FIRMWARE}/common/radio.cpp
+    ${RADIOLIB}/Hal.cpp
+    ${RADIOLIB}/Module.cpp
+    ${RADIOLIB}/modules/SX126x/SX1262.cpp
+    ${RADIOLIB}/modules/SX126x/SX126x.cpp
+    ${RADIOLIB}/modules/SX126x/SX126x_LR_FHSS.cpp
+    ${RADIOLIB}/modules/SX126x/SX126x_commands.cpp
+    ${RADIOLIB}/modules/SX126x/SX126x_config.cpp
+    ${RADIOLIB}/protocols/PhysicalLayer/PhysicalLayer.cpp
+    ${RADIOLIB}/utils/CRC.cpp
+    ${RADIOLIB}/utils/ConvCode.cpp
+    ${RADIOLIB}/utils/Utils.cpp)
+target_include_directories(radio PRIVATE ${FIRMWARE}/common)
+target_include_directories(radio SYSTEM PRIVATE ${RADIOLIB})
+set_source_files_properties(${FIRMWARE}/common/radio.cpp PROPERTIES COMPILE_OPTIONS "-Wall;-Wextra")
+
 add_executable(fwhost
     main.cpp
+    device_events.cpp
     hand_player.cpp
+    played_board.cpp
+    played_radio.cpp
     position_command.cpp
     receiver_player.cpp
     scan_player.cpp
@@ -37,12 +59,15 @@ add_executable(fwhost
     simulated_flash.cpp
     site_commands.cpp
     station_player.cpp
+    transmitter_player.cpp
     walk_player.cpp
+    ${FIRMWARE}/common/battery.cpp
     ${FIRMWARE}/common/crc32.cpp
     ${FIRMWARE}/common/cycle_clock.cpp
     ${FIRMWARE}/common/disk_session.cpp
     ${FIRMWARE}/common/fat_volume.cpp
     ${FIRMWARE}/common/frame.cpp
+    ${FIRMWARE}/common/light.cpp
     ${FIRMWARE}/common/littlefs_files.cpp
     ${FIRMWARE}/common/live_position.cpp
     ${FIRMWARE}/common/map.cpp
@@ -67,7 +92,9 @@ add_executable(fwhost
     ${FIRMWARE}/common/scan_files.cpp
     ${FIRMWARE}/common/serial_files.cpp
     ${FIRMWARE}/common/station.cpp
+    ${FIRMWARE}/common/station_device.cpp
     ${FIRMWARE}/common/station_files.cpp
+    ${FIRMWARE}/common/station_radio.cpp
     ${FIRMWARE}/common/store.cpp
     ${FIRMWARE}/common/text.cpp
     ${FIRMWARE}/common/usb_disk.cpp
@@ -79,7 +106,7 @@ target_compile_options(fwhost PRIVATE -Wall -Wextra)
 # The chip has no hardware for double.
 set_source_files_properties(${FIRMWARE}/common/live_position.cpp ${FIRMWARE}/common/random_numbers.cpp
     PROPERTIES COMPILE_OPTIONS -Werror=double-promotion)
-target_link_libraries(fwhost PRIVATE littlefs fatfs gfx)
+target_link_libraries(fwhost PRIVATE littlefs fatfs gfx radio)
 
 # Random use of the store, see test_histories.py.
 add_executable(store_histories

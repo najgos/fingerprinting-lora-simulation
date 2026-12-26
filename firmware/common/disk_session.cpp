@@ -1,5 +1,6 @@
 #include "disk_session.h"
 
+#include "times.h"
 #include "usb_disk.h"
 
 namespace {
@@ -34,6 +35,16 @@ std::optional<uint32_t> DiskSession::wake_at() const {
     const uint32_t save_at = last_write_ + SAVE_AFTER_MS;
     if (!asleep_) return save_at;
     return save_waits_ && is_due(save_at, leave_at_) ? save_at : leave_at_;
+}
+
+void DiskSession::happened(UsbEvent::Kind kind, uint32_t now) {
+    switch (kind) {
+        case UsbEvent::connected: return connected(now);
+        case UsbEvent::suspended: return suspended(now);
+        case UsbEvent::resumed: return resumed(now);
+        case UsbEvent::written: return written(now);
+        case UsbEvent::ejected: return ejected(now);
+    }
 }
 
 void DiskSession::connected(uint32_t now) {
@@ -133,4 +144,14 @@ Status DiskSession::save(bool deletions) {
         driver_.failed(status);
     }
     return status;
+}
+
+uint32_t session_time(int64_t now) {
+    return static_cast<uint32_t>(now / 1000);
+}
+
+int64_t wake_at(const DiskSession& session, int64_t now) {
+    const std::optional<uint32_t> wake = session.wake_at();
+    if (!wake) return NEVER;
+    return (now / 1000 + static_cast<int32_t>(*wake - session_time(now))) * 1000;  // the 32 bits may overflow
 }

@@ -69,13 +69,7 @@ void UsbDriver::run(DiskSession& session) {
             break;
         }
         happened(event);
-        switch (event.kind) {
-            case UsbEvent::connected: session.connected(event.time); break;
-            case UsbEvent::suspended: session.suspended(event.time); break;
-            case UsbEvent::resumed: session.resumed(event.time); break;
-            case UsbEvent::written: session.written(event.time); break;
-            case UsbEvent::ejected: session.ejected(event.time); break;
-        }
+        session.happened(event.kind, event.time);
     }
 }
 

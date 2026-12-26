@@ -4,12 +4,8 @@
 
 #include <optional>
 
+#include "frame.h"
 #include "store.h"
-
-struct Signal {  // as the radio chip reports it
-    uint8_t rssi;  // RssiPkt, in steps of -0.5 dBm
-    int8_t snr;    // SnrPkt, in steps of 0.25 dB
-};
 
 std::string signal_text(const Signal& signal);  // `-61.5,9.25`, as in a row
 

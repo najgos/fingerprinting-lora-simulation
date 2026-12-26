@@ -16,6 +16,7 @@
 #include <optional>
 
 #include "store.h"
+#include "usb_events.h"
 
 // What the session needs from the USB driver and the display.
 class DiskDriver {
@@ -58,6 +59,7 @@ public:
     void run(uint32_t now);  // to be called often, after the events that happened before `now`
     std::optional<uint32_t> wake_at() const;  // or when this time comes; none while nothing is due by itself
 
+    void happened(UsbEvent::Kind kind, uint32_t now);  // calls the one of these that belongs to it
     void connected(uint32_t now);  // the computer has set the device up
     void written(uint32_t now);    // the computer has changed the image
     void ejected(uint32_t now);
@@ -96,3 +98,7 @@ private:
     uint32_t last_write_ = 0;   // when `save_waits_`
     uint32_t leave_at_ = 0;     // when asleep
 };
+
+// For a clock in microseconds that does not overflow.
+uint32_t session_time(int64_t now);
+int64_t wake_at(const DiskSession& session, int64_t now);  // or NEVER

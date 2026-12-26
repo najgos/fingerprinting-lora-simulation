@@ -8,9 +8,7 @@
 #include <cstdint>
 
 #include "frame.h"
-
-// Of `wake_at` of scans and walks: at once, or only when something else has happened.
-constexpr int64_t NOW = INT64_MIN, NEVER = INT64_MAX;
+#include "times.h"
 
 // Never reads a clock. Every time is in microseconds of the receiver's own clock. The calls come in the order of their
 // times.

@@ -1,12 +1,10 @@
 #include "hand_player.h"
 
 #include <algorithm>
-#include <fstream>
 #include <iostream>
-#include <iterator>
 #include <sstream>
 
-#include "fat_volume.h"
+#include "device_events.h"
 #include "shot.h"
 #include "site_commands.h"
 #include "text.h"
@@ -39,42 +37,6 @@ std::optional<Command> read_command(const std::string& text) {
         if (value == names[i]) return command;
     }
     return {};
-}
-
-std::optional<UsbEvent::Kind> read_usb(const std::string& text) {
-    if (text == "connect") return UsbEvent::connected;
-    if (text == "eject") return UsbEvent::ejected;
-    if (text == "suspend") return UsbEvent::suspended;
-    if (text == "resume") return UsbEvent::resumed;
-    return {};
-}
-
-// `copy NAME FILE` or `delete NAME`: the name of the file on the disk may have spaces.
-struct DiskChange {
-    std::string name;
-    std::string file;  // of this computer, to be copied; empty for `delete`
-};
-
-std::optional<DiskChange> read_disk_change(const std::string& text) {
-    const std::string copy = "copy ", remove = "delete ";
-    if (text.rfind(remove, 0) == 0) return DiskChange{text.substr(remove.size()), ""};
-    const size_t space = text.rfind(' ');
-    if (text.rfind(copy, 0) != 0 || space <= copy.size()) return {};
-    return DiskChange{text.substr(copy.size(), space - copy.size()), text.substr(space + 1)};
-}
-
-bool carry_out(const DiskChange& change, uint8_t* image, uint32_t size) {
-    FatVolume disk(image, size);  // the drive 0 of FatFs
-    const std::string path = "0:/" + change.name;
-    if (change.file.empty()) return f_unlink(path.c_str()) == FR_OK;
-    std::ifstream from(change.file, std::ios::binary);
-    if (!from) return false;
-    const std::vector<char> content(std::istreambuf_iterator<char>(from), {});
-    FIL file;
-    if (f_open(&file, path.c_str(), FA_WRITE | FA_CREATE_ALWAYS) != FR_OK) return false;
-    UINT written = 0;
-    const bool is_written = f_write(&file, content.data(), content.size(), &written) == FR_OK;
-    return f_close(&file) == FR_OK && is_written && written == content.size();
 }
 
 }  // namespace

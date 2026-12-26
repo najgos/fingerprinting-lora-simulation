@@ -80,5 +80,3 @@ private:
     size_t next_ = 0;     // the first event the receiver has not been told
     size_t fetched_ = 0;  // the first event after the latest flash operation
 };
-
-bool read_milliseconds(const std::string& text, int64_t& microseconds);

@@ -10,6 +10,11 @@ struct RadioSettings {
     uint8_t spreading_factor;  // 7 to 12
     int8_t power;              // dBm, as the chip takes it: whole, rounded down
     uint8_t payload;           // bytes of a frame, 10 to 255
+
+    bool operator==(const RadioSettings& other) const {
+        return frequency == other.frequency && bandwidth == other.bandwidth && power == other.power &&
+               spreading_factor == other.spreading_factor && payload == other.payload;
+    }
 };
 
 bool low_data_rate_optimisation(const RadioSettings& radio);  // on for symbols longer than 16 ms

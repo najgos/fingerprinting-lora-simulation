@@ -13,6 +13,11 @@ struct Frame {
     uint16_t battery;  // mV; travels in steps of 20
 };
 
+struct Signal {  // as the radio chip reports it
+    uint8_t rssi;  // RssiPkt, in steps of -0.5 dBm
+    int8_t snr;    // SnrPkt, in steps of 0.25 dB
+};
+
 void make_frame(const Frame& frame, uint8_t* bytes, uint8_t payload);  // `payload` bytes, at least FRAME_BYTES
 
 // False when these bytes are no frame, or none of this site.

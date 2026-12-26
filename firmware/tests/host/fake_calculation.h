@@ -3,6 +3,7 @@
 
 #include <optional>
 
+#include "device_events.h"
 #include "receiver_player.h"
 #include "walk.h"
 

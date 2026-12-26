@@ -22,6 +22,7 @@
 #include "station_player.h"
 #include "store.h"
 #include "text.h"
+#include "transmitter_player.h"
 #include "usb_disk.h"
 #include "usb_events.h"
 #include "walk_player.h"
@@ -221,7 +222,7 @@ bool is_complete(const std::vector<std::string>& args) {
     for (const char* command : {"list", "disk-session", "serial", "usb-events", "station", "radio"}) {
         if (args[0] == command) return args.size() == 2;
     }
-    if (args[0] == "walk" || args[0] == "receiver") return args.size() >= 2;
+    if (args[0] == "walk" || args[0] == "receiver" || args[0] == "transmitter") return args.size() >= 2;
     if (args[0] == "plan" || args[0] == "map" || args[0] == "scan") return args.size() >= 3;
     if (args[0] == "route") return args.size() == 5 && args[3] == "--site";
     if (args[0] == "disk-import") return args.size() == 4 && (args[3] == "--eject" || args[3] == "--unplug");
@@ -265,12 +266,16 @@ int main(int count, char** values) {
                       " [--program MS] [--calculate MS]"
                       " | receiver FLASH [--seed N] [--ppm P] [--erase MS] [--program MS] [--calculate MS]"
                       " [--shots DIR]"
+                      " | transmitter FLASH [--seed N] [--ppm P] [--erase MS] [--program MS] [--send-delay US]"
+                      " --chips LOG"
                       " | stations PLAN [--seed N] [--ppm A,B,C,D] [--battery MV]"
                       " | position MAPFILE [--seed N] [--numbers FILE] [--particles FILE] [--dump FILE]");
     }
 
     SimulatedFlash flash(args[1], cut_at);
-    int code = args[0] == "format" ? format(flash, args[2]) : run_on_files(flash, args);
+    int code = args[0] == "format"        ? format(flash, args[2])
+               : args[0] == "transmitter" ? play_transmitter(flash, {args.begin() + 2, args.end()}, std::cin)
+                                          : run_on_files(flash, args);
     if (flash.operations() > 0 && !flash.save()) code = refuse("the file of the flash cannot be written");
     if (show_operations) std::cerr << "operations " << flash.operations() << "\n";
     std::cout.flush();
