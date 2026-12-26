@@ -369,6 +369,44 @@ At every begin of sending (SetTx) or listening (SetRx) the chip has, since its l
   - `emulator end DEVICE STARTS FAULTS`: 1 and 0.
 - The receiver holds `plan.csv` of the site "emulator" of the program (10 x 10 m, spacing 10 m, 5 frames per direction, sub-band 869.4-869.65, 250 kHz, the rest as by default), a map of it (the only file of its kind) and a route. It does, by its buttons, a complete scan, in which at least 98 % of the frames are recorded, then one walk with map and route of at least 10 updates and 2 checkpoints, ended by `Finish walk`. The station has the same plan, the played radio brings it the frames of the three others in step, and it sends at least 50 frames, hardly a cycle left out (at most 1 in 11).
 
+### Stage 5
+**The trials** `radio-trial`, `screen-trial` and `buttons-trial` use the drivers and pins of the devices, need no other part than their own, and never touch the partition `files`. Each talks through the serial port of the USB cable and understands words that end with Enter (CR, LF or both): `log` shows all lines since the start again (at least the last 100), each trial has more. Lines are plain ASCII. On the board each begins with its time.
+
+`fwhost radio-trial|screen-trial|buttons-trial [options] --chips LOG` plays them, with events on stdin and the LOG as in stage 4; exit code 0 after `off` or the end of stdin. Events for all: `serial HEX`, `off`. The program prints `US text LINE` for every line, without the time that stands before it on the board, and for the radio `US sent HEX` as `transmitter`. The first line is `start: ` and the reason for the start.
+
+**New faults of the played radio**, as events for the radio trial, `transmitter ... --chips` and `receiver ... --chips`, allowed at 0:
+- `clock MV`: from now on the oscillator needs at least this supply at DIO3 (at the beginning 1700). With less it does not start: the chip answers, but reports it in its device errors (command 0x17, bit 5) after a calibration and after SetTx or SetRx, and goes back to standby instead of sending or listening. With `clock 5000` it never runs.
+- `dio1 off`, `dio1 on`: the wire of DIO1 is broken (always low), or whole again.
+
+**Radio trial.** `[--seed N] [--ppm P] [--send-delay US] [--late US]`, further events `frame HEX RSSI SNR`, `radio off`, `radio on`, `radio restart` as in stage 4. `--late` (0 to 100000, default 0): so much later than its last symbol the chip tells that a frame has arrived; the end of its own frames it tells at once. 869.525 MHz, 125 kHz, SF 9, 14 dBm, frames of 10 bytes of its own format, the rest as in the devices.
+- It begins by itself, and again after the word `again`, and ends at most 15 s later. Lines: `chip: ok` or `chip: no answer`; `clock 1.8 V: ok` or `clock 1.8 V: FAILED...`, the same for `3.0 V`, both always tried, 1.8 V first; `end of sending: ok` or `end of sending: FAILED...`; `send delay: N us`, from the command to the first symbol, within 50 us; last `RESULT: ok` or `RESULT: FAILED, ` and what is wrong. A test that makes no sense after a fault may be left out. If the clock runs only with 3.0 V, the RESULT says so and names `3.0 V`. `RESULT: ok` needs all of them good.
+- After `RESULT: ok` it listens, with the usual 1.8 V, and the green light is lit; after `RESULT: FAILED` the light blinks fast, as in a station.
+- Every board that listens answers a question of another one. `ping` sends 10 questions, one every 10 to 12 times their time on air, and tells for each `ping N: here R dBm, S dB, there R dBm, S dB` (`here`: the answer as this board received it, `there`: the question as the other one did; R whole and rounded down, S with one decimal) or `ping N: no answer`, and at the end `PING: N of 10 answered, a frame is told L us late`, without the last part when none was answered. L is half of the round trip less everything known, within 100 us: so much later than its true end a frame is told. For that an answer leaves at a fixed time after the question was told.
+- `sf 7` to `sf 12` changes the spreading factor, until the start. Both boards need the same.
+- It sends, answers included, at most a tenth of the time as long as `ping` is not asked for on both boards at once.
+
+**Screen trial.** Shows for 3 to 8 s each, again and again, and tells when a picture is whole: `picture N NAME, T ms` (T: how long drawing it took). The first is whole at most 1.5 s after power-up. As the person sees it, 240 x 240, dots counted from 0:
+1. `edges`: black, a white line 1 dot wide all around at the outermost dots, black inside of it; squares of 40 x 40 dots at 10 to 49 or 190 to 229: upper left red, upper right green, lower left blue, lower right yellow; within 60 to 179 an arrow up and the word `up`.
+2. to 5. `red`, `green`, `blue`, `white`: the whole screen in that full colour (565: F800, 07E0, 001F, FFFF).
+6. `dots`: every second dot white, the others black, like a chessboard.
+
+`rotation 0` to `rotation 3` turns the picture so many times by 90 degrees to the right as against `rotation 0`, and begins again with picture 1. `rotation 0` is that of the receiver, a constant that both share. Bus and pins as in stage 4.
+
+**Buttons trial.** Events `low B`, `high B`, `battery MV` as in stage 4. Lines:
+- `up pressed` (`middle`, `down`) at most 100 ms after the first contact; `up released after N ms, C changes` at most 200 ms after letting go: N from the first contact to the last change, within 2 ms; C counts every change of the pin during that press, bounces included, so 2 for a clean one.
+- `up is held down since the start` within 4 s, when that is so; it counts as pressed only after it was let go.
+- `RESULT: ok`, once, as soon as each of the three was pressed and let go.
+- `battery V.VV V`, the voltage of the cell, within 8 s of the start, then after a change of at least 0.02 V, at most every 5 s.
+- The green light is lit while any button is pressed.
+
+**Station and receiver with a radio that cannot work.** A station whose chip answers but does not get its frames away or does not tell their end (`clock 3000`, `dio1 off`) blinks fast at most 10 s plus 12 periods later and as long as that lasts; at most so long after the repair it sends and blinks its number again. The receiver shows `RADIO FAILED` when its clock stands still: at most 10 s after power-up in the main menu, or otherwise at most 10 s after the screen before a scan or walk has come. A chip that restarts every 15 s is no fault for the light.
+
+**Images.** The artifact and the emulator run have also `radio-trial.bin`, `screen-trial.bin` and `buttons-trial.bin`, from environments of these names; everything said under stage 4 about the three images holds for all six.
+
+**`firmware/README.md`** holds in tables: every image in backticks in the first column and what it is for; the wiring, a row for each of `SCL`, `SDA`, `RES`, `DC`, `up`, `middle`, `down`, `battery` with the name on the XIAO (`D7`) and `GPIO44` in columns of their own; the licences. It explains in backticks every message of the receiver that asks for something, in the exact words, and the words and answers of the trials. Links lead to something that exists.
+
+**`README.md` and `docs/device-files.md`** get exactly the texts of `APPROVED` in `verify.py`, once contract 10 is approved.
+
 ### Images
 **GitHub Actions:** `.github/workflows/firmware.yml` runs on every push: `pytest firmware/tests` (its closing line `N passed in ...` stands in the log), then the images. `firmware/platformio.ini` pins the platform by its release address; every line of `lib_deps` ends with `#` and a commit (40 digits) or a version tag. `firmware/partitions.csv` has one app partition and the data partition `files`. The artifact `firmware-images` holds one merged image per environment, to be flashed at address 0, here `usb-disk.bin`. It holds boot loader, partition table and app and ends before the partition `files`, so flashing keeps the files. The storage of the artifacts cannot be reached from the cloud container, so the log tells what was uploaded (both the upload and the download print the digest of the artifact, no other step comes between except a repeated download and a `sleep`, the script of the describing step is fixed, see below, and the word `uploaded` appears nowhere else in the workflow): right after `actions/upload-artifact` (with `path: images/`) the job fetches the artifact `firmware-images` with `actions/download-artifact` into the fresh folder `uploaded`, and the next step, "Describe the images", prints facts about each file in `uploaded/`: `image NAME SIZE`, and `bytes NAME OFFSET HEX` for 16 bytes at 0, 3072 at 32768 (the partition table) and 16 at 65536 (the app).
 
