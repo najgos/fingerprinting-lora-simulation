@@ -69,3 +69,10 @@
 - stage 4, review 1 | layout.cpp `place_next`: the number of the next checkpoint can stand nearer to another checkpoint than to its own (zigzag routes); refuse such places
 - stage 4, iteration 2 | recordings can differ from those without `--chips` when a press falls into the few ms before the new screen is whole (it counts for the old one), and when the calculation is much slower than the updates (1500 ms at 207 or 412 ms): 18 of 1400 random sessions
 - stage 4, iteration 2 | untried without a board: 40 MHz on the display, the short reset, processor time for painting, button interrupts
+- stage 4, review 2 | receiver_device.cpp `time_ += flash_.busy() - busy;`: no test notices when it is missing; needed: a slow erase right at a start
+- stage 4, review 2 | screen_painter.cpp `left_ = BANDS;`: no test notices `BANDS - band_`; compare the dots of the display when a screen comes in the middle of a drawing
+- stage 4, review 2 | no test fails without `if (stays)` (receiver.cpp `appeared`), without the case of a button held at power-up (receiver_device.cpp `begin`; its bounce when let go is no press), without `frames_.clear()` (receiver_radio.cpp)
+- stage 4, review 2 | for the tasks on the board, from reading: receiver_flash.cpp `sleep_until` in the middle of a flash operation can use up the wake-up of a button, then a queued change waits up to 0.5 s; `wake_at()` should know of it
+- stage 4, review 2 | chips_player.cpp:94: with the power off at time 0 the test host goes on with an unmounted littlefs (heap-use-after-free, test program only)
+- stage 4, review 2 | screen_painter.h `on_screen()` is only for the test host, but the device copies every screen for it
+- stage 4, review 2 | screen_painter.cpp `run`: a new screen starts the round of 30 bands anew; if screens came faster than a round, `appeared` would never come (played: 23 ms per round against 50 ms). Let a round end first, or measure on the board
