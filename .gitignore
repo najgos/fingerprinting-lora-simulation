@@ -6,3 +6,6 @@ __pycache__/
 /data/
 /data-backup/
 /output/
+/firmware/.deps/
+/firmware/.pio/
+/firmware/build/

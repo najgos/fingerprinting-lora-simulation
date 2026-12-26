@@ -1,0 +1,6 @@
+# The flash of the board, 8 MB. All programs use this table, so another program finds the files of the one before.
+# There are no slots for updates over the air: everything the programs do not need is for files.
+# Name, Type, SubType,  Offset,   Size
+nvs,    data, nvs,      0x9000,   0x5000
+app,    app,  factory,  0x10000,  0x140000
+files,  data, littlefs, 0x150000, 0x6B0000

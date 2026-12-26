@@ -1,0 +1,124 @@
+# Tests the code of the firmware on the computer, compiles the images for the board and leaves them to download:
+# firmware/README.md tells how to flash them. A second job lets station and receiver work in an emulator of the chip.
+name: Firmware
+
+on:
+  push:
+  workflow_dispatch:  # the button "Run workflow", offered once this file is on the default branch
+
+permissions:
+  contents: read
+
+jobs:
+  firmware:
+    runs-on: ubuntu-latest
+    env:
+      PLATFORMIO_SETTING_ENABLE_TELEMETRY: "no"
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
+        id: python
+        with:
+          python-version: "3.13"
+      - name: Install what the tests need
+        run: sh firmware/tests/setup.sh
+      - name: Run the tests
+        run: .venv/bin/python -m pytest -q firmware/tests
+      - name: Keep the compiler and the Arduino core between runs
+        uses: actions/cache@v6
+        with:
+          path: ~/.platformio
+          key: platformio-6.2.0-${{ steps.python.outputs.python-version }}-${{ hashFiles('firmware/platformio.ini') }}
+      - name: Compile
+        run: |
+          python -m pip install platformio==6.2.0
+          python -m platformio pkg install -d firmware --no-save -l file://stubs/SD -l file://stubs/seesaw
+          python -m platformio run -d firmware
+      - name: Check that every library has a fixed version
+        run: |
+          # a library from PlatformIO's registry, taken in its newest version, has no address in its file .piopm
+          grep -r --include=.piopm -o '"uri": .*' firmware/.pio/libdeps
+          if grep -r --include=.piopm -L '"uri": "' firmware/.pio/libdeps | grep .; then exit 1; fi
+      - name: Collect the images for address 0
+        run: |
+          mkdir images
+          for name in transmitter receiver usb-disk radio-trial screen-trial buttons-trial; do
+            cp "firmware/.pio/build/$name/firmware.factory.bin" "images/$name.bin"
+          done
+      - uses: actions/upload-artifact@v7
+        with:
+          name: firmware-images
+          path: images/
+          if-no-files-found: error
+      # Now and then GitHub does not find an artifact that it has just taken, so there are three tries.
+      - uses: actions/download-artifact@v8
+        id: first
+        continue-on-error: true
+        with:
+          name: firmware-images
+          path: uploaded
+      - if: steps.first.outcome == 'failure'
+        run: sleep 20
+      - uses: actions/download-artifact@v8
+        id: second
+        if: steps.first.outcome == 'failure'
+        continue-on-error: true
+        with:
+          name: firmware-images
+          path: uploaded
+      - if: steps.second.outcome == 'failure'
+        run: sleep 60
+      - uses: actions/download-artifact@v8
+        if: steps.second.outcome == 'failure'
+        with:
+          name: firmware-images
+          path: uploaded
+      - name: Describe the images
+        run: |
+          # size, boot loader, partition table and start of the app: so the log alone shows what was uploaded
+          set -o pipefail
+          for image in uploaded/*; do
+            name=$(basename "$image")
+            size=$(stat -c %s "$image")
+            echo "image $name $size"
+            for part in 0:16 32768:3072 65536:16; do
+              hex=$(od -An -v -tx1 -j "${part%:*}" -N "${part#*:}" "$image" | tr -d ' \n')
+              echo "bytes $name ${part%:*} $hex"
+            done
+          done
+      - name: Install the libraries of the emulator
+        run: |
+          sudo apt-get update
+          sudo env DEBIAN_FRONTEND=noninteractive apt-get install -y libslirp0 libpixman-1-0 libgcrypt20 libsdl2-2.0-0
+      - name: Start each image in the emulator
+        run: PYTHONPATH=. .venv/bin/python firmware/tests/emulator.py --images images --builds firmware/.pio/build
+
+  # Nothing of this job is for a board. It runs beside the other one, to save time.
+  devices:
+    runs-on: ubuntu-latest
+    env:
+      PLATFORMIO_SETTING_ENABLE_TELEMETRY: "no"
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
+        id: python
+        with:
+          python-version: "3.13"
+      - name: Install what the tests need
+        run: sh firmware/tests/setup.sh
+      - name: Keep the compiler and the Arduino core between runs
+        uses: actions/cache@v6
+        with:
+          path: ~/.platformio
+          key: platformio-6.2.0-${{ steps.python.outputs.python-version }}-${{ hashFiles('firmware/platformio.ini') }}
+      - name: Compile station and receiver with played radio, buttons and battery
+        run: |
+          python -m pip install platformio==6.2.0
+          python -m platformio pkg install -d firmware --no-save -l file://stubs/SD -l file://stubs/seesaw
+          python -m platformio run -d firmware -e transmitter-emulator -e receiver-emulator
+      - name: Install the libraries of the emulator
+        run: |
+          sudo apt-get update
+          sudo env DEBIAN_FRONTEND=noninteractive apt-get install -y libslirp0 libpixman-1-0 libgcrypt20 libsdl2-2.0-0
+      - name: Let them work in the emulator
+        run: PYTHONPATH=. .venv/bin/python firmware/tests/emulator.py --devices --builds firmware/.pio/build
