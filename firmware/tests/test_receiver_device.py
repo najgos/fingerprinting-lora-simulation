@@ -9,7 +9,7 @@ import subprocess
 
 import numpy as np
 import pytest
-from conftest import SCAN, Host, answers, fill, putting, request
+from conftest import CLOCK_MV, SCAN, SCREEN_ROTATION, Host, answers, fill, putting, request
 from draw_screens import SESSIONS
 from PIL import Image
 from test_plan import PLAN, larger_plan
@@ -69,12 +69,21 @@ class Panel:
                 self.settings[self.command] += values
                 if self.command == 0x2C:
                     (x0, x1), (y0, y1) = (np.frombuffer(self.settings[c], ">u2") for c in (0x2A, 0x2B))
-                    self.dots[y0:y1 + 1, x0:x1 + 1] = np.frombuffer(values, ">u2").reshape(y1 + 1 - y0, x1 + 1 - x0)
+                    self.addressed()[y0:y1 + 1, x0:x1 + 1] = np.frombuffer(values, ">u2").reshape(
+                        y1 + 1 - y0, x1 + 1 - x0)
+
+    def addressed(self):
+        """The memory as the program counts its dots now."""
+        order, = self.settings[0x36]
+        assert not order & 0x08  # red and blue are not exchanged
+        dots = self.dots[::-1] if order & 0x80 else self.dots
+        dots = dots[:, ::-1] if order & 0x40 else dots
+        return dots.T if order & 0x20 else dots
 
     def picture(self):
-        """What the person sees, with 8 bits for each color. The display has 240 of the 320 rows."""
-        dots = self.dots[80:]
-        assert self.settings[0x36] == b"\xc0"  # counted from the end in both directions, colors as they are
+        """What the person sees, with 8 bits for each color. The display has 240 of the 320 rows, and hangs upside down
+        in its memory. The picture is turned to the right by SCREEN_ROTATION, and the person turns the display back."""
+        dots = np.rot90(self.dots[:240][::-1, ::-1], SCREEN_ROTATION)
         red, green, blue = dots >> 11, dots >> 5 & 63, dots & 31
         return np.dstack([red << 3 | red >> 2, green << 2 | green >> 4, blue << 3 | blue >> 2]).astype(np.uint8)
 
@@ -301,6 +310,17 @@ def test_a_second_failure_is_told_too(play):
     shown, _ = play({"plan.csv": PLAN}, [*first, (8 * S + 300_000, "radio on"), (15 * S, "radio off"),
                                          (20 * S, "look")])
     assert screens(shown).count(RADIO_FAILED) == 2 and looks(shown) == [RADIO_FAILED]
+
+
+def test_an_oscillator_that_stands_still(play):
+    """In the main menu nobody needs it. Told soon after the scan has opened, and later it hears the stations."""
+    events = [(0, f"clock {CLOCK_MV + 1}"), *tap(20 * S, "middle"), *tap(40 * S, "middle", "middle"),
+              (50 * S, f"clock {CLOCK_MV}"), *((60 * S + t, what) for t, what in frames(range(3))),
+              (60 * S + at(2), "look")]
+    shown, _ = play({"plan.csv": PLAN}, events)
+    told = [t for t, _, screen in shown if screen == RADIO_FAILED]
+    assert len(told) == 1 and 20 * S < told[0] < 23 * S
+    assert "1 -60|2 -60|3 -60|4 -60" in looks(shown)[0]
 
 
 # --- files through the serial port -----------------------------------------------------------------------------------

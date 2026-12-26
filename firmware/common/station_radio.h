@@ -17,7 +17,7 @@ public:
     void use(const StationFiles& files);  // begins anew as this station, unless it is that already
     void stop();                          // without good files nothing is sent
     void set_battery(uint16_t millivolts);  // before the first call nothing is sent
-    bool does_not_answer() const;           // the chip, see `Radio`
+    bool has_failed() const;                // the chip, see `Radio`
 
     void run();  // does what is due. To be called at `wake_at()` and whenever something has happened
     int64_t wake_at() const;

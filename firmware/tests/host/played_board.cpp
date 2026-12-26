@@ -29,6 +29,10 @@ const std::string POWER_OFF = "power off";  // nothing that can be read has this
     std::abort();
 }
 
+bool read_voltage(const std::string& event, const std::string& word, uint32_t& millivolts) {
+    return event.rfind(word, 0) == 0 && read_number(event.substr(word.size()), millivolts);
+}
+
 std::string hex_text(const uint8_t* bytes, size_t size) {
     const char* const digits = "0123456789abcdef";
     std::string text;
@@ -99,11 +103,12 @@ std::string PlayedBoard::read_event(const std::string& line) {
         std::string rest;  // a file on the disk may have several spaces in its name
         std::getline(text, rest);
         event.word += rest.substr(0, rest.find_last_not_of(" \r") + 1);
-        uint32_t cell;
-        const bool is_battery = event.word.rfind("battery ", 0) == 0 && read_number(event.word.substr(8), cell);
-        good = is_battery || event.word == "off" || event.word == "radio off" || event.word == "radio on" ||
-               event.word == "radio restart" || read_usb(event.word) || read_disk_change(event.word) ||
-               is_for_person(event.word);
+        uint32_t millivolts;
+        const bool is_voltage = read_voltage(event.word, "battery ", millivolts) ||
+                                read_voltage(event.word, "clock ", millivolts);
+        good = is_voltage || event.word == "off" || event.word == "radio off" || event.word == "radio on" ||
+               event.word == "radio restart" || event.word == "dio1 off" || event.word == "dio1 on" ||
+               read_usb(event.word) || read_disk_change(event.word) || is_for_person(event.word);
     }
     if (good) {
         latest_ = event.time;
@@ -113,6 +118,7 @@ std::string PlayedBoard::read_event(const std::string& line) {
 }
 
 void PlayedBoard::happens(const DeviceEvent& event) {
+    uint32_t millivolts;
     if (event.word == POWER_OFF) return switch_off();
     if (event.word == "off") {
         log_.flush();
@@ -122,8 +128,12 @@ void PlayedBoard::happens(const DeviceEvent& event) {
         if (air_) radio_->arrive(*air_, event.bytes, event.signal, event.word == "frame", now_);
     } else if (event.word.rfind("radio ", 0) == 0) {
         radio_->power(event.word != "radio off", now_);
-    } else if (event.word.rfind("battery ", 0) == 0) {
-        read_number(event.word.substr(8), cell_mv_);
+    } else if (event.word.rfind("dio1 ", 0) == 0) {
+        is_dio1_whole_ = event.word == "dio1 on";
+    } else if (read_voltage(event.word, "clock ", millivolts)) {
+        radio_->set_clock_need(millivolts);
+    } else if (read_voltage(event.word, "battery ", millivolts)) {
+        cell_mv_ = millivolts;
     } else if (event.word == "break") {
         flash_.break_down();
     } else if (event.word.rfind("low ", 0) == 0) {
@@ -204,7 +214,7 @@ void PlayedBoard::wait_until(int64_t time) {
 // The board lets others work only for whole ticks of its clock, and waits awake for the rest: after a short sleep they
 // have done nothing.
 void PlayedBoard::sleep_until(int64_t time) {
-    while (others_ && !is_woken_ && time - now() > AWAKE_US && others_()) {}
+    while (others_ && !is_woken_ && time > now() + AWAKE_US && others_()) {}  // `time` may be NOW
     if (time > now()) go_on_to(time == NEVER ? NEVER : clock_.time_of(time), true);
     is_woken_ = false;
 }
@@ -265,7 +275,7 @@ void PlayedBoard::make_input(int pin, bool pull_up) {
 bool PlayedBoard::read(int pin) {
     go_on_to(now_ + READ_US);
     if (pin == BUSY) return radio_->is_busy(now_);
-    if (pin == DIO1) return radio_->dio1();
+    if (pin == DIO1) return dio1();
     if (const auto button = buttons_.find(pin); button != buttons_.end() && button->second.is_input) {
         return button->second.is_high;
     }
@@ -284,7 +294,7 @@ void PlayedBoard::watch(int pin) {
 }
 
 void PlayedBoard::look_at_dio1() {
-    const bool is_high = radio_->dio1();
+    const bool is_high = dio1();
     if (is_high && !was_high_ && is_watched_) {
         rise_ = now();
         is_woken_ = true;

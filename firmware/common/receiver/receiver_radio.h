@@ -28,7 +28,7 @@ public:
     void run();  // fetches the frames from the chip. To be called at `wake_at()` and when the interrupt pin has risen
     int64_t wake_at() const;
 
-    bool does_not_answer() const;  // the chip, see `Radio`
+    bool has_failed() const;  // the chip, see `Radio`
 
     bool take(HeardFrame& frame);  // the oldest one; false when there is none
 

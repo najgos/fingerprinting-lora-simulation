@@ -10,6 +10,16 @@ import zlib
 import pytest
 
 TESTS = pathlib.Path(__file__).resolve().parent
+PINS = (TESTS.parent / "common/pins.h").read_text(encoding="utf-8")
+
+
+def constant(line):
+    """The number in this line of pins.h, where a person may change it: the tests follow."""
+    return re.search(f"^{line} = ([0-9.]+);", PINS, re.M)[1]
+
+
+SCREEN_ROTATION = int(constant("constexpr int SCREEN_ROTATION"))
+CLOCK_MV = round(1000 * float(constant("constexpr float CLOCK_SUPPLY")))
 SCAN = b"#lorasim-scan,1\n#site,32a93ba7\nnode,direction,station,seq,rssi_dbm,snr_db\n1,1,0,0,,\n"
 
 

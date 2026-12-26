@@ -16,6 +16,8 @@ constexpr int64_t SWITCH_US = 100;  // to begin to listen
 constexpr int64_t COMMAND_US = 2;
 
 constexpr uint16_t TX_DONE = 1, RX_DONE = 2, HEADER_VALID = 1 << 4, CRC_ERROR = 1 << 6;
+constexpr uint16_t CLOCK_ERROR = 1 << 5;  // the oscillator did not start
+constexpr uint32_t SUPPLIES_MV[] = {1600, 1700, 1800, 2200, 2400, 2700, 3000, 3300};  // at DIO3, as SET_SUPPLY counts
 constexpr uint16_t SYNC_WORD = 0x0740;
 constexpr uint16_t VERSION = 0x0320;
 
@@ -45,6 +47,8 @@ void PlayedRadio::forget(int64_t now) {
     for (size_t i = 0; i < version.size(); i++) registers_[VERSION + i] = version[i];
     buffer_.fill(0);
     interrupts_ = on_dio1_ = 0;
+    errors_ = CLOCK_ERROR;  // it has tried to start the oscillator, and DIO3 gives no supply yet
+    has_failed_ = false;
     place_ = frame_place_ = frame_size_ = 0;
     busy_until_ = starts_until_ = now + START_US;
 }
@@ -69,7 +73,7 @@ bool PlayedRadio::is_lora() const {
 }
 
 uint8_t PlayedRadio::status() const {
-    const int state = (interrupts_ & TX_DONE) != 0 ? 6 : (interrupts_ & RX_DONE) != 0 ? 2 : 1;
+    const int state = has_failed_ ? 5 : (interrupts_ & TX_DONE) != 0 ? 6 : (interrupts_ & RX_DONE) != 0 ? 2 : 1;
     return 0x80 | mode_ << 4 | state << 1;
 }
 
@@ -106,7 +110,7 @@ std::vector<uint8_t> PlayedRadio::answer(const uint8_t* out, uint32_t size) cons
     std::vector<uint8_t> bytes;
     switch (out[0]) {
         case GET_INTERRUPTS: return halves(interrupts_);
-        case GET_ERRORS: return {0, 0};
+        case GET_ERRORS: return halves(errors_);
         case GET_TYPE: return {value(SET_TYPE, 0)};
         case GET_BUFFER_STATUS: return {frame_size_, frame_place_};
         case GET_PACKET_STATUS:  // the third one is the strength of the signal alone, below the noise another one
@@ -128,6 +132,7 @@ void PlayedRadio::obey(const uint8_t* out, uint32_t size, int64_t now) {
     const uint8_t command = out[0];
     const auto pair = [&](uint32_t at) { return static_cast<uint16_t>(out[at] << 8 | out[at + 1]); };
     busy_until_ = now + COMMAND_US;
+    has_failed_ = false;
     switch (command) {
         case NOP:
         case GET_STATUS:
@@ -137,8 +142,8 @@ void PlayedRadio::obey(const uint8_t* out, uint32_t size, int64_t now) {
         case GET_BUFFER_STATUS:
         case GET_PACKET_STATUS:
         case READ_REGISTER:
-        case READ_BUFFER:
-        case CLEAR_ERRORS: return;
+        case READ_BUFFER: return;
+        case CLEAR_ERRORS: errors_ = 0; return;
         case CLEAR_INTERRUPTS: interrupts_ &= ~pair(1); return;
         case WRITE_REGISTER:
             for (uint32_t i = 3; i < size; i++) registers_[pair(1) + i - 3] = out[i];
@@ -149,8 +154,11 @@ void PlayedRadio::obey(const uint8_t* out, uint32_t size, int64_t now) {
         case SET_STANDBY: return begin_mode(out[1] == 1 ? standby_oscillator : standby_rc, now);
         case SET_RX: return begin_mode(listening, now);
         case SET_TX: return begin_mode(sending, now);
-        case CALIBRATE: busy_until_ = now + START_US; return;
-        case CALIBRATE_IMAGE: busy_until_ = now + IMAGE_US; return;
+        case CALIBRATE:
+        case CALIBRATE_IMAGE:
+            busy_until_ = now + (command == CALIBRATE ? START_US : IMAGE_US);
+            if (!can_start_clock()) fail_without_clock();
+            return;
         case SET_INTERRUPTS: on_dio1_ = pair(3); break;
         case SET_TYPE:
         case SET_FREQUENCY:
@@ -166,12 +174,27 @@ void PlayedRadio::obey(const uint8_t* out, uint32_t size, int64_t now) {
     values_[command].assign(out + 1, out + size);
 }
 
+bool PlayedRadio::can_start_clock() const {
+    return values_.count(SET_SUPPLY) > 0 && SUPPLIES_MV[value(SET_SUPPLY, 0) & 7] >= clock_need_mv_;
+}
+
+// As RadioLib 7.8.1 expects it of the chip. No real one has been asked.
+void PlayedRadio::fail_without_clock() {
+    errors_ |= CLOCK_ERROR;
+    has_failed_ = true;
+}
+
 // The oscillator runs in all modes but `standby_rc`, and takes its time to start.
 void PlayedRadio::begin_mode(Mode mode, int64_t now) {
     const int64_t steps = value(SET_SUPPLY, 1) << 16 | value(SET_SUPPLY, 2) << 8 | value(SET_SUPPLY, 3);
     const int64_t start = mode_ == standby_rc && mode != standby_rc ? steps * 125 / 8 : 0;
-    mode_ = mode;
     busy_until_ = now + start + COMMAND_US;
+    if ((mode == listening || mode == sending) && !can_start_clock()) {
+        fail_without_clock();
+        mode_ = standby_rc;
+        return;
+    }
+    mode_ = mode == standby_oscillator && mode_ == standby_rc && !can_start_clock() ? standby_rc : mode;
     if (mode == listening) {
         busy_until_ = since_ = now + start + SWITCH_US;
         place_ = value(SET_BASES, 1);

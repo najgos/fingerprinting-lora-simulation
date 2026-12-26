@@ -1,6 +1,10 @@
-// What is connected to which GPIO of the XIAO ESP32S3, in all five devices. GPIO21, the yellow light of the XIAO, must
-// never be an output: a button of the radio board can connect it to ground.
+// What is connected to which GPIO of the XIAO ESP32S3, in all five devices, and how. GPIO21, the yellow light of the
+// XIAO, must never be an output: a button of the radio board can connect it to ground.
 #pragma once
+
+// To be changed when the trials on a board say so. The programs and their tests follow.
+constexpr int SCREEN_ROTATION = 0;   // 0 to 3: so many times the picture is turned by 90 degrees to the right
+constexpr float CLOCK_SUPPLY = 1.8;  // volts, 1.8 or 3.0: of the oscillator (TCXO) of the radio, at its pin DIO3
 
 namespace pins {
 

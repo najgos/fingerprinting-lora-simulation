@@ -73,10 +73,10 @@ void ReceiverDevice::measure_battery(int64_t now) {
 }
 
 void ReceiverDevice::watch_radio() {
-    const bool answers = !radio_.does_not_answer();
-    if (answers == radio_answers_) return;
-    radio_answers_ = answers;
-    events_.emplace(hardware_.now(), [this, answers](int64_t at) { receiver_.radio_changed(answers, at); });
+    const bool works = !radio_.has_failed();
+    if (works == radio_works_) return;
+    radio_works_ = works;
+    events_.emplace(hardware_.now(), [this, works](int64_t at) { receiver_.radio_changed(works, at); });
 }
 
 void ReceiverDevice::collect() {

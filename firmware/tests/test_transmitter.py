@@ -9,7 +9,7 @@ import re
 import zlib
 
 import pytest
-from conftest import fill, putting, request
+from conftest import CLOCK_MV, fill, putting, request
 from test_plan import PLAN, larger_plan
 
 S = 1_000_000
@@ -167,7 +167,8 @@ def test_the_chip_is_set_up_as_a_whole_each_time(station, copy):
     used = [part for part in parts if "82ffffff" in part]
     assert len(used) == 2
     for part in used:
-        for needed in ("9702", "8a01", "9601", "9d01", "98d7db", "0d07401424", "0d08e738"):  # the last one: 140 mA
+        supply = {1800: "9702", 3000: "9706"}[CLOCK_MV]
+        for needed in (supply, "8a01", "9601", "9d01", "98d7db", "0d07401424", "0d08e738"):  # the last one: 140 mA
             assert f" {needed}" in part, needed
     assert not commands(log, 0x94, 0xC5, 0xD1, 0xD2)
 
@@ -246,6 +247,66 @@ def test_a_restart_while_it_sends(station):
                                (place(60, 1), "off")], code=3)
     assert content(20, 3) not in [raw for _, raw in sent(shown)]
     assert is_in_step(shown, 3, range(40, 60))
+
+
+NO_CLOCK, CLOCK = f"clock {CLOCK_MV + 1}", f"clock {CLOCK_MV}"
+IN_ITS_FRAME = place(40, 3) - AIR // 2
+
+
+@pytest.mark.parametrize("fault, repair, broken", [
+    (NO_CLOCK, CLOCK, 0), (NO_CLOCK, CLOCK, place(40, 1)), (NO_CLOCK, CLOCK, IN_ITS_FRAME),
+    ("dio1 off", "dio1 on", 0), ("dio1 off", "dio1 on", IN_ITS_FRAME)])
+@pytest.mark.parametrize("alone", [False, True])
+def test_a_radio_that_answers_but_cannot_send(station, fault, repair, broken, alone):
+    """The oscillator stands still, or nobody hears that a frame has ended. When the oscillator stops during a frame,
+    the chip does not listen afterwards, and each turn comes too late."""
+    good = 40 * S
+    shown, log = station(FILES, [(0, "battery 3700"), (broken, fault), (good, repair),
+                                 *([] if alone else others(range(380), 3)), (80 * S, "off")], code=3)
+    if broken:
+        assert set(blinks(log, 3 * S, broken)) == {200, 1400}
+    longest = 10 * S + 12 * P
+    assert set(blinks(log, broken + longest, good)) == {100}
+    assert set(blinks(log, good + longest, 80 * S)) == {200, 1400}
+    if fault == NO_CLOCK:
+        assert not [t for t, _ in sent(shown) if broken + AIR < t < good]
+    again = [(t, text) for t, text in shown if t > good + longest]
+    assert len(sent(again)) > 80 and (alone or is_in_step(again, 3, range((good + longest) // P, 375)))
+
+
+def test_a_long_period_without_the_end_of_a_frame(station):
+    period = 4_122_000
+    _, log = station({**FILES, "plan.csv": PLAN}, [(0, "battery 3700"), (100 * S, "dio1 off"),
+                                                   (100 * S + 11 * period, "off")], code=3)
+    assert set(blinks(log, 10 * S, 101 * S)) == {200, 1400}
+    assert set(blinks(log, 100 * S + 10 * period, 100 * S + 11 * period)) == {100}
+
+
+@pytest.mark.parametrize("plan, period", [(FAST, P), (PLAN, 4_122_000)])
+@pytest.mark.parametrize("alone", [False, True])
+def test_a_chip_that_restarts_now_and_then_is_no_fault(station, plan, period, alone):
+    """Nor is it one to hear no other station."""
+    restarts = [(20 * S + i * 15 * S, "radio restart") for i in range(20)]
+    around = [] if alone else others(range(320 * S // period), 3, period)
+    shown, log = station({**FILES, "plan.csv": plan}, [(0, "battery 3700"), *restarts, *around, (320 * S, "off")],
+                         code=3)
+    assert set(blinks(log, S, 320 * S)) == {200, 1400}
+    assert len(sent(shown)) > 0.3 * 320 * S / period
+
+
+def test_the_errors_of_the_chip_are_read_before_they_are_cleared(station):
+    """After every reset they tell that the oscillator had no supply until then. That is no fault."""
+    _, log = station(FILES, [(5 * S, "radio restart"), (10 * S, "off")], code=3)
+    steps = []
+    for _, word, *rest in log:
+        if (word, *rest) == ("pin", "42", "0"):
+            steps = ["reset"]
+        elif word == "radio" and rest[0][:2] in ("17", "07", "82"):
+            code, answer = rest[0][:2], rest[1][6:]
+            steps += [code, answer] if code == "17" else [code]
+        if steps[-1:] == ["82"]:
+            assert steps[:4] == ["reset", "17", "20", "07"]
+    assert steps[-3:] == ["82", "17", "00"] and len([t for t in times(log, "82") if t > 5 * S]) > 3
 
 
 @pytest.mark.parametrize("number", [1, 2, 3, 4])

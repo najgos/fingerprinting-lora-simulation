@@ -1,5 +1,6 @@
 // The radio chip SX1262, in stations and receiver alike, through RadioLib. It listens without end, except while it
-// sends. A chip that does not answer, or has lost its settings after a dip of its supply, is set up anew by itself.
+// sends. A chip that does not answer, whose oscillator stands still, that does not tell the end of a frame it has to
+// send, or has lost its settings after a dip of its supply, is set up anew by itself.
 //
 // Nothing here waits longer than about 50 ms, also when the chip is dead.
 #pragma once
@@ -26,7 +27,8 @@ public:
     ~Radio();
 
     void use(const RadioSettings& settings);  // from the next `take` on it listens with them; sets the chip up anew
-    void stop();                              // neither listens nor sends, but notices when the chip does not answer
+    // Neither listens nor sends, but notices when the chip does not answer. Its oscillator is not looked at then.
+    void stop();
 
     // To be called at `wake_at()` and whenever the interrupt pin has risen: does what is due. True with a frame that
     // was received.
@@ -38,8 +40,9 @@ public:
     uint32_t starts() const { return starts_; }
     bool is_listening() const { return state_ == State::listening; }
     bool is_sending() const { return state_ == State::sending; }
-    // Several attempts to set it up have failed in a row. A chip that has only restarted never comes so far.
-    bool does_not_answer() const { return failures_ >= FAILURES; }
+    // Several attempts to set it up have failed in a row, or it has not told the end of several frames in a row. A chip
+    // that restarts now and then never comes so far.
+    bool has_failed() const { return failures_ >= FAILURES || lost_ends_ >= LOST_ENDS; }
 
     // Sends a frame whose first symbol leaves the antenna at `start`, at least 1 ms from now, and listens again after
     // it. Returns when the frame has begun. If it is too late, or the chip is not ready, nothing is sent.
@@ -48,6 +51,7 @@ public:
 private:
     enum class State : uint8_t { off, broken, idle, listening, sending };  // `off`: before the first call
     static constexpr uint32_t FAILURES = 2;
+    static constexpr uint32_t LOST_ENDS = 3;  // a station needs at most three periods for each
     struct Chip;
 
     bool set_up();
@@ -55,8 +59,9 @@ private:
     bool has_status();
     void go_on(bool good);  // or set it up anew
     bool listen();
+    bool has_clock();
     bool read(int64_t end, ReceivedFrame& frame);
-    bool has_sent(int64_t end);
+    bool has_sent(int64_t end);  // the pin has risen then
     bool is_well();
 
     Hardware& hardware_;
@@ -65,7 +70,8 @@ private:
     State state_ = State::off;
     int64_t due_ = 0;  // when broken: the next attempt; when sending: the end at last; otherwise the next check
     uint32_t starts_ = 0;
-    uint32_t failures_ = 0;  // attempts to set it up, since the last one that was good
+    uint32_t failures_ = 0;   // attempts to set it up, since the last one that was good
+    uint32_t lost_ends_ = 0;  // frames, since the last one whose end the chip has told
 
     uint8_t next_place_ = 0;  // in the buffer of the chip, for the next frame it receives
 

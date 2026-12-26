@@ -9,7 +9,6 @@
 namespace {
 
 constexpr uint32_t BUS_HERTZ = 8'000'000;  // the chip can take 16
-constexpr float CLOCK_SUPPLY = 1.8;        // volts, of the oscillator (TCXO) at DIO3
 constexpr float CURRENT_LIMIT = 140;       // mA, for the highest power; RadioLib would leave it at 60
 constexpr uint8_t SYNC_WORD = 0x12;        // of private networks
 constexpr uint8_t CODING_RATE = 5, PREAMBLE = 8;
@@ -23,6 +22,8 @@ constexpr int64_t FIRST_DELAY_US = 500;    // a guess, before the first frame wa
 constexpr int64_t LONGEST_DELAY_US = 1100;
 constexpr int64_t LATE_US = 50;            // a frame that would begin later than this is left out
 constexpr int64_t END_MARGIN_US = 2000;    // so long after its time the end of a frame may be reported
+
+static_assert(CLOCK_SUPPLY == 1.8f || CLOCK_SUPPLY == 3.0f);
 
 // RadioLib reaches the board through this. The pins are set up by `Radio`, and a transfer includes the select pin.
 class Hal : public RadioLibHal {
@@ -67,6 +68,7 @@ private:
 class Sx1262 : public SX1262 {
 public:
     using SX1262::SX1262;
+    using SX126x::getDeviceErrors;
     using SX126x::getPacketStatus;
     using SX126x::getPacketType;
     using SX126x::getStatus;
@@ -111,7 +113,7 @@ void Radio::use(const RadioSettings& settings) {
 void Radio::stop() {
     if (chip_ != nullptr && (is_listening() || is_sending())) chip_->lora.standby();
     settings_.reset();
-    if (state_ == State::broken) return;  // it is tried on, or nobody would know that it does not answer
+    if (state_ == State::broken) return;  // it is tried on, or nobody would know that it has failed
     state_ = State::idle;
     due_ = hardware_.now() + CHECK_US;
 }
@@ -173,13 +175,19 @@ bool Radio::set_up() {
 
 bool Radio::listen() {
     // A chip that has restarted meanwhile would listen in another way.
-    if (!chip_->is_good(chip_->lora.startReceive()) || !chip_->lora.is_lora()) return false;
+    if (!chip_->is_good(chip_->lora.startReceive()) || !has_clock() || !chip_->lora.is_lora()) return false;
     int64_t earlier;
     hardware_.take_rise(earlier);
     next_place_ = 0;
     state_ = State::listening;
     due_ = hardware_.now() + CHECK_US;
     return true;
+}
+
+// Without its oscillator the chip takes every command, but waits instead of listening or sending. It says so only in
+// these errors, which `begin` has cleared.
+bool Radio::has_clock() {
+    return (chip_->lora.getDeviceErrors() & RADIOLIB_SX126X_XOSC_START_ERR) == 0;
 }
 
 // --- what is due -----------------------------------------------------------------------------------------------------
@@ -213,8 +221,10 @@ bool Radio::take(ReceivedFrame& frame) {
     int64_t time;
     const bool has_risen = hardware_.take_rise(time);
     if (is_sending()) {
-        if (has_risen) go_on(has_sent(time));
-        else if (hardware_.now() >= due_) go_on(false);
+        if (!has_risen && hardware_.now() < due_) return false;
+        const bool is_told = has_risen && has_sent(time);
+        lost_ends_ = is_told ? 0 : lost_ends_ + 1;
+        go_on(is_told && listen());
         return false;
     }
     if (has_risen) return read(time, frame);
@@ -286,5 +296,5 @@ bool Radio::has_sent(int64_t end) {
     const int64_t delay = std::clamp<int64_t>(end - time_on_air_us(*settings_) - launched_, 0, LONGEST_DELAY_US);
     delay_ += is_delay_known_ ? (delay - delay_) / 4 : delay - delay_;
     is_delay_known_ = true;
-    return listen();
+    return true;
 }

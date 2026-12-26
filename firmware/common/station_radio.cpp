@@ -36,9 +36,9 @@ void StationRadio::set_battery(uint16_t millivolts) {
     battery_ = millivolts;
 }
 
-bool StationRadio::does_not_answer() const {
+bool StationRadio::has_failed() const {
     const std::lock_guard<std::mutex> guard(lock_);
-    return radio_.does_not_answer();
+    return radio_.has_failed();
 }
 
 uint32_t StationRadio::turns() const {

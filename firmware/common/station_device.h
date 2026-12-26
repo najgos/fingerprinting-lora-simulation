@@ -13,7 +13,7 @@
 //
 // The light, at most a second after each change:
 //  - steady: the USB disk holds something that is not saved yet, so the cable must not be pulled
-//  - fast: files are missing or wrong, or could not be saved, or the radio does not answer
+//  - fast: files are missing or wrong, or could not be saved, or the radio has failed
 //  - otherwise it blinks the number of the station
 class StationDevice : private DiskDriver {
 public:

@@ -48,7 +48,7 @@ public:
     // `end`: when the frame was completely received. `intact`: its checksum is right.
     void received(int64_t end, const uint8_t* bytes, uint32_t size, bool intact, Signal signal);
     void changed(Button button, bool is_low, int64_t time);  // the pin of a button, also while it bounces
-    void radio_changed(bool answers, int64_t time);          // the chip; at first it does
+    void radio_changed(bool works, int64_t time);            // the chip; at first it does
     void happened(UsbEvent::Kind kind, int64_t time);        // what the board must report: see `DiskSession`
     void wrote(const std::string& bytes, int64_t time);      // the computer, to the serial port
     void calculated(const Position& position, int64_t now);  // what `task` was asked for last

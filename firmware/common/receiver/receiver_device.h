@@ -47,7 +47,7 @@ private:
     Battery battery_;
     int64_t measure_at_ = 0;
     bool has_begun_ = false;
-    bool radio_answers_ = true;  // as the receiver was told
+    bool radio_works_ = true;  // as the receiver was told
 
     // What the receiver has not been told yet, by the time at which it happened.
     std::multimap<int64_t, std::function<void(int64_t)>> events_;

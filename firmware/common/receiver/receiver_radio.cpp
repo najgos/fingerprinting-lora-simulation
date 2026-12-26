@@ -27,9 +27,9 @@ int64_t ReceiverRadio::wake_at() const {
     return radio_.wake_at();
 }
 
-bool ReceiverRadio::does_not_answer() const {
+bool ReceiverRadio::has_failed() const {
     const std::lock_guard<std::mutex> guard(lock_);
-    return radio_.does_not_answer();
+    return radio_.has_failed();
 }
 
 bool ReceiverRadio::take(HeardFrame& frame) {

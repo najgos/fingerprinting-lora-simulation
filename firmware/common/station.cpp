@@ -15,7 +15,9 @@ constexpr uint32_t NOW_AND_THEN = 32;  // any other that misses a station: one i
 constexpr int64_t EARLIER_PER_MILLION = 900;
 
 // Cycles that begin less than this apart, and a thousandth of the period, are in step. The clocks drift less from frame
-// to frame, and the radio tells the time of a frame better than that.
+// to frame. Nobody has measured yet how late the radio chip tells that a frame has ended: with high spreading factors
+// it may be more than this, 31 ms for SF 12 at 125 kHz by the source code of another driver. In a simulation of that
+// the stations still found one cycle, but their cycles began up to three such delays apart.
 constexpr int64_t IN_STEP_US = 2000;
 
 int64_t round_down(int64_t number, int64_t divisor) {

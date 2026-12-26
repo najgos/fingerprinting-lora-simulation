@@ -87,6 +87,7 @@ private:
     int64_t next();
     void happens(const DeviceEvent& event);
     void switch_off();
+    bool dio1() const { return is_dio1_whole_ && radio_->dio1(); }
     void look_at_dio1();
     void log(const std::string& text);
 
@@ -120,6 +121,7 @@ private:
     std::string screen_bus_;
     uint32_t screen_hertz_ = 0;
     uint32_t cell_mv_ = 3900;
+    bool is_dio1_whole_ = true;  // its wire
     bool is_watched_ = false, was_high_ = false;
     std::optional<int64_t> rise_;  // of DIO1, by the clock of the device
     Light* light_ = nullptr;

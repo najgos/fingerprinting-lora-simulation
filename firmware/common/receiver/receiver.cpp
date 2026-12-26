@@ -64,9 +64,9 @@ void Receiver::measured_battery(uint16_t millivolts, bool is_sure, int64_t now) 
 }
 
 // A failure that is over before the person could be told is of no use any more. What is on the screen stays there.
-void Receiver::radio_changed(bool answers, int64_t time) {
+void Receiver::radio_changed(bool works, int64_t time) {
     forget_before(time);
-    has_radio_warning_ = !answers || (has_radio_warning_ && shows_warning());
+    has_radio_warning_ = !works || (has_radio_warning_ && shows_warning());
     update();
 }
 

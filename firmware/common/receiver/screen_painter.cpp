@@ -8,6 +8,7 @@ namespace {
 
 constexpr uint32_t BUS_HERTZ = 40'000'000;
 constexpr int NO_PIN = -1;
+static_assert(SCREEN_ROTATION >= 0 && SCREEN_ROTATION <= 3);
 
 // Of the reset of the display, by its data sheet: how long the pin must be low, and the wait before the first command.
 constexpr int64_t RESET_US = 20, AFTER_RESET_US = 5'000;
@@ -74,6 +75,7 @@ void ScreenPainter::begin() {
     hardware_.wait_until(hardware_.now() + AFTER_RESET_US);
     bus_.begin(pins::SCREEN_SCL, NO_PIN, pins::SCREEN_SDA, NO_PIN);
     display_.init(SCREEN_WIDTH, SCREEN_HEIGHT, SPI_MODE3);
+    display_.setRotation(SCREEN_ROTATION);
     display_.setSPISpeed(BUS_HERTZ);  // `init` has set its own
     display_.fillScreen(0);           // as in `shown_`
 }

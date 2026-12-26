@@ -21,6 +21,7 @@ public:
         : send_delay_(send_delay), sent_(std::move(sent)) {}
 
     void power(bool on, int64_t now);  // it has forgotten everything after that
+    void set_clock_need(uint32_t millivolts) { clock_need_mv_ = millivolts; }  // its oscillator starts only with these
     void reset(bool high, int64_t now);
     void transfer(const uint8_t* out, uint8_t* in, uint32_t size, int64_t now);  // `now`: its end
 
@@ -42,6 +43,8 @@ private:
     void obey(const uint8_t* out, uint32_t size, int64_t now);
     std::vector<uint8_t> answer(const uint8_t* out, uint32_t size) const;
     void begin_mode(Mode mode, int64_t now);
+    bool can_start_clock() const;
+    void fail_without_clock();
     bool is_lora() const;
     uint8_t value(uint8_t command, uint32_t index) const;  // the last ones of a command, 0 without them
     RadioSettings settings() const;
@@ -60,6 +63,9 @@ private:
     std::map<uint16_t, uint8_t> registers_;
     std::array<uint8_t, 256> buffer_{};
     uint16_t interrupts_ = 0, on_dio1_ = 0;
+    uint32_t clock_need_mv_ = 1700;  // at DIO3
+    uint16_t errors_ = 0;            // kept until they are cleared
+    bool has_failed_ = false;        // the last command
     uint8_t place_ = 0;                    // in the buffer, for the next frame
     uint8_t frame_place_ = 0, frame_size_ = 0;  // of the last one
     Signal signal_{};
