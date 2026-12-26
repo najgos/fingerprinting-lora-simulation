@@ -6196,6 +6196,14 @@ def instructions():
                 need(title in {anchor(t) for t in titles}, f"a link to {target}, which is no title")
 
 
+@criterion("E5.K8", "README.md and docs/device-files.md say where the firmware is, in the words the user has approved")
+def approved_documents():
+    for name in APPROVED:
+        need((ROOT / name).read_text(encoding="utf-8").rstrip("\n") == approved_text(name)[1].rstrip("\n"),
+             f"{name} does not hold the approved text")
+
+
+
 @criterion("E5.K9", "after a change of the two lines for the clock and the way up, devices, trials and tests follow",
            slow=True)
 def other_constants():
@@ -6244,6 +6252,12 @@ def other_constants():
         chips = Chips(copy / "radio.txt", "the radio trial")
         need(said(shown, "RESULT: ok") and chips.started[-1][1] == "listen" and
              chips.started[-1][2][0x97][0] == 6, f"the radio trial with 3.0 V: {lines_of(shown)}")
+        play_trial("screen", [(2_000_000, typed("rotation 0")), (4_000_000, "off")], copy / "screen.txt")
+        panel = Panel(Chips(copy / "screen.txt", "the screen trial", radio=False))
+        panel.play(1_900_000)
+        first = panel.picture()
+        panel.play(3_500_000)
+        need(list(turned(panel.picture()))[1] == first, "the screen trial does not begin with SCREEN_ROTATION")
     finally:
         _host = usual_host
     if STAGE is not None:  # the tests take minutes: only without --stage, or with --only
@@ -6255,14 +6269,6 @@ def other_constants():
     tests = sorted((copy / "firmware/tests").glob("test_*.py"))
     need(len(tests) >= 20, "tests are missing")
     parallel(test, [tests[i::3] for i in range(3)])
-
-
-@criterion("E5.K8", "README.md and docs/device-files.md say where the firmware is, in the words the user has approved")
-def approved_documents():
-    for name in APPROVED:
-        need((ROOT / name).read_text(encoding="utf-8").rstrip("\n") == approved_text(name)[1].rstrip("\n"),
-             f"{name} does not hold the approved text")
-
 
 
 def main():

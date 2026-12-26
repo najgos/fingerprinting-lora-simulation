@@ -9,9 +9,9 @@ Stage: 5 / 5, contract 10 is being written
 Iteration: 6 / 12
 No progress: 0 / 2
 Passing: all of E0; all of E1; all of E2; all of E3; all of E4
-Running: reviewer, check of contract 10 (round 3)
-Lock: cse_01YBX8EeGLkXehdB18gRbnXh, since 2026-12-25 23:51
-Waiting for: none
+Running: none
+Lock: none
+Waiting for: approval of contract 10 (stage 5) and of three texts in README.md and docs/device-files.md
 
 ## Now
 Stage 4 is closed: 38/38, stage review OK. Next: the contract of stage 5 (number 10), shown together with the result of stage 4.
