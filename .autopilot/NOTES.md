@@ -72,3 +72,5 @@
 - stage 4, iteration 3 | receiver_flash.cpp: that `run` collects once more at its end (the wake-up of a button) has no test, because the test host calls `run` again anyway
 - stage 4, iteration 3 | while `RADIO FAILED` or `BATTERY WEAK` stands over the main menu the serial port refuses changes until `ok`, as the USB disk also waits: for the instructions of stage 5
 - stage 4, iteration 3 | PlatformIO takes its build tool `tool-scons` from its registry within a range of versions (said in README.md)
+- stage 4, review 3 | disk_session.cpp:145, usb_disk_by_hand.cpp `view`: after an interrupted copy, copying a file that the flash already holds in the same form does not end the notice (receiver) or the fast light (station); only an eject does. The serial port counts such a file; the disk could too
+- stage 4, review 3 | battery.cpp takes the mean of the three middle ones of 11 values, DECISIONS.md says the middle one, and no test notices the difference: use the plain median

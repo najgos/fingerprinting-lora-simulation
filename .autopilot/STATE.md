@@ -8,13 +8,13 @@ Phase: stage loop
 Stage: 4 / 5, contract 9 approved by the user on 2026-12-26
 Iteration: 3 / 12
 No progress: 0 / 2
-Passing: all of E0 but K7; all of E1 but K8; all of E2; all of E3; E4.K1, K2, K3, K5
-Running: reviewer, iteration 3
+Passing: all of E0; all of E1; all of E2; all of E3; E4.K1 to K5
+Running: none
 Lock: cse_01YBX8EeGLkXehdB18gRbnXh, since 2026-12-25 23:51
 Waiting for: none
 
 ## Now
-Iteration 1 is done (review OK). Iteration 2, the receiver at its pins, is done, `--stage 4` 20/25. Its review found one blocking fault in platformio.ini. Iteration 3 is built (WIP commits): the board build works again (run 51931127809), faults and side paths of the receiver, `--stage 4` 20/22 with E4.K1 to K5 OK; it waits for its review.
+Iterations 1 to 3 are done; E4.K1 to K5 pass, the board build works. Iteration 4: the blocking finding of review 3 (battery of a station at power-up), then the programs for the board and their start in the emulator (E4.K6).
 - At the end of the stage show the user the pictures of all screens made by the finished code.
 - The look for the builder of the pictures: scratchpad sketch/receiver-screens-draft-3.png.
 - The user has no devices yet: trials on a board are postponed, not a condition for going on (NOTES.md).
@@ -26,11 +26,12 @@ Iteration 1 is done (review OK). Iteration 2, the receiver at its pins, is done,
 - [x] the way in the picture of a walk
 - [x] the radio driver (RadioLib) with the played SX1262 and the LOG, and the whole station: `fwhost transmitter`, its light, battery, files, new plan at once (E4.K2, the station's part of K1 and K5)
 - [x] the receiver at its pins: radio with the settings of plan or map (`Receiver` tells what to listen to), buttons, screen with changed parts only, battery; `fwhost receiver --chips` (E4.K1, K3)
-- [ ] BLOCKING: the firmware does not compile for the board since iteration 2 (E0.K7, E1.K8): `SD` in `lib_ignore` of platformio.ini also takes away FatFs (`ff.h` not found), because pioarduino maps the name to `fatfs`. Take it out, correct the comment, see in the run on GitHub that nothing unpinned is fetched
-- [ ] faults and side paths of the receiver: `RADIO FAILED`, a chip that restarts, smoothing of the battery, files by the serial port; old flashes in both devices (E4.K4, K5)
+- [x] BLOCKING: the firmware does not compile for the board since iteration 2 (E0.K7, E1.K8): `SD` in `lib_ignore` of platformio.ini also takes away FatFs (`ff.h` not found), because pioarduino maps the name to `fatfs`. Take it out, correct the comment, see in the run on GitHub that nothing unpinned is fetched
+- [x] faults and side paths of the receiver: `RADIO FAILED`, a chip that restarts, smoothing of the battery, files by the serial port; old flashes in both devices (E4.K4, K5)
+- [ ] BLOCKING: a voltage dip while a station powers up is sent as its battery for 5.5 s (station_device.cpp:28 passes `battery_.millivolts()` on although it is not steady); the receiver then shows a false `BATTERY WEAK, station N`, and the only warning for that station is used up
 - [ ] the programs for the board: environments `transmitter` and `receiver` with tasks, watchdog and pinned libraries, the three images from GitHub Actions, a second try of the download, start in the emulator (E4.K6)
 - [ ] scan, walk and station in the emulator with real tasks and flash (E4.K7)
-- [ ] small repairs: the minor findings of the reviews 1 and 2; the notice of an earlier copy goes too early (receiver and station); `WalkNames` and `read_walk_files` only for the test host; littlefs assertions after a failed operation; reading times at power-up
+- [ ] small repairs: what is left of the minor findings of the reviews 1 to 3; the notice of an earlier copy goes too early (receiver and station); `WalkNames` and `read_walk_files` only for the test host; littlefs assertions after a failed operation; reading times at power-up
 - [ ] cleanup
 
 ## What failed
