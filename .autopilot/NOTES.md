@@ -66,7 +66,6 @@
 - stage 4, iteration 2 | recordings can differ from those without `--chips` when a press falls into the few ms before the new screen is whole (it counts for the old one), and when the calculation is much slower than the updates (1500 ms at 207 or 412 ms): 18 of 1400 random sessions
 - stage 4, iteration 2 | untried without a board: 40 MHz on the display, the short reset, processor time for painting, button interrupts
 - stage 4, review 2 | screen_painter.cpp `left_ = BANDS;`: no test notices `BANDS - band_`; compare the dots of the display when a screen comes in the middle of a drawing
-- stage 4, review 2 | screen_painter.h `on_screen()` is only for the test host, but the device copies every screen for it
 - stage 4, review 2 | screen_painter.cpp `run`: a new screen starts the round of 30 bands anew; if screens came faster than a round, `appeared` would never come (played: 23 ms per round against 50 ms). Let a round end first, or measure on the board
 - stage 4, iteration 3 | untried without a board: that a chip in standby answers GetStatus every second, noise and dips of a real battery, the serial port under real tasks
 - stage 4, iteration 3 | receiver_flash.cpp: that `run` collects once more at its end (the wake-up of a button) has no test, because the test host calls `run` again anyway
@@ -75,11 +74,9 @@
 - stage 4, iteration 4 | the task watchdog does not fire in QEMU (it waits for an update bit that ESP-IDF does not set on this chip), so a hanging task of files shows there only as missing `alive` lines, and one of another task may go unseen
 - stage 4, iteration 4 | untried without a board: pins and both SPI buses, interrupts during an erase, ADC, USB with these tasks, the watchdog, task timing under load, whether Windows sets the FAT archive mark (if not, an interrupted copy keeps its notice until the eject)
 - stage 4, iteration 4 | the four apt packages of the emulator in the workflow have no fixed version
-- stage 4, review 4 | tests/emulator.py:176: the pattern that removes repeated messages of the ADC misses the time in `[   368][E]`: 1483 such lines in the log of run 51942929382
-- stage 4, review 4 | board/tasks.h:10 "it never runs before the radio" is not exact: the task `usbd` of the core has the same priority and no fixed core, so the radio can wait up to 1 ms
-- stage 4, review 4 | board/flash_files.cpp:17: reads give no sign to the watchdog; longest silence in the emulator 9.4 s (450 files); 400 equally large recordings moved into a folder could now restart the device (reasoned, not tried)
 - stage 4, review 4 | pin_changes.h:18: no test notices when a full list loses the newest change instead of the last stored one
 - stage 4, review 4 | test_transmitter.py `test_the_battery_is_the_middle_value` does not notice `sorted[4]`
 - stage 4, review 4 | the same small class `Usb` stands in transmitter_program.cpp:17 and receiver_program.cpp:17
-- stage 4, review 4 | for E4.K7: with the host's `PlayedRadio` in real-time QEMU preparing a frame took 2.7 ms and the station sent nothing; with `-icount shift=2,sleep=off` it sent
 - stage 4, review 4 | erases and long writes give the core away, so the display survives them; a full flash (6 MB of files) takes about 25,000 reads at power-up, plugging in and ejecting: 6 to 7 s in the emulator, 2 to 4 s guessed on the board
+- stage 4, iteration 5 | reads give the watchdog a sign (no test), so an endless loop of reads would not be caught by it
+- stage 4, iteration 5 | in a scratch run the output of the core once mixed into a line of `write_line`; not seen in the runs of the devices, but such a `sent` or `person` line would fail the job

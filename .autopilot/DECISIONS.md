@@ -178,6 +178,12 @@ Commands (Linux; run in the repository root):
 - Every 5 s a program writes `alive SECONDS memory N TASK FREE ...` to UART0, read by `firmware/tests/emulator.py` (`run_image`). It steps over the two ADC functions in a copy of the image; the image to flash keeps the real ADC.
 - Emulator: Espressif QEMU esp-develop-9.2.2-20261109 with a checksum (GPL-2.0, a tool, not part of the images). The task watchdog does not fire in it.
 
+**The whole devices in the emulator (from stage 4, iteration 5):**
+- The display stays on core 0, so the core of the radio and its 50 us are untouched. Before reads, programs and erases the files task lets a waiting display finish: after 100 ms, for at most 100 ms, with sleeps of 5 ms, because `Board::sleep_until` waits awake for the last 1 to 2 ms.
+- `emulator.py --devices` runs both devices with the environments `transmitter-emulator` and `receiver-emulator`, in a job `devices` of its own beside the other; they are neither in `default_envs` nor in the artifact. They run with `-icount shift=2,sleep=off`, so they say nothing about real time.
+- `emulator.py` judges positions with a limit of 3.5 m, which catches only gross errors: 12 walks of the program's virtual receiver on this route give 2.5 to 3.7 m.
+- `fwhost ... --read MS` lets reads cost time.
+
 ## Tasks and the flash (shape for stage 4, kept to from stage 1 on)
 - One storage task does everything with the flash (`Store`, `DiskSession`, serial protocol have no locks). The radio has its own task of higher priority, with an interrupt in internal memory that notes the time, and a queue of frames to the logic. Between two flash operations the radio task gets its turn.
 - The logic of stations and scan never waits and never reads a clock: it gets events with their time and is asked when it wants to be called next.
