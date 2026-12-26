@@ -76,3 +76,7 @@
 - stage 5, review 1 | radio.cpp `has_clock`: RadioLib 7.8.1 says that the device errors may be 0 unless the chip is in standby, so the comment should say "untried on a real chip"; the station also counts lost ends
 - stage 5, review 1 | tests of the device cover only the rotation set in pins.h; E5.K9 and the screen trial cover 1 to 3
 - stage 5, iteration 2 | for the instructions: with three boards in the radio trial two answers collide; the trial sends by itself 2 to 3 s after power-up, so the antenna comes first; backspace does not work when typing a word; a board that asks does not answer
+- stage 5, review 2 | radio_trial.cpp:181: the advice to set `CLOCK_SUPPLY` to 3.0 comes whenever 1.8 V failed and 3.0 V worked, also after two restarts of the chip within 2 s with a good clock: firm advice only for `RadioFault::no_clock`, otherwise ask for `again`
+- stage 5, review 2 | radio_trial.cpp without a test: the pause before the first question after an earlier own frame (:313), an answer whose question had no told end (:274), `radio_.stop()` after a failed test (:230); radio_trial.h:26 `VOLTAGES` repeats the length of `VOLTAGE[]`
+- stage 5, review 2 | for the instructions: do not repeat `again` endlessly at SF 12, a test sends 3 s there
+- stage 5, review 2 | the fix in usb_driver.cpp (no listener without a disk) has no test that fails without it; the emulator has no USB
