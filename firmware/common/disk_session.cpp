@@ -118,6 +118,8 @@ void DiskSession::show_if_possible() {
     const Status status = make_disk(store_, image_, size_);
     if (status == Status::ok) {
         visible_ = true;
+        has_lost_copy_ = has_lost_copy();
+        has_failed_ = false;
         save_waits_ = false;
         interrupted_ = false;
         driver_.show_disk();
@@ -137,7 +139,10 @@ void DiskSession::hide() {
 Status DiskSession::save(bool deletions) {
     save_waits_ = false;
     std::vector<std::string> kept;
+    const uint32_t changes = store_.changes();
     const Status status = interrupted_ ? Status::interrupted : take_over(store_, image_, size_, deletions, kept);
+    has_failed_ = status != Status::ok;
+    if (!has_failed_ && (deletions || store_.changes() != changes)) has_lost_copy_ = false;
     if (status == Status::ok) {
         driver_.saved(kept);
     } else {

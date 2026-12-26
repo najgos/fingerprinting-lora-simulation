@@ -17,7 +17,7 @@ constexpr uint8_t CODING_RATE = 5, PREAMBLE = 8;
 constexpr int64_t RESET_US = 1000;
 constexpr int64_t ANSWER_US = 50'000;      // so long a chip that works is never busy
 constexpr int64_t AGAIN_US = 1'000'000;    // between two attempts to set the chip up
-constexpr int64_t CHECK_US = 1'000'000;    // so often a listening chip is asked whether it still listens
+constexpr int64_t CHECK_US = 1'000'000;    // so often the chip is asked whether it still is as it was set up
 
 constexpr int64_t FIRST_DELAY_US = 500;    // a guess, before the first frame was sent
 constexpr int64_t LONGEST_DELAY_US = 1100;
@@ -111,8 +111,9 @@ void Radio::use(const RadioSettings& settings) {
 void Radio::stop() {
     if (chip_ != nullptr && (is_listening() || is_sending())) chip_->lora.standby();
     settings_.reset();
-    state_ = State::off;
-    does_not_answer_ = false;
+    if (state_ == State::broken) return;  // it is tried on, or nobody would know that it does not answer
+    state_ = State::idle;
+    due_ = hardware_.now() + CHECK_US;
 }
 
 void Radio::go_on(bool good) {
@@ -131,6 +132,10 @@ bool Radio::answers_after_reset() {
     while (hardware_.read(pins::RADIO_BUSY)) {
         if (hardware_.now() >= end) return false;
     }
+    return has_status();
+}
+
+bool Radio::has_status() {
     const uint8_t ask[] = {RADIOLIB_SX126X_CMD_GET_STATUS, 0};
     uint8_t answer[sizeof ask];
     hardware_.transfer(ask, answer, sizeof ask);
@@ -141,7 +146,11 @@ bool Radio::set_up() {
     // A chip that was dead may get its supply only after the reset. Then it needs another one.
     const bool was_busy = hardware_.read(pins::RADIO_BUSY);
     if (!answers_after_reset() || (was_busy && !answers_after_reset())) return false;
-
+    if (!settings_) {
+        state_ = State::idle;
+        due_ = hardware_.now() + CHECK_US;
+        return true;
+    }
     chip_ = std::make_unique<Chip>(hardware_);
     Sx1262& lora = chip_->lora;
     lora.resetOnStartup = false;  // it has been done; RadioLib would try it for 10 s with a chip that has just died
@@ -184,11 +193,19 @@ bool Radio::take(ReceivedFrame& frame) {
     if (state_ == State::broken) {
         if (hardware_.now() < due_) return false;
         starts_++;
-        does_not_answer_ = !set_up();
-        if (does_not_answer_) {
+        if (set_up()) {
+            failures_ = 0;
+        } else {
+            failures_++;
             state_ = State::broken;
             due_ = hardware_.now() + AGAIN_US;
         }
+        return false;
+    }
+    if (state_ == State::idle) {
+        if (hardware_.now() < due_) return false;
+        due_ = hardware_.now() + CHECK_US;
+        go_on(!hardware_.read(pins::RADIO_BUSY) && has_status());
         return false;
     }
 

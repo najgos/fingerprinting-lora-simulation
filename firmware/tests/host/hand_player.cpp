@@ -39,6 +39,11 @@ std::optional<Command> read_command(const std::string& text) {
     return {};
 }
 
+// Its chip answers or not.
+bool is_radio(const std::string& text) {
+    return text == "radio on" || text == "radio off";
+}
+
 }  // namespace
 
 bool HandPlayer::read_option(const std::string& name, const std::string& value) {
@@ -50,7 +55,7 @@ bool HandPlayer::read_option(const std::string& name, const std::string& value) 
 }
 
 bool HandPlayer::is_command(const std::string& text) const {
-    return is_question(text) || read_command(text) || read_usb(text) || read_disk_change(text);
+    return is_question(text) || is_radio(text) || read_command(text) || read_usb(text) || read_disk_change(text);
 }
 
 int HandPlayer::play(Store& store, uint32_t flash_size) {
@@ -58,7 +63,7 @@ int HandPlayer::play(Store& store, uint32_t flash_size) {
     std::vector<float> memory(std::max(LARGEST_MAP_MEMORY, disk_bytes_) / sizeof(float));
     disk_ = reinterpret_cast<uint8_t*>(memory.data());
     const ReceiverMemory shared = {memory.data(), LARGEST_MAP_MEMORY, disk_bytes_};
-    receiver_.emplace(store, *this, calculation_, usb_, shared, seed_);
+    receiver_.emplace(store, *this, calculation_, usb_, *this, shared, seed_);
     receiver_->run(own_time());  // the first screen comes before any event
     play_events();
     receiver_.reset();
@@ -87,8 +92,9 @@ void HandPlayer::received(int64_t end, const std::vector<uint8_t>& bytes, bool i
 void HandPlayer::press(int64_t now, const std::string& text) {
     if (const auto kind = read_usb(text)) return receiver_->happened(*kind, now);
     if (read_disk_change(text)) return change_disk(now, text);
+    if (is_radio(text)) return receiver_->radio_changed(text == "radio on", now);
     const Command command = *read_command(text);
-    if (command.is_battery) receiver_->measured_battery(command.millivolts, now);
+    if (command.is_battery) receiver_->measured_battery(command.millivolts, true, now);
     else receiver_->changed(command.button, command.is_low, now);
 }
 

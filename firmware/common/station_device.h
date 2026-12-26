@@ -55,9 +55,7 @@ private:
     uint32_t changes_ = 0;  // of the store, when the files were read
     uint8_t number_ = 0;    // of the station, 0 without good files
 
-    bool is_visible_ = false;     // the disk
-    bool is_saving_ = false;      // its changes
-    bool is_used_ = false;        // the computer has written to this disk, or ejected it
-    bool has_lost_copy_ = false;  // changes were not saved, and no used disk was saved since
-    bool has_no_disk_ = false;    // the latest one could not be made
+    bool is_visible_ = false;   // the disk
+    bool is_saving_ = false;    // its changes
+    bool has_no_disk_ = false;  // the latest one could not be made
 };

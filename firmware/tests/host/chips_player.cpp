@@ -11,6 +11,7 @@
 #include "littlefs_files.h"
 #include "played_arduino.h"
 #include "played_board.h"
+#include "printing_serial.h"
 #include "receiver/receiver_device.h"
 #include "shot.h"
 #include "site_commands.h"
@@ -53,6 +54,7 @@ private:
     ReceiverFlash flash_;
     FakeCalculation calculation_;
     FakeUsb usb_;
+    PrintingSerial port_{board_};
     uint32_t seed_ = 0;
     std::string shots_;  // the folder for pictures
     std::vector<float> memory_;
@@ -93,11 +95,12 @@ bool ChipsPlayer::with_radio(const Operation& operation) {
 int ChipsPlayer::play() {
     LittlefsFiles files(*this);
     const bool is_mounted = flash_.size() % BLOCK_BYTES == 0 && files.mount() == Status::ok;
-    if (!is_mounted && !board_.is_off()) return refuse("this flash is not formatted");
+    if (board_.is_off()) return board_.problem().empty() ? 0 : refuse(board_.problem());
+    if (!is_mounted) return refuse("this flash is not formatted");
     Store store(files);
     disk_bytes_ = flash_.size() + DISK_EXTRA_BYTES;
     memory_.resize(std::max(LARGEST_MAP_MEMORY, disk_bytes_) / sizeof(float));
-    device_.emplace(board_, painter_, flash_, store, calculation_, usb_,
+    device_.emplace(board_, painter_, flash_, store, calculation_, usb_, port_,
                     ReceiverMemory{memory_.data(), LARGEST_MAP_MEMORY, disk_bytes_}, seed_);
     while (!board_.is_off()) {
         tell_device();
@@ -116,6 +119,10 @@ int ChipsPlayer::play() {
 void ChipsPlayer::tell_device() {
     DeviceEvent event;
     while (board_.take(event)) {
+        if (event.word == "serial") {
+            device_->wrote({event.bytes.begin(), event.bytes.end()}, event.time);
+            continue;
+        }
         const auto change = read_disk_change(event.word);
         if (!change) {
             if (const auto kind = read_usb(event.word)) device_->happened(*kind, event.time);

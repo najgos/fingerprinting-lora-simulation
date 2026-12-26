@@ -158,7 +158,7 @@ std::string SerialFiles::begin(std::string_view values, uint32_t now) {
             uint32_t crc = 0;
             status = sum(name, crc);
             if (status != Status::ok) return refusal(status);
-            if (crc == crc_) return "done";
+            if (crc == crc_) return come();
         }
         bool recording = false;
         status = store_.is_recording(name, recording);
@@ -193,13 +193,20 @@ std::string SerialFiles::end() {
     const bool whole = received_ == size_ && received_crc_ == crc_;
     const Status status = whole ? writer_->commit() : Status::failed;
     writer_.reset();
-    if (status == Status::ok) return "done";
+    if (status == Status::ok) return come();
     return status == Status::failed ? TRANSFER_ENDED : refusal(status);
+}
+
+std::string SerialFiles::come() {
+    if (session_ != nullptr) session_->file_came_otherwise();
+    return "done";
 }
 
 std::string SerialFiles::make_way(uint32_t now) {
     if (session_ == nullptr) return "";
-    if (session_->is_measuring()) return "error a measurement is running, finish it first";
+    if (session_->is_measuring()) {
+        return "error the device is not in its main menu, or it is measuring: go back to the menu first";
+    }
     if (!session_->is_visible()) return "";
     send("busy");
     const Status status = session_->hide_for_serial(now);

@@ -97,6 +97,16 @@ def test_an_interrupted_copy_is_not_forgotten_in_a_second_sleep(host, copy):
     assert set(host.files()) == {"b.txt"}
 
 
+def test_a_write_that_brings_no_file_does_not_end_the_notice(host, copy):
+    """Windows makes a folder of its own on every new disk. It is saved, but the earlier copy is not."""
+    lost = EMPTY.replace("copy your files", "an earlier copy|was not saved|copy your files")
+    night = [(S, "connect"), copy(2 * S, "a.txt", b"a"), (2 * S + 400_000, "suspend"), (9 * S, "resume"),
+             (9 * S + 1, "connect")]
+    windows = [copy(12 * S, "w.txt", b"w"), (12 * S + 1, "delete w.txt")]
+    assert {screen for _, screen in steps(host, [*night, *windows, (30 * S, "look")])[3:]} == {lost}
+    assert last(host, [*night, *windows, copy(30 * S, "b.txt", b"b"), (36 * S, "look")]) == SAVED
+
+
 def test_the_disk_waits_for_the_main_menu(host):
     """Behind every page and behind the message at the end, but not behind the message of an earlier disk."""
     fill(host, {"plan.csv": PLAN})

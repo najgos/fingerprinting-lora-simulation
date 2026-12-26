@@ -16,12 +16,17 @@ Button button_at(int pin) {
 }  // namespace
 
 ReceiverDevice::ReceiverDevice(Hardware& hardware, ScreenPainter& painter, const ReceiverFlash& flash, Store& store,
-                               PositionTask& task, DiskDriver& usb, const ReceiverMemory& memory, uint32_t seed)
+                               PositionTask& task, DiskDriver& usb, SerialPort& port, const ReceiverMemory& memory,
+                               uint32_t seed)
     : hardware_(hardware), painter_(painter), flash_(flash), radio_(hardware),
-      receiver_(store, painter, task, usb, memory, seed) {}
+      receiver_(store, painter, task, usb, port, memory, seed) {}
 
 void ReceiverDevice::happened(UsbEvent::Kind kind, int64_t time) {
     events_.emplace(time, [this, kind](int64_t at) { receiver_.happened(kind, at); });
+}
+
+void ReceiverDevice::wrote(const std::string& bytes, int64_t time) {
+    events_.emplace(time, [this, bytes](int64_t at) { receiver_.wrote(bytes, at); });
 }
 
 void ReceiverDevice::calculated(const Position& position, int64_t time) {
@@ -38,8 +43,10 @@ void ReceiverDevice::run() {
     const int64_t now = hardware_.now();
     if (now >= measure_at_) measure_battery(now);
     radio_.run();  // every frame that has ended by now
+    watch_radio();
     collect();
     go_on_to(now);
+    collect();  // or what has woken the task while it waited for the display or the flash would lie there unseen
 }
 
 // A button that is held already is no press.
@@ -56,7 +63,17 @@ void ReceiverDevice::measure_battery(int64_t now) {
     measure_at_ = now + Battery::EVERY_US;
     if (!battery_.add(2 * hardware_.millivolts(pins::BATTERY))) return;
     const uint16_t millivolts = battery_.millivolts();
-    events_.emplace(now, [this, millivolts](int64_t at) { receiver_.measured_battery(millivolts, at); });
+    const bool is_sure = battery_.is_steady();
+    events_.emplace(now, [this, millivolts, is_sure](int64_t at) {
+        receiver_.measured_battery(millivolts, is_sure, at);
+    });
+}
+
+void ReceiverDevice::watch_radio() {
+    const bool answers = !radio_.does_not_answer();
+    if (answers == radio_answers_) return;
+    radio_answers_ = answers;
+    events_.emplace(hardware_.now(), [this, answers](int64_t at) { receiver_.radio_changed(answers, at); });
 }
 
 void ReceiverDevice::collect() {

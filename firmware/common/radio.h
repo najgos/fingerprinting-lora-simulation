@@ -26,7 +26,7 @@ public:
     ~Radio();
 
     void use(const RadioSettings& settings);  // from the next `take` on it listens with them; sets the chip up anew
-    void stop();                              // neither listens nor sends
+    void stop();                              // neither listens nor sends, but notices when the chip does not answer
 
     // To be called at `wake_at()` and whenever the interrupt pin has risen: does what is due. True with a frame that
     // was received.
@@ -38,18 +38,21 @@ public:
     uint32_t starts() const { return starts_; }
     bool is_listening() const { return state_ == State::listening; }
     bool is_sending() const { return state_ == State::sending; }
-    bool does_not_answer() const { return does_not_answer_; }  // since the last attempt
+    // Several attempts to set it up have failed in a row. A chip that has only restarted never comes so far.
+    bool does_not_answer() const { return failures_ >= FAILURES; }
 
     // Sends a frame whose first symbol leaves the antenna at `start`, at least 1 ms from now, and listens again after
     // it. Returns when the frame has begun. If it is too late, or the chip is not ready, nothing is sent.
     void send(int64_t start, const uint8_t* bytes, uint8_t size);
 
 private:
-    enum class State : uint8_t { off, broken, listening, sending };
+    enum class State : uint8_t { off, broken, idle, listening, sending };  // `off`: before the first call
+    static constexpr uint32_t FAILURES = 2;
     struct Chip;
 
     bool set_up();
     bool answers_after_reset();
+    bool has_status();
     void go_on(bool good);  // or set it up anew
     bool listen();
     bool read(int64_t end, ReceivedFrame& frame);
@@ -60,9 +63,9 @@ private:
     std::unique_ptr<Chip> chip_;  // with the objects of RadioLib
     std::optional<RadioSettings> settings_;
     State state_ = State::off;
-    int64_t due_ = 0;  // when broken: the next attempt; when listening: the next check; when sending: the end at last
+    int64_t due_ = 0;  // when broken: the next attempt; when sending: the end at last; otherwise the next check
     uint32_t starts_ = 0;
-    bool does_not_answer_ = false;
+    uint32_t failures_ = 0;  // attempts to set it up, since the last one that was good
 
     uint8_t next_place_ = 0;  // in the buffer of the chip, for the next frame it receives
 

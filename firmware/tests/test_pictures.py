@@ -134,13 +134,13 @@ def test_every_kind_of_screen(host, tmp_path):
     titles = {screen.split("|")[0] for _, screen in shots.values()}
     assert titles == {"RECEIVER", "WHICH PLAN?", "WHICH ROUTE?", "SCAN", "SCAN MENU", "REPEAT", "FINISH SCAN?", "WALK",
                       "REFRESH WALK", "REFRESH", "WALK MENU", "FINISH WALK?", "INFORMATION", "USB DISK", "DISK REMOVED",
-                      "BATTERY", "READING"}
+                      "BATTERY", "RADIO", "READING"}
     texts = {text for _, screen in shots.values() for text in screen.split("|")}
     assert texts >= {"ALL MEASURED", "GET READY", "STAND STILL", "WAITING", "OTHER SITE", "NOTHING SAVED", "SAVING",
                      "PLEASE WAIT", "NO PLAN", "PLAN REFUSED", "MAP REFUSED", "NO MAP", "NO ROUTE", "OTHER PERIOD",
-                     "ROUTE FINISHED", "SAVED", "NOT SAVED", "no frames", "BATTERY WEAK", "MEMORY FAILED",
-                     "MEMORY FULL", "NO NEW FILE", "there is not enough", "an earlier copy", "and 2 more",
-                     "10:04:32", "node 40000", "next 999", "of 999", "y 1990.0", "1 -71 !"}
+                     "ROUTE FINISHED", "SAVED", "NOT SAVED", "no frames", "BATTERY WEAK", "RADIO FAILED",
+                     "MEMORY FAILED", "MEMORY FULL", "NO NEW FILE", "there is not enough", "an earlier copy",
+                     "and 2 more", "10:04:32", "node 40000", "next 999", "of 999", "y 1990.0", "1 -71 !"}
 
 
 @pytest.mark.parametrize("seed", range(12))

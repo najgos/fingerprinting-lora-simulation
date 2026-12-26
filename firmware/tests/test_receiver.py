@@ -125,6 +125,12 @@ def test_files_are_told_by_their_first_bytes(host):
                         r"\|back\|start\|-", screen)
 
 
+def test_a_message_that_only_changes_its_battery_does_not_begin_anew(host):
+    changed = [*tap(S, "middle"), (S + 900_000, "battery 3800")]
+    assert last(host, [*changed, *tap(2 * S + 1, "middle")]) == MAIN.replace("3.90", "3.80")
+    assert "NO PLAN" in last(host, [*changed, *tap(2 * S - 1000, "middle")])
+
+
 def test_the_last_choice_is_offered_first(host):
     fill(host, {"a very long name of a site.csv": PLAN, "sitéx.csv": OTHER})
     lines = "|a very lo...te.csv|{}|Back|up|choose|down"
@@ -377,6 +383,44 @@ def test_a_weak_battery_waits_for_the_end_of_a_measurement(scan):
     assert all("BATTERY" not in screen for time, _, screen in shown if time < done)
     assert [screen.split("|")[0] for time, _, screen in shown if time >= done] == ["BATTERY"]
     assert [time for time, _, screen in shown if "STAND STILL|1 of 2" in screen][0] == begin
+
+
+# --- the radio -------------------------------------------------------------------------------------------------------
+
+RADIO_FAILED = "RADIO|3.90V|RADIO FAILED|switch the receiver|off and on again|-|ok|-"
+
+
+def test_a_radio_that_fails_is_told_once(scan):
+    events = [(S, "radio off"), *tap(3 * S, "middle"), *tap(4 * S, "middle", "middle"), (7 * S, "radio on")]
+    assert screens(scan, events[:-1]) == [
+        RADIO_FAILED, MAIN, "SCAN|3.90V|example|site 32a93ba7|nodes 6|left 24|room for all|back|start|-", FIRST]
+    assert last(scan, [*events, (8 * S, "radio off")]) == RADIO_FAILED  # another failure
+
+
+def test_the_radio_does_not_cover_what_goes_on(scan):
+    """Neither a menu nor a measurement. A failure that is over by then is not told, but what is on the screen stays."""
+    measuring = [*tap(100_000, "middle", "middle"), *frames(range(4)), *tap(at(0), "middle"), (at(1), "radio off")]
+    shown = [(time, screen) for time, _, screen in play(scan, measuring)]
+    assert [time for time, screen in shown if screen == RADIO_FAILED] == [START + 3 * P]
+    assert RADIO_FAILED not in screens(scan, [*measuring, (at(1, 0.9), "radio on")])
+    assert last(scan, [*measuring, (at(4), "radio on")]) == RADIO_FAILED
+    menu = [*tap(S, "middle", "middle", "down"), (2 * S, "radio off")]
+    assert last(scan, menu).startswith("SCAN MENU|")
+    assert last(scan, [*menu, *tap(3 * S, "up", "middle")]) == RADIO_FAILED  # `Back` is the last line
+
+
+def test_radio_and_battery_fail_together(host):
+    events = [(S, "battery 3400"), (S + 1, "radio off"), *tap(3 * S, "middle"), *tap(5 * S, "middle")]
+    assert [screen.split("|")[2] for screen in screens(host, events)] == [
+        "BATTERY WEAK", "RADIO FAILED", "BATTERY WEAK", "[Scan]"]
+
+
+def test_the_disk_comes_after_a_warning(scan):
+    """In a scan both wait. The warning is on the main menu first, and the disk does not take its place."""
+    events = [*tap(S, "middle", "middle", "down"), (2 * S, "radio off"), (3 * S, "connect"),
+              *tap(4 * S, "down", "down", "down", "middle", "down")]
+    assert last(scan, events) == RADIO_FAILED
+    assert last(scan, [*events, *tap(7 * S, "middle")]).startswith("USB DISK|")
 
 
 # --- the program itself ----------------------------------------------------------------------------------------------

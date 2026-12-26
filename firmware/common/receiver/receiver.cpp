@@ -6,8 +6,9 @@ namespace {
 
 constexpr int64_t MESSAGE_US = 1'000'000;  // so long a message ignores every press
 
-// Messages about batteries have the devices as their number, together with this bit.
+// Warnings are messages without a page number. Those about batteries have the devices, together with this bit.
 constexpr uint32_t BATTERY_MESSAGE = 1u << 31;
+constexpr uint32_t RADIO_MESSAGE = 1u << 30;
 
 const std::vector<std::string> MAIN_MENU = {"Scan", "Refresh walk", "Walk", "Information"};
 constexpr uint32_t INFORMATION_LINE = 3;
@@ -27,10 +28,10 @@ uint8_t index_of(FileKind kind) {
 
 }  // namespace
 
-Receiver::Receiver(Store& store, Display& display, PositionTask& task, DiskDriver& usb, const ReceiverMemory& memory,
-                   uint32_t seed)
+Receiver::Receiver(Store& store, Display& display, PositionTask& task, DiskDriver& usb, SerialPort& port,
+                   const ReceiverMemory& memory, uint32_t seed)
     : store_(store), display_(display), task_(task), memory_(memory), seed_(seed),
-      disk_(store, usb, static_cast<uint8_t*>(memory.bytes), memory.disk_bytes, *this) {
+      disk_(store, usb, port, static_cast<uint8_t*>(memory.bytes), memory.disk_bytes, *this) {
     open_main_menu();
 }
 
@@ -42,7 +43,7 @@ void Receiver::received(int64_t end, const uint8_t* bytes, uint32_t size, bool i
     Frame frame;
     if (intact && read_frame(bytes, size, site_, frame)) {
         stations_.received(frame, signal, end);
-        const bool is_on_screen = shows_battery() && is_weak(frame.station);
+        const bool is_on_screen = shows_warning() && !has_radio_warning_ && is_weak(frame.station);
         if (frame.battery < WEAK_BATTERY && !is_on_screen) weak_[frame.station] = frame.battery;
     }
     if (scan_) scan_->received(end, bytes, size, intact, signal);
@@ -50,10 +51,18 @@ void Receiver::received(int64_t end, const uint8_t* bytes, uint32_t size, bool i
     update();
 }
 
-void Receiver::measured_battery(uint16_t millivolts, int64_t now) {
+void Receiver::measured_battery(uint16_t millivolts, bool is_sure, int64_t now) {
     forget_before(now);
     millivolts_ = millivolts;
-    if (millivolts < WEAK_BATTERY && !(shows_battery() && is_weak(0))) weak_[0] = millivolts;
+    const bool is_on_screen = shows_warning() && !has_radio_warning_ && is_weak(0);
+    if (millivolts < WEAK_BATTERY && is_sure && !is_on_screen) weak_[0] = millivolts;
+    update();
+}
+
+// A failure that is over before the person could be told is of no use any more. What is on the screen stays there.
+void Receiver::radio_changed(bool answers, int64_t time) {
+    forget_before(time);
+    has_radio_warning_ = !answers || (has_radio_warning_ && shows_warning());
     update();
 }
 
@@ -76,6 +85,13 @@ void Receiver::changed(Button button, bool is_low, int64_t time) {
 void Receiver::happened(UsbEvent::Kind kind, int64_t time) {
     forget_before(time);
     with_disk([&] { disk_.happened(kind, time); });
+    update();
+}
+
+void Receiver::wrote(const std::string& bytes, int64_t time) {
+    forget_before(time);
+    with_disk([&] { disk_.receive(bytes, time); });
+    if (store_.changes() != changes_) ask_free();
     update();
 }
 
@@ -133,7 +149,7 @@ void Receiver::with_disk(const Work& work) {
 
 // It comes in place of the main menu, after the messages that would come before that.
 bool Receiver::is_free_for_disk() const {
-    return !has_activity() && page_ == Page::main_menu && messages_.empty() && !shows_battery();
+    return !has_activity() && page_ == Page::main_menu && messages_.empty() && !shows_warning();
 }
 
 // --- the screen ------------------------------------------------------------------------------------------------------
@@ -196,8 +212,8 @@ void Receiver::appeared(uint32_t number, int64_t time) {
     shown_.erase(first, shown);
 }
 
-// The disk, or a message, or what is under it. The battery comes after all other messages, and never covers a measurement
-// or walk.
+// The disk, or a message, or what is under it. Warnings come after all other messages, and never cover a measurement or
+// walk.
 View Receiver::view() const {
     View view;
     if (disk_.is_on_screen()) {
@@ -210,8 +226,8 @@ View Receiver::view() const {
         view.screen.is_centred = true;
         view.screen.add("reading the files", Tone::quiet);
         view.no_buttons();
-    } else if (shows_battery()) {
-        view = battery_view();
+    } else if (shows_warning()) {
+        view = warning_view();
     } else {
         view = scan_ ? scan_->view() : walk_ ? walk_->view() : page_view();
     }
@@ -231,8 +247,8 @@ View Receiver::message_view(const Message& message, uint32_t number) const {
     return view;
 }
 
-bool Receiver::shows_battery() const {
-    bool is_waiting = false;
+bool Receiver::shows_warning() const {
+    bool is_waiting = has_radio_warning_;
     for (uint8_t device = 0; device < DEVICES; device++) {
         is_waiting = is_waiting || (is_weak(device) && (reported_ >> device & 1) == 0);
     }
@@ -241,7 +257,9 @@ bool Receiver::shows_battery() const {
     return page_ == Page::main_menu;
 }
 
-View Receiver::battery_view() const {
+// That of the radio comes first.
+View Receiver::warning_view() const {
+    if (has_radio_warning_) return message_view(radio_failed(), RADIO_MESSAGE);
     std::vector<Text> texts = {{"BATTERY WEAK", Tone::bad, Form::large}};
     uint32_t number = BATTERY_MESSAGE;
     for (uint8_t device = 0; device < DEVICES; device++) {
@@ -297,6 +315,8 @@ void Receiver::act(const Action& action) {
         case Action::close:
             if ((action.number & BATTERY_MESSAGE) != 0) {
                 reported_ |= action.number & ~BATTERY_MESSAGE;
+            } else if (action.number == RADIO_MESSAGE) {
+                has_radio_warning_ = false;
             } else if (!messages_.empty() && messages_.front().number == action.number) {
                 messages_.erase(messages_.begin());
             }
@@ -334,6 +354,14 @@ void Receiver::leave_when_over() {
 
 void Receiver::open_main_menu() {
     is_reading_ = false;
+    ask_free();
+    page_ = Page::main_menu;
+    page_number_ = new_page();
+    list_ = List(MAIN_MENU, main_line_);
+}
+
+void Receiver::ask_free() {
+    changes_ = store_.changes();
     int32_t blocks = 0;
     if (store_.free_blocks(blocks) == Status::ok) {
         const uint32_t tenths = uint64_t{BLOCK_BYTES} * std::max<int32_t>(blocks, 0) / 100'000;
@@ -341,9 +369,6 @@ void Receiver::open_main_menu() {
     } else {
         free_ = "?";
     }
-    page_ = Page::main_menu;
-    page_number_ = new_page();
-    list_ = List(MAIN_MENU, main_line_);
 }
 
 // The disk stays away from here on: opening a recording writes to the flash, and the map needs the memory of the disk.

@@ -9,7 +9,7 @@ import re
 import zlib
 
 import pytest
-from conftest import fill, request
+from conftest import fill, putting, request
 from test_plan import PLAN
 
 S = 1_000_000
@@ -175,7 +175,7 @@ def test_the_chip_is_set_up_as_a_whole_each_time(station, copy):
 def test_only_whole_frames_count(station):
     """Those of another cycle would pull the station away if it believed them."""
     wrong = others(range(10, 40), 3, start=START + 90_000, word="damaged")
-    wrong = [(t, text.replace("000002", "000001")) for t, text in wrong]  # ahead by 256 cycles
+    wrong = [(t, text.replace("000002", "000003")) for t, text in wrong]  # ahead by 256 cycles
     shown, _ = station(FILES, [(0, "battery 3700"), *others(range(40), 3), *wrong, (place(40, 1), "off")], code=3)
     assert is_in_step(shown, 3, range(10, 40))
 
@@ -254,6 +254,27 @@ def test_the_light_while_files_are_copied(station, copy):
     assert set(blinks(log, 12 * S, 25 * S)) == {200, 1400}
     assert set(blinks(log, 30 * S, 45 * S)) == {100}  # the computer slept in the middle of copying: not saved
     assert set(blinks(log, 47 * S, 55 * S)) == {200, 1400}
+
+
+def test_an_interrupted_copy_is_told_until_files_come(station, copy):
+    """The computer wakes and sleeps again without copying. Then it writes to the new disk, but brings no file, as
+    Windows does with its own folder."""
+    _, log = station(FILES, [(S, "connect"), copy(3 * S, "a.txt", b"a"), (3 * S + 100_000, "suspend"),
+                             (10 * S, "connect"), (12 * S, "suspend"), (20 * S, "connect"),
+                             copy(22 * S, "w.txt", b"x"), (22 * S + 1, "delete w.txt"), (35 * S, "off")], code=3)
+    for since, until in ((8, 10), (16, 19), (29, 35)):
+        assert set(blinks(log, since * S, until * S)) == {100}
+    end = [(3 * S, "connect"), copy(5 * S, "b.txt", b"b"), (5 * S + 100_000, "suspend"), (12 * S, "connect")]
+    for saved in ([copy(14 * S, "b.txt", b"b")],
+                  [(14 * S + n, f"serial {request(n, text).hex()}") for n, text in putting(1, "c.txt", b"c")]):
+        _, log = station(FILES, [*end, *saved, (30 * S, "off")], code=3)
+        assert set(blinks(log, 9 * S, 14 * S)) == {100} and set(blinks(log, 23 * S, 30 * S)) == {200, 1400}
+
+
+def test_what_did_not_fit_and_was_deleted_again_is_not_lost(station, copy):
+    _, log = station(FILES, [(S, "connect"), copy(2 * S, "big.txt", bytes(300_000)), (12 * S, "delete big.txt"),
+                             (30 * S, "off")], "--erase", 1, code=3)
+    assert set(blinks(log, 8 * S, 12 * S)) == {100} and set(blinks(log, 18 * S, 30 * S)) == {200, 1400}
 
 
 @pytest.mark.parametrize("files", [{}, {"plan.csv": FAST}, {"station.txt": b"3"}, {**FILES, "station.txt": b"5"},

@@ -161,10 +161,10 @@ SESSIONS = [
     Session({}, [(S, "connect"), (2 * S + 200_000, "suspend"), (8 * S, "connect")],
             {"disk-interrupted": (6 * S, "cable pulled too early"), "disk-again": (9 * S, "and plugged in again")},
             copies={2 * S: ("plan.csv", GARDEN)}),
-    Session(FILES, [(S, "battery 3444"), *tap(3 * S, "middle"), *tap(4 * S, "middle"), *weak(hears([2, 3, 4])),
-                    *press(3, "middle"), *press(4, "middle", part=0.9)],
-            {"battery": (2 * S, "weak battery"), "battery-stations": (at(2, 0.99), "weak stations"),
-             "weak-ready": (at(5, 0.2), "the signals of weak stations")}),
+    Session(FILES, [(S, "battery 3444"), *tap(8 * S, "middle"), *tap(9 * S, "middle"), *weak(hears([3, 4, 5])),
+                    *press(4, "middle"), *press(5, "middle", part=0.9)],
+            {"battery": (7 * S, "weak battery"), "battery-stations": (at(3, 0.99), "weak stations"),
+             "weak-ready": (at(6, 0.2), "the signals of weak stations")}),
     Session(NO_MAP | {"junk": bytes(20 * 4096)}, [*REFRESH, *hears(range(500)), *STARTED],
             {"walk-full": (at(499), "a walk that fills the memory")}, megabytes=0.125),
     Session({"plan.csv": GARDEN, "scan-999999999.csv": b""}, [*OPENED, *tap(S, "middle")],
@@ -177,6 +177,7 @@ SESSIONS = [
     Session({**NO_MAP, "scan-001.csv": SCAN + bytes(400_000)}, tap(S, "middle"),
             {"reading": (S + 100, "reading the files")},
             ("--program", 30)),
+    Session(FILES, [(S, "radio off")], {"radio-failed": (6 * S, "the radio does not answer")}),
 ]
 
 

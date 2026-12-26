@@ -78,6 +78,12 @@ public:
     bool is_measuring() const { return measuring_; }
     bool is_unsaved() const { return save_waits_; }  // the computer has written to the visible disk
 
+    // Changes were not saved. That ends when what is on the same disk is saved after all. When the disk has gone, it
+    // ends when a new one brings files or is ejected; a write alone says nothing, as Windows makes folders of its own on
+    // every new disk.
+    bool has_lost_copy() const { return has_failed_ || has_lost_copy_; }
+    void file_came_otherwise() { has_failed_ = has_lost_copy_ = false; }  // through the serial port
+
 private:
     bool is_copying(uint32_t now) const;
     void show_if_possible();
@@ -89,14 +95,16 @@ private:
     uint8_t* image_;
     uint32_t size_;
 
-    bool wanted_ = false;       // a computer has set the device up, and neither ejected the disk nor gone since
-    bool asleep_ = false;       // the bus
+    bool wanted_ = false;         // a computer has set the device up, and neither ejected the disk nor gone since
+    bool asleep_ = false;         // the bus
     bool measuring_ = false;
-    bool visible_ = false;      // only when wanted and not measuring
-    bool save_waits_ = false;   // something was written and not saved yet
-    bool interrupted_ = false;  // the last copy of the computer
-    uint32_t last_write_ = 0;   // when `save_waits_`
-    uint32_t leave_at_ = 0;     // when asleep
+    bool visible_ = false;        // only when wanted and not measuring
+    bool save_waits_ = false;     // something was written and not saved yet
+    bool interrupted_ = false;    // the last copy of the computer
+    bool has_failed_ = false;     // saving this disk, or the latest one if there is none
+    bool has_lost_copy_ = false;  // from an earlier one
+    uint32_t last_write_ = 0;     // when `save_waits_`
+    uint32_t leave_at_ = 0;       // when asleep
 };
 
 // For a clock in microseconds that does not overflow.

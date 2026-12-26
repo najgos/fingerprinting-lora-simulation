@@ -130,7 +130,7 @@ Write out the name of each file: Windows does not expand `*.csv`. `put` and `del
 
 ## Versions and licences
 
-Everything has a fixed version.
+Everything has a fixed version, with one exception: PlatformIO takes its build tool `tool-scons` from its own registry, the newest one of a range (`~4.41101.0`). It is not part of the image.
 
 | Part | Version | Licence |
 |---|---|---|
@@ -157,7 +157,7 @@ Only used as tools, not part of the image: [PlatformIO Core](https://github.com/
 - `PYTHONPATH=. .venv/bin/python firmware/tests/draw_screens.py --out DIR` draws all kinds of screens of the receiver into `DIR/sheet.png`
 - `firmware/docs/receiver-screens.png` is such a sheet; draw it again when a screen changes
 - `bringup/`: the trial program and the serial tool
-- `tests/`: the tests, in Python. `tests/build_host.py --out DIR` compiles `tests/host/` together with `common/` for the computer, with a simulated flash, radio, display and USB. `fwhost transmitter FLASH --chips LOG` plays a whole station with its radio chip and writes down everything that happens at its pins; `fwhost receiver FLASH --chips LOG` does the same with the receiver, its display, buttons and battery. `tests/old-data/` holds the flash of older versions, which newer ones must be able to read
+- `tests/`: the tests, in Python. `tests/build_host.py --out DIR` compiles `tests/host/` together with `common/` for the computer, with a simulated flash, radio, display and USB. `fwhost transmitter FLASH --chips LOG` plays a whole station with its radio chip and writes down everything that happens at its pins; `fwhost receiver FLASH --chips LOG` does the same with the receiver, its display, buttons, battery and serial port. `tests/old-data/` holds the flash of older versions, which newer ones must be able to read
 - `stubs/`: empty libraries in place of two that nothing here uses, see `platformio.ini`
 - `partitions.csv`: 1.25 MB for the program, 6.7 MB for files. All programs must keep it, so that the files survive a change of the program
 - The disk is announced when the program starts, in the constructor of `UsbDriver`. The class `USBMSC` of the Arduino core must not be used beside it

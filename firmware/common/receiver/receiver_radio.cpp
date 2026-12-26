@@ -4,9 +4,9 @@
 
 void ReceiverRadio::listen(const std::optional<RadioSettings>& settings) {
     const std::lock_guard<std::mutex> guard(lock_);
-    if (settings == settings_) return;
+    if (has_begun_ && settings == settings_) return;
+    has_begun_ = true;
     settings_ = settings;
-    frames_.clear();
     if (settings) radio_.use(*settings);
     else radio_.stop();
 }
@@ -25,6 +25,11 @@ void ReceiverRadio::run() {
 int64_t ReceiverRadio::wake_at() const {
     const std::lock_guard<std::mutex> guard(lock_);
     return radio_.wake_at();
+}
+
+bool ReceiverRadio::does_not_answer() const {
+    const std::lock_guard<std::mutex> guard(lock_);
+    return radio_.does_not_answer();
 }
 
 bool ReceiverRadio::take(HeardFrame& frame) {

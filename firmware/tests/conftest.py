@@ -1,4 +1,5 @@
 """The host program for the tests, built once, and the disk it makes. mtools play the computer."""
+import base64
 import pathlib
 import re
 import subprocess
@@ -68,6 +69,28 @@ def request(number, text):
     """A line for the serial port, by the description in serial_files.h."""
     body = f"{number} {text}".encode()
     return b"\n@%08x %s\n" % (zlib.crc32(body), body)
+
+
+def putting(number, name, data):
+    """The requests [(number, text)] that write a file through the serial port."""
+    parts = [data[i:i + 3072] for i in range(0, len(data), 3072)]
+    return [(number, f"put {len(data)} {zlib.crc32(data):08x} {name}"),
+            *((number + 1 + i, f"data {i * 3072} {base64.b64encode(part).decode()}") for i, part in enumerate(parts)),
+            (number + 1 + len(parts), "end")]
+
+
+def answers(shown):
+    """{number of the request: (time, its last answer)} from the lines `serial HEX` of a played board."""
+    said = [(t, bytes.fromhex(text.removeprefix("serial "))) for t, text in shown if text.startswith("serial ")]
+    found, line = {}, b""
+    for time, part in said:
+        *lines, line = (line + part).split(b"\n")
+        for whole in filter(None, lines):
+            crc, body = whole.removeprefix(b"@").split(b" ", 1)
+            assert int(crc, 16) == zlib.crc32(body)
+            number, answer = body.decode().split(" ", 1)
+            found[int(number)] = time, answer
+    return found
 
 
 class Disk:

@@ -10,7 +10,7 @@
 
 // The command `receiver`, see "Interface" in .autopilot/DECISIONS.md. It holds no rule of the receiver: it passes the
 // events on and prints the screens.
-class HandPlayer : public ReceiverPlayer, public Display {
+class HandPlayer : public ReceiverPlayer, public Display, public SerialPort {
 public:
     explicit HandPlayer(SimulatedFlash& flash) : ReceiverPlayer(flash, "receiver", true) {}
 
@@ -29,6 +29,8 @@ private:
     void run(int64_t now) override;
     bool is_question(const std::string& text) const override { return text == "look" || !shot_name(text).empty(); }
     void answer(int64_t time, const std::string& question) override;
+
+    void send(const std::string&) override {}  // nobody is at the serial port
 
     void change_disk(int64_t now, const std::string& command);
 

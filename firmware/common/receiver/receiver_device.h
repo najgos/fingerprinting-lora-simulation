@@ -1,5 +1,5 @@
-// The whole receiver but its hardware, its USB and the calculation of the positions: buttons, battery, radio and screen
-// at their pins.
+// The whole receiver but its hardware, its USB with the serial port, and the calculation of the positions: buttons,
+// battery, radio and screen at their pins.
 #pragma once
 
 #include <functional>
@@ -16,7 +16,7 @@ class ReceiverDevice {
 public:
     // `flash` is that of `store`. For the others see `Receiver`.
     ReceiverDevice(Hardware& hardware, ScreenPainter& painter, const ReceiverFlash& flash, Store& store,
-                   PositionTask& task, DiskDriver& usb, const ReceiverMemory& memory, uint32_t seed);
+                   PositionTask& task, DiskDriver& usb, SerialPort& port, const ReceiverMemory& memory, uint32_t seed);
 
     // The radio: to be called at `radio_wake_at()` and when its interrupt pin has risen.
     void run_radio() { radio_.run(); }
@@ -24,9 +24,10 @@ public:
     std::optional<RadioSettings> radio() const { return receiver_.radio(); }  // what it must listen with
 
     // Buttons and files. `run` may take as long as writing a file. It is to be called at `wake_at()`, and as soon as a
-    // button has changed, a frame has come, a screen has become whole, or one of the other two was called. The first
+    // button has changed, a frame has come, a screen has become whole, or one of the other three was called. The first
     // call begins everything.
-    void happened(UsbEvent::Kind kind, int64_t time);              // see `Receiver`
+    void happened(UsbEvent::Kind kind, int64_t time);  // see `Receiver`
+    void wrote(const std::string& bytes, int64_t time);
     void calculated(const Position& position, int64_t time);
     void run();
     int64_t wake_at() const;
@@ -34,6 +35,7 @@ public:
 private:
     void begin();
     void measure_battery(int64_t now);
+    void watch_radio();
     void collect();
     void go_on_to(int64_t now);
 
@@ -45,6 +47,7 @@ private:
     Battery battery_;
     int64_t measure_at_ = 0;
     bool has_begun_ = false;
+    bool radio_answers_ = true;  // as the receiver was told
 
     // What the receiver has not been told yet, by the time at which it happened.
     std::multimap<int64_t, std::function<void(int64_t)>> events_;

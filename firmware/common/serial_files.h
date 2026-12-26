@@ -40,7 +40,7 @@ public:
 class SerialFiles {
 public:
     // `session`: that of the USB disk, or nullptr when there is none. Before a file is changed, a visible disk goes,
-    // see DiskSession::hide_for_serial. During a measurement no file is changed.
+    // see DiskSession::hide_for_serial. During a measurement no file is changed, but all can be read.
     SerialFiles(Store& store, SerialPort& port, DiskSession* session);
 
     // Bytes from the computer, any number of them, and the time for `session`. Must be called from the task of the
@@ -57,6 +57,7 @@ private:
     std::string begin(std::string_view values, uint32_t now);
     std::string add(std::string_view values);
     std::string end();
+    std::string come();  // the file is there
     std::string make_way(uint32_t now);  // empty when files may be changed
     std::string refusal(Status status);
 

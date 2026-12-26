@@ -8,11 +8,11 @@ import subprocess
 
 import numpy as np
 import pytest
-from conftest import Host, fill
+from conftest import SCAN, Host, answers, fill, putting, request
 from draw_screens import SESSIONS
 from PIL import Image
 from test_plan import PLAN, larger_plan
-from test_receiver import FIRST, MAIN, tap
+from test_receiver import FIRST, MAIN, RADIO_FAILED, tap
 from test_receiver_walks import finish
 from test_scan import at, frame, frames
 from test_transmitter import FAST, others, place, times
@@ -224,6 +224,149 @@ def test_only_frames_with_the_right_settings_from_their_begin_on(play):
     assert "|1 silent|2 -60|" in screens(shown)[-1]
 
 
+@pytest.mark.parametrize("off", [0, 5_000, 200_000, 3 * S])
+def test_a_dead_radio(play, host, off):
+    """Told in the main menu, where nobody listens. A scan goes on without it, and later hears the stations."""
+    measured = [*tap(at(4), "middle"), *frames(range(14))]
+    back = at(9)
+    shown, log = play({"plan.csv": PLAN}, [(off, "radio off"), *tap(off + 7 * S, "middle"),
+                                           *tap(off + 8 * S, "middle", "middle"), *measured, (at(7, 0.9), "look"),
+                                           (back, "radio on"), (at(13), "look")])
+    told = [t for t, _, screen in shown if screen == RADIO_FAILED]
+    assert len(told) == 1 and off < told[0] < off + 5 * S
+    nothing, heard = looks(shown)
+    assert "node 1|direction 2|" in nothing and "1 silent|2 silent|3 silent|4 silent" in nothing
+    assert "1 -60|2 -60|3 -60|4 -60" in heard
+    assert host.files()["scan-001.csv"].count(b"\n1,1,") == 2  # the two cycles, without a frame
+    assert back < next(t for t, *_ in listening(log) if t > back) < back + 1.2 * S
+
+
+def test_a_radio_that_fails_in_a_measurement(play):
+    """The screen of the measurement stays, and `ok` leads back to the scan."""
+    begun = [*OPENED, *frames(range(8)), *tap(at(0), "middle"), (at(1), "radio off")]
+    shown, _ = play({"plan.csv": PLAN}, [*begun, *tap(at(4), "middle")])
+    failed = [t for t, _, screen in shown if screen == RADIO_FAILED]
+    assert len(failed) == 1 and at(3, 0) - 100_000 < failed[0] < at(3, 0) + 100_000
+    assert screens(shown)[-1].startswith("SCAN|3.90V|node 1|direction 2|")
+    shown, _ = play({"plan.csv": PLAN}, [*begun, (at(2), "radio on"), (at(4), "look")])
+    assert RADIO_FAILED not in screens(shown)  # it was over before the person could be told
+
+
+@pytest.mark.parametrize("menu", [False, True])
+def test_a_radio_that_restarts_is_no_failure(play, menu):
+    """At any moment, also while it is being set up again. It listens again with all its settings."""
+    times_of_restart = [2 * S + i * 1_234_567 for i in range(20)]
+    times_of_restart += [t + d for t in times_of_restart[:10] for d in (1_001_000, 1_009_000)]
+    shown, log = play({"plan.csv": PLAN}, [*([] if menu else OPENED), *((t, "radio restart") for t in times_of_restart),
+                                           *((40 * S + t, what) for t, what in frames(range(3))),
+                                           (40 * S + at(2), "look")])
+    assert RADIO_FAILED not in screens(shown)
+    if menu:
+        assert listening(log) == []
+    else:
+        assert "1 -60|2 -60|3 -60|4 -60" in looks(shown)[0]
+        assert {tuple(settings) for _, *settings in listening(log)} == {(868_100, 7, 4)}
+
+
+def test_a_second_failure_is_told_too(play):
+    """The radio comes back just after the scan was left, when nobody listens."""
+    first = [*tap(S, "middle"), (2 * S, "radio off"), *tap(6 * S, "middle"), *tap(8 * S, "up")]
+    shown, _ = play({"plan.csv": PLAN}, [*first, (8 * S + 300_000, "radio on"), (15 * S, "radio off"),
+                                         (20 * S, "look")])
+    assert screens(shown).count(RADIO_FAILED) == 2 and looks(shown) == [RADIO_FAILED]
+
+
+# --- files through the serial port -----------------------------------------------------------------------------------
+
+def lines_at(time, requests, step=30_000):
+    return [(time + i * step, f"serial {request(*one).hex()}") for i, one in enumerate(requests)]
+
+
+def said(shown):
+    """The last answer to each request, and the latest time of all."""
+    found = answers([(t, f"{word} {rest}") for t, word, rest in shown])
+    return {number: answer for number, (_, answer) in found.items()}, max(t for t, _ in found.values())
+
+
+def free(screen):
+    return next(float(line.split(" ")[1]) for line in screen.split("|") if line.startswith("free "))
+
+
+def test_files_count_as_soon_as_they_are_there(play, host):
+    """The free space changes under the hand, and the chosen line does not."""
+    host.ok("format", str(1 << 20))
+    big = bytes(200_000)
+    parts = putting(1, "big.bin", big)
+    done = 2 * S + len(parts) * 30_000
+    shown, _ = play({"old.csv": PLAN}, [*tap(S, "down"), *lines_at(2 * S, [*parts, (100, "delete old.csv")]),
+                                        (done, "look"), *lines_at(done + S, [(101, "delete big.bin")]),
+                                        (done + 1_200_000, "look"), *lines_at(done + 2 * S, putting(
+                                            102, "new.csv", PLAN.replace(b"example", b"garden"))),
+                                        *tap(done + 3 * S, "up", "middle")], "--erase", 1)
+    (before, _, after, again) = [screen for screen in screens(shown) if screen.startswith("RECEIVER|")][:1] * 2 + looks(
+        shown)
+    assert "[Refresh walk]" in after and "[Refresh walk]" in again
+    assert round(free(before) - free(after), 1) == 0.2 and free(again) == free(before)
+    answered, _ = said(shown)
+    assert {answered[n] for n in range(1, len(parts))} == {"go"}
+    assert answered[len(parts)] == answered[100] == answered[101] == "done"
+    assert screens(shown)[-1].startswith("SCAN|3.90V|garden|") and set(host.files()) == {"new.csv", "scan-001.csv"}
+
+
+@pytest.mark.parametrize("opened, title", [
+    (tap(S, "middle"), "SCAN"), (OPENED, "SCAN"), ([*OPENED, *tap(3 * S, "down")], "SCAN MENU"),
+    (tap(S, "down", "middle"), "REFRESH WALK"), (tap(S, "down", "down", "down", "middle"), "INFORMATION"),
+    ([*tap(S, "down", "middle"), *frames(range(5)), *tap(at(0), "middle")], "REFRESH")])
+def test_outside_the_main_menu_files_are_only_read(play, host, opened, title):
+    """A file that was on its way when the scan opened is given up, and comes whole at the second attempt."""
+    files = {"plan.csv": PLAN, "scan-007.csv": SCAN}
+    first, *rest = putting(1, "a.txt", b"a" * 5000)
+    asked = [*rest, (10, "delete plan.csv"), (11, "put 1 e8b7be43 b.txt"), (12, "list 0"), (13, "read 0 scan-007.csv")]
+    shown, _ = play(files, [*lines_at(500_000, [first]), *opened, *lines_at(at(2), asked), (at(3), "look")])
+    answered, _ = said(shown)
+    assert answered[1] == "go" and answered[2].startswith("restart ")
+    for number in (10, 11):
+        assert answered[number].startswith("error ") and "main menu" in answered[number]
+    assert answered[12].startswith("data ") and answered[13].startswith("data ")
+    assert looks(shown)[0].startswith(f"{title}|")
+    found = host.files()
+    assert {name: found[name] for name in files} == files and not {"a.txt", "b.txt"} & set(found)
+
+
+def test_the_port_after_a_scan(play, host):
+    """It is open again as soon as the main menu is there."""
+    left = [*OPENED, *tap(3 * S, "down"), *tap(4 * S, "down", "down", "down", "middle", "down")]
+    shown, _ = play({"plan.csv": PLAN}, [*left, *lines_at(6 * S, putting(1, "a.txt", b"a")), (7 * S, "look")])
+    assert said(shown)[0][3] == "done" and host.files()["a.txt"] == b"a"
+
+
+def test_the_port_while_the_disk_is_there(play, host, tmp_path):
+    """The disk is saved and goes first. The free space on the main menu is that after both."""
+    host.ok("format", str(1 << 20))
+    (tmp_path / "disk").write_bytes(bytes(150_000))
+    disk = [(S, "connect"), (2 * S, f"copy disk.bin {tmp_path / 'disk'}")]
+    requests = putting(1, "port.bin", bytes(150_000))
+    shown, _ = play({}, [*disk, *lines_at(2 * S + 100_000, requests), (5 * S, "look")])
+    answered, _ = said(shown)
+    assert answered[1].startswith("error ") and looks(shown)[0].startswith("USB DISK|")  # still copying
+    (tmp_path / "disk").write_bytes(bytes(150_000))
+    host.ok("format", str(1 << 20))
+    shown, _ = play({}, [*disk, *lines_at(3 * S, requests), (6 * S, "look"), *tap(7 * S, "middle"), (8 * S, "look")])
+    assert said(shown)[0][len(requests)] == "done"
+    saved, menu = looks(shown)
+    assert saved == "DISK REMOVED|3.90V|SAVED|-|ok|-"
+    assert round(free(next(s for s in screens(shown) if s.startswith("RECEIVER|"))) - free(menu), 1) == 0.3
+    assert set(host.files()) == {"disk.bin", "port.bin"}
+
+
+def test_a_button_while_a_file_is_written(play):
+    """With a slow flash: the press is not lost, and the answers come one after the other."""
+    parts = putting(1, "a.txt", bytes(60_000))
+    events = [*lines_at(S, parts), *tap(S + 200_000, "down"), (20 * S, "look")]
+    shown, _ = play({}, events, "--erase", 45, "--program", 1)
+    assert said(shown)[0][len(parts)] == "done" and "[Refresh walk]" in looks(shown)[0]
+
+
 # --- the recordings --------------------------------------------------------------------------------------------------
 
 def test_a_scan_gives_the_recording_of_the_command(host, tmp_path):
@@ -298,6 +441,53 @@ def test_the_battery(play):
     assert len([t for t, *_ in shown if t < 30 * S]) <= 3
 
 
+@pytest.mark.parametrize("dip", [100_000, 2 * S])
+def test_a_dip_at_the_power_up_is_no_weak_battery(play, dip):
+    """The first value is on the first screen, whatever it is. The only warning is kept for a battery that is weak."""
+    shown, _ = play({}, [(0, "battery 3300"), (dip, "battery 3900"), (20 * S, "look"), (21 * S, "battery 3440"),
+                         (60 * S, "look")])
+    good, weak = looks(shown)
+    assert good == MAIN and not [t for t, _, screen in shown if "WEAK" in screen and t < 20 * S]
+    assert weak == "BATTERY|3.44V|BATTERY WEAK|receiver 3.44V|charge soon|-|ok|-"
+
+
+@pytest.mark.parametrize("every", [90_000, 200_000, 500_000, 700_000])
+def test_a_voltage_that_jitters_or_falls_does_not_flicker(play, every):
+    """A new number at most every 5 s, never farther than 0.02 V from the middle."""
+    rng = np.random.default_rng(every)
+    noisy = [(t, f"battery {3795 + 20 * rng.integers(2)}") for t in range(0, 60 * S, every)]
+    falling = [(60 * S + i * S, f"battery {3800 - 5 * i + 10 * (-1) ** i}") for i in range(40)]
+    shown, _ = play({}, [*noisy, *falling])
+    changes = [(t, float(screen.split("|")[1][:-1])) for t, _, screen in shown]
+    assert min(b - a for (a, _), (b, _) in zip(changes, changes[1:], strict=False)) >= 5 * S
+    assert all(abs(volt - 3.805) <= 0.026 for t, volt in changes if t < 60 * S)
+    assert 3.6 <= changes[-1][1] <= 3.68
+
+
+def test_a_button_held_at_the_power_up_bounces_when_it_is_let_go(play):
+    shown, _ = play({}, [(0, "low down"), *((S + t, f"{level} down") for t, level in
+                                          ((0, "high"), (300, "low"), (900, "high"))), (2 * S, "look")])
+    assert looks(shown) == [MAIN]
+
+
+def test_a_start_while_the_flash_is_slow(host, tmp_path):
+    """The next cycle begins while the recording is made: the measurement takes the one after it, as in the command."""
+    recorded = []
+    pressed = at(1, 0) - 250_000
+    opened = [*tap(S, "middle"), *tap(2_500_000, "middle")]
+    heard = [frame(c, s, rssi=100 + 2 * c) for c in range(10) for s in (1, 2, 3, 4)]
+    options = "--erase", 400
+    for by_hand in (True, False):
+        host.ok("format", str(128 * 1024))
+        fill(host, {"plan.csv": PLAN})
+        if by_hand:
+            play_on(host, tmp_path, [*opened, *heard, *tap(pressed, "middle"), (at(8), "look")], *options)
+        else:
+            host.play("scan", "plan.csv", *options, events=[*heard, (pressed, "start"), (at(8), "finish")])
+        recorded.append(host.files()["scan-001.csv"])
+    assert recorded[0] == recorded[1] and b"\n1,1,1,1,-52.0," in recorded[0]  # cycle 2
+
+
 def test_the_pins(play):
     _, log = play({"plan.csv": PLAN}, OPENED)
     inputs = {int(pin): pull for _, word, pin, *pull in log if word == "input"}
@@ -337,6 +527,10 @@ def test_what_the_command_refuses(host, tmp_path, options, events, problem):
     lines = "".join(f"{t} {what}\n" for t, what in events).encode()
     said = host.refused("receiver", *options, "--chips", tmp_path / "chips.txt", data=lines)
     assert said.splitlines()[-1] == f"error: {problem}"
+
+
+def test_no_power_at_all(play):
+    assert play({}, []) == ([], [])
 
 
 def test_a_power_cut(play):

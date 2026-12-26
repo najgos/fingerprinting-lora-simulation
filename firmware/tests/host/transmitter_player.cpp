@@ -6,6 +6,7 @@
 #include "fake_usb.h"
 #include "littlefs_files.h"
 #include "played_board.h"
+#include "printing_serial.h"
 #include "site_commands.h"
 #include "station_device.h"
 #include "usb_disk.h"
@@ -31,17 +32,6 @@ public:
     void failed(Status status) override {
         FakeUsb::failed(status);
         board_.say("failed");
-    }
-
-private:
-    PlayedBoard& board_;
-};
-
-class PrintingSerial : public SerialPort {
-public:
-    explicit PrintingSerial(PlayedBoard& board) : board_(board) {}
-    void send(const std::string& bytes) override {
-        board_.say("serial", reinterpret_cast<const uint8_t*>(bytes.data()), bytes.size());
     }
 
 private:

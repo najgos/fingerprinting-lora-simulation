@@ -74,6 +74,7 @@ struct Message {
 };
 
 Message memory_failed(const std::string& title);  // the flash could not be read or written
+Message radio_failed();
 Message memory_full(const std::string& title);    // no room for a measurement or walk
 // No number is left for a new recording. `start` of its name: `scan-` or `walk-`.
 Message no_new_file(const std::string& title, const std::string& start);

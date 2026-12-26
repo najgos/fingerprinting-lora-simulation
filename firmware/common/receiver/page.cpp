@@ -23,6 +23,10 @@ Message memory_failed(const std::string& title) {
     return {title, {{"MEMORY FAILED", Tone::bad, Form::large}, {"switch the receiver"}, {"off and on again"}}};
 }
 
+Message radio_failed() {
+    return {"RADIO", {{"RADIO FAILED", Tone::bad, Form::large}, {"switch the receiver"}, {"off and on again"}}};
+}
+
 Message memory_full(const std::string& title) {
     return {title, {{"MEMORY FULL", Tone::bad, Form::large}, {"make room on the"}, {"computer: delete"},
                     {"files not needed"}}};

@@ -37,18 +37,22 @@ struct ReceiverMemory {
 class Receiver : private ScreenKeeper {
 public:
     // Walk number n since power-up has the random numbers of `seed` + n - 1.
-    Receiver(Store& store, Display& display, PositionTask& task, DiskDriver& usb, const ReceiverMemory& memory,
-             uint32_t seed);
+    Receiver(Store& store, Display& display, PositionTask& task, DiskDriver& usb, SerialPort& port,
+             const ReceiverMemory& memory, uint32_t seed);
     Receiver(const Receiver&) = delete;
     Receiver& operator=(const Receiver&) = delete;
 
     // `end`: when the frame was completely received. `intact`: its checksum is right.
     void received(int64_t end, const uint8_t* bytes, uint32_t size, bool intact, Signal signal);
-    void changed(Button button, bool is_low, int64_t time);   // the pin of a button, also while it bounces
-    void measured_battery(uint16_t millivolts, int64_t now);  // of the receiver
-    void happened(UsbEvent::Kind kind, int64_t time);         // what the board must report: see `DiskSession`
-    void calculated(const Position& position, int64_t now);   // what `task` was asked for last
-    void appeared(uint32_t number, int64_t time);             // a screen, see `Display`
+    void changed(Button button, bool is_low, int64_t time);  // the pin of a button, also while it bounces
+    void radio_changed(bool answers, int64_t time);          // the chip; at first it does
+    void happened(UsbEvent::Kind kind, int64_t time);        // what the board must report: see `DiskSession`
+    void wrote(const std::string& bytes, int64_t time);      // the computer, to the serial port
+    void calculated(const Position& position, int64_t now);  // what `task` was asked for last
+    void appeared(uint32_t number, int64_t time);            // a screen, see `Display`
+
+    // Of the receiver. `is_sure`: it is no short dip, so a low one is to be told.
+    void measured_battery(uint16_t millivolts, bool is_sure, int64_t now);
 
     // What the radio must listen with, from this call on. Without a value it need not listen.
     std::optional<RadioSettings> radio() const;
@@ -94,6 +98,7 @@ private:
     bool is_free_for_disk() const;
 
     void open_main_menu();
+    void ask_free();
     void choose_in_main_menu(uint32_t line);
     void open_information();
     void describe_plan(Screen& screen);
@@ -114,9 +119,9 @@ private:
 
     View view() const;
     View message_view(const Message& message, uint32_t number) const;
-    View battery_view() const;
+    View warning_view() const;
     View page_view() const;
-    bool shows_battery() const;
+    bool shows_warning() const;
     bool is_weak(uint8_t device) const { return weak_[device] != 0; }
 
     Store& store_;
@@ -136,6 +141,7 @@ private:
 
     // Messages. The first one covers the page that comes after it.
     std::vector<WaitingMessage> messages_;
+    bool has_radio_warning_ = false;  // to come or on the screen
     uint16_t millivolts_ = 3900;
     static constexpr uint8_t DEVICES = 1 + STATIONS;  // the receiver, then the stations
     uint16_t weak_[DEVICES]{};     // the voltage of a weak battery, to be reported or reported
@@ -148,6 +154,7 @@ private:
     List list_;
     uint32_t main_line_ = 0;  // chosen last in the main menu
     std::string free_;        // `5.9 MB`
+    uint32_t changes_ = 0;    // of the store, when it was asked for `free_`
     std::vector<Text> information_;
     bool shows_batteries_ = false;  // the second page of the information
 
