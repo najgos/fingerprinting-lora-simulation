@@ -4,14 +4,14 @@ Program folder: repository root
 Branch: claude/eager-rubin-72mxgf
 Push: yes
 Conversation language: Polish
-Phase: closing
+Phase: finished building, final report given, waiting for acceptance
 Stage: 5 / 5
 Iteration: 6 / 12
 No progress: 0 / 2
 Passing: all of E0; all of E1; all of E2; all of E3; all of E4; all of E5
 Running: none
-Lock: cse_01YBX8EeGLkXehdB18gRbnXh, since 2026-12-26 18:15
-Waiting for: none
+Lock: none
+Waiting for: accept the whole result (final report)
 
 ## Now
 Stage 5 is closed: 47 of 47 criteria, stage review OK, review of iteration 6 OK (its four minor findings are repaired: test of the SPI mode, played lock of the bus, two sentences in firmware/README.md). Next: GitHub runs of this commit, then the final report; the user has to accept the result.
