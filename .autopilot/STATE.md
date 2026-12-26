@@ -6,15 +6,15 @@ Push: yes
 Conversation language: Polish
 Phase: stage loop
 Stage: 5 / 5
-Iteration: 4 / 12
+Iteration: 5 / 12
 No progress: 0 / 2
 Passing: all of E0; all of E1; all of E2; all of E3; all of E4; all of E5
-Running: none
+Running: builder, iteration 5 of stage 5
 Lock: cse_01YBX8EeGLkXehdB18gRbnXh, since 2026-12-26 18:15
 Waiting for: none
 
 ## Now
-Iteration 4: firmware/README.md for everything (E5.K7), the three approved texts (E5.K8), and the minor findings of review 3.
+Iteration 5: the BLOCKING task and the findings of review 4 in firmware/README.md, and the cleanup.
 - The look for the builder of the pictures: scratchpad sketch/receiver-screens-draft-3.png.
 - The user has no devices yet: trials on a board are postponed, not a condition for going on (NOTES.md).
 - No branch but this one may be pushed. Agents are agreed to by the user. Slow commands: run independent ones at the same time.
