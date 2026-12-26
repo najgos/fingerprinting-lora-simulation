@@ -184,6 +184,11 @@ Commands (Linux; run in the repository root):
 - `emulator.py` judges positions with a limit of 3.5 m, which catches only gross errors: 12 walks of the program's virtual receiver on this route give 2.5 to 3.7 m.
 - `fwhost ... --read MS` lets reads cost time.
 
+**Repairs at the end of stage 4 (iteration 6):**
+- Each screen is drawn whole before the next one begins. `READING` stands on the screen whenever files or the free space are read, also at power-up and when the main menu opens again; the light of a station stays dark until its files are read.
+- An assertion of littlefs restarts the device; files survive it (tried in the emulator). The build for the board fails when assertions or the restart are switched off (`watchdog.cpp`).
+- `fwhost transmitter --read` gives the played radio no turn between reads: not for judging what is sent.
+
 ## Tasks and the flash (shape for stage 4, kept to from stage 1 on)
 - One storage task does everything with the flash (`Store`, `DiskSession`, serial protocol have no locks). The radio has its own task of higher priority, with an interrupt in internal memory that notes the time, and a queue of frames to the logic. Between two flash operations the radio task gets its turn.
 - The logic of stations and scan never waits and never reads a clock: it gets events with their time and is asked when it wants to be called next.

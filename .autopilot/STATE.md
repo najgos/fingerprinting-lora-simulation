@@ -9,12 +9,12 @@ Stage: 4 / 5, contract 9 approved by the user on 2026-12-26
 Iteration: 6 / 12
 No progress: 0 / 2
 Passing: all of E0; all of E1; all of E2; all of E3; all of E4
-Running: builder, iteration 6, small repairs and cleanup
+Running: reviewer, iteration 6
 Lock: cse_01YBX8EeGLkXehdB18gRbnXh, since 2026-12-25 23:51
 Waiting for: none
 
 ## Now
-Iterations 1 to 5 are done, all criteria of stage 4 pass. Iteration 6: small repairs and cleanup in one go; then closing the stage (old-data/stage-4 with a flash of a station, full check, stage review).
+Iterations 1 to 5 are done, all criteria of stage 4 pass. Iteration 6, small repairs and cleanup in one go, is built (WIP commit) and waits for its review; then closing the stage (old-data/stage-4 with a flash of a station, full check, stage review).
 - At the end of the stage show the user the pictures of all screens made by the finished code.
 - The look for the builder of the pictures: scratchpad sketch/receiver-screens-draft-3.png.
 - The user has no devices yet: trials on a board are postponed, not a condition for going on (NOTES.md).
