@@ -63,3 +63,7 @@
 - stage 4, iteration 1 | a chip that restarts within the few ms after a reset is set up without another reset: harmless, but the check would call its settings unknown (6 of 240 random restarts)
 - stage 4, iteration 1 | no test of the project notices that the second reset of a chip that was dead is left out; E4.K2 does
 - stage 4, iteration 1 | for the receiver: `PlayedBoard` reads all events at the start, the live `look` needs them one by one
+- stage 4, review 1 | firmware/tests/test_transmitter.py:178 `test_only_whole_frames_count` cannot fail: the damaged frames are behind, not ahead; `000003` instead of `000001`
+- stage 4, review 1 | station_device.cpp `saved`: no test notices the condition `if (is_used_)`; missing: interrupted copy, reconnect, sleep with an untouched disk (the light must stay fast)
+- stage 4, review 1 | station_device.cpp: after an interrupted copy any write to the new disk ends the fast light, also one Windows makes by itself; to be repaired together with the same notice of the receiver (usb_disk_by_hand.cpp)
+- stage 4, review 1 | layout.cpp `place_next`: the number of the next checkpoint can stand nearer to another checkpoint than to its own (zigzag routes); refuse such places
