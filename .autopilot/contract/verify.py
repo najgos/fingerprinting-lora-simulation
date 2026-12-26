@@ -4937,6 +4937,7 @@ class Chips:
     def __init__(self, path, what, restarts=(), radio=True):
         self.what, self.buses, self.pins, self.inputs = what, {}, collections.defaultdict(list), {}
         self.started, self.screen, last = [], [], 0  # started: (time, "send" or "listen", settings)
+        self.clocks = set()  # the voltages at DIO3 with which the chip was calibrated, sent or listened
         self.restarts = sorted(restarts)
         self._forget()
         for line in path.read_text().splitlines():
@@ -4970,6 +4971,8 @@ class Chips:
 
     def _command(self, t, out):
         code, values = out[0], out[1:]
+        if code in (0x89, 0x82, 0x83) and 0x97 in self.now:
+            self.clocks.add(self.now[0x97][0])
         if code == 0x0D:
             for i, value in enumerate(values[2:]):
                 self.registers[int.from_bytes(values[:2], "big") + i] = value
@@ -5850,6 +5853,7 @@ def radio_trial():
         log = folder / f"{name.replace(' ', '-')}.txt"
         shown = play_trial("radio", [*events, (30_000_000, "off")], log, "--send-delay", delay)
         need(lines_of(shown)[:1] and lines_of(shown)[0].startswith("start: "), f"{name}: begins {lines_of(shown)[:2]}")
+        need(sum(w == "sent" for _, w, _ in shown) <= 3, f"{name}: a test sends more than 3 frames")
         results = said(shown, "RESULT: .*")
         need(len(results) == 1 and results[0][0] <= 15_000_000, f"{name}: results {[m[0] for _, m in results]}")
         chips = Chips(log, name)
@@ -5860,8 +5864,7 @@ def radio_trial():
             measured = int(said(shown, OK_LINES[4])[0][1][1])
             need(abs(measured - delay) <= 50, f"{name}: a send delay of {measured} us instead of {delay}")
             need(light == "on", f"{name}: the light says {light}")
-            volts = {now[0x97][0] for _, _, now in chips.started if now["known"] and now.get(0x97)}
-            need(volts == {2, 6}, f"{name}: tried the voltages {volts} of the clock, not 1.8 and 3.0 V")
+            need(chips.clocks == {2, 6}, f"{name}: tried the voltages {chips.clocks} of the clock, not 1.8 and 3.0 V")
             need(chips.started[-1][1] == "listen", f"{name}: does not listen afterwards")
             chips.judge_radio(trial_site(9), chips.started[-1][0], sends=False)
         else:
@@ -5902,20 +5905,20 @@ def two_radios():
         need(len(asked) == 10 and all(len(x) == 20 for _, x in asked), f"SF {sf}: asks {len(asked)} times")
         need(said(alone, "PING: 0 of 10 answered.*"), f"SF {sf}: alone {lines_of(alone)[-3:]}")
         begins = [b[0] - a[0] for a, b in zip(asked, asked[1:], strict=False)]
-        need(min(begins) >= 10 * frame_us(trial_site(sf)), f"SF {sf}: sends more than a tenth of the time")
+        need(all(9.99 <= x / frame_us(trial_site(sf)) <= 12.01 for x in begins), f"SF {sf}: asks every {begins} us")
 
-        heard = [(t, f"frame {x} 150 -20") for t, x in asked]
+        heard = [(t, f"frame {x} 151 -20") for t, x in asked]
         other = play_trial("radio", [*both, *heard, (end, "off")], where / "other.txt", "--late", late, "--seed", 5)
         answers = [(t, x) for t, w, x in other if w == "sent" and t > 18_000_000]
         need(len(answers) == 10, f"SF {sf}: the other board answers {len(answers)} of 10")
         lost = answers[:3] + answers[4:]
-        shown = play_trial("radio", [*ask, *((t, f"frame {x} 100 24") for t, x in lost)], where / "asks.txt",
+        shown = play_trial("radio", [*ask, *((t, f"frame {x} 101 24") for t, x in lost)], where / "asks.txt",
                            "--late", late)
         need([x for t, w, x in shown if w == "sent" and t > 18_000_000] == [x for _, x in asked],
              f"SF {sf}: the answers change the questions")
         good = said(shown, r"ping (\d+): here (-\d+) dBm, (-?\d+\.\d) dB, there (-\d+) dBm, (-?\d+\.\d) dB")
         need([int(m[1]) for _, m in good] == [1, 2, 3, 5, 6, 7, 8, 9, 10], f"SF {sf}: {lines_of(shown)[-12:]}")
-        need(all(m.groups()[1:] == ("-50", "6.0", "-75", "-5.0") for _, m in good), f"SF {sf}: {good[0][1][0]!r}")
+        need(all(m.groups()[1:] == ("-51", "6.0", "-76", "-5.0") for _, m in good), f"SF {sf}: {good[0][1][0]!r}")
         need(len(said(shown, "ping 4: no answer")) == 1, f"SF {sf}: the lost answer is not told")
         total = said(shown, r"PING: 9 of 10 answered, a frame is told (-?\d+) us late")
         need(len(total) == 1 and abs(int(total[0][1][1]) - late) <= 100,
@@ -5931,8 +5934,8 @@ def two_radios():
 WHITE, RED, GREEN, BLUE, YELLOW = b"\xff\xff", b"\xf8\0", b"\x07\xe0", b"\0\x1f", b"\xff\xe0"
 
 
-def judge_edges(what, rows):
-    """The picture `edges`: a white line all around, four coloured squares, something in the middle."""
+def judge_edges(what, rows, glyphs):
+    """The picture `edges`: a white line all around, four coloured squares, an arrow up and the word `up`."""
     dot = [[row[i:i + 2] for i in range(0, 480, 2)] for row in rows]
     around = {*dot[0], *dot[239], *(row[0] for row in dot), *(row[239] for row in dot)}
     need(around == {WHITE}, f"{what}: the outermost dots are {[x.hex() for x in around][:4]}")
@@ -5942,13 +5945,26 @@ def judge_edges(what, rows):
                               ("lower left", BLUE, 190, 10), ("lower right", YELLOW, 190, 190)):
         square = {c for row in dot[y:y + 40] for c in row[x:x + 40]}
         need(square == {color}, f"{what}: the square at the {name} is {[c.hex() for c in square][:4]}")
-    need(any(c != b"\0\0" for row in dot[60:180] for c in row[60:180]), f"{what}: no arrow in the middle")
+    lit = [[x for x in range(60, 180) if row[x] == WHITE] for row in dot[60:140]]
+    arrow = lit[next((i for i, x in enumerate(lit) if x), 0):]
+    while arrow and not arrow[-1]:
+        arrow.pop()
+    need(len(arrow) >= 40 and all(x and len(x) == x[-1] - x[0] + 1 and abs(x[0] + x[-1] - 239) <= 2 for x in arrow),
+         f"{what}: no arrow that is whole and in the middle")
+    wide = [len(x) for x in arrow]
+    need(wide[0] <= 9 and max(wide) >= 40 and wide.index(max(wide)) <= len(wide) / 2 and wide[-1] <= max(wide) / 2,
+         f"{what}: the arrow does not point up, its rows are {wide} dots wide")
+    for i, c in enumerate("up"):
+        for y in range(24):
+            for x in range(15):
+                want = glyphs[5 * ord(c) + x // 3] >> y // 3 & 1
+                need(dot[148 + y][103 + 18 * i + x] == (WHITE if want else b"\0\0"), f"{what}: the word 'up' is wrong")
 
 
 @criterion("E5.K3", "the screen trial shows the edges, the way up, the colours and fine dots, and can be turned")
 def screen_trial():
     plain = {"red": RED, "green": GREEN, "blue": BLUE, "white": WHITE}
-    names = ["edges", *plain, "dots"]
+    names, glyphs = ["edges", *plain, "dots"], font()
     with tempfile.TemporaryDirectory(dir=TEMP) as folder:
         folder = pathlib.Path(folder)
         rx = Receiver(new_flash(folder, 512 * 1024, {}), "--chips", folder / "receiver.txt")
@@ -5959,19 +5975,19 @@ def screen_trial():
         usual.picture()
 
         def one(turns):
-            events = [(500_000, typed(f"rotation {turns}"))] if turns else []
+            events = [(2_000_000, typed(f"rotation {turns}"))] if turns else []
             log = folder / f"{turns}.txt"
             shown = play_trial("screen", [*events, (60_000_000, "off")], log)
             chips = Chips(log, f"rotation {turns}", radio=False)
             need(chips.buses.get("screen", [0])[0] <= 40e6 and chips.buses["screen"][1:] == [3, 44, 43],
                  f"the bus of the screen: {chips.buses.get('screen')}")
             panel = Panel(chips)
-            seen = said(shown, r"picture ([1-6]) (\w+), (\d+) ms", 0 if not turns else 700_000)
-            need(turns or seen and seen[0][0] <= 1_500_000 and seen[0][1][2] == "edges",
+            seen = said(shown, r"picture ([1-6]) (\w+), (\d+) ms", 2_000_000 if turns else 0)
+            need(seen and seen[0][0] <= (2_500_000 if turns else 1_500_000) and seen[0][1][2] == "edges",
                  f"begins with {[m[0] for _, m in seen[:1]]}")
             need({m[2] for _, m in seen} == set(names) and all(names[int(m[1]) - 1] == m[2] for _, m in seen),
                  f"the pictures {sorted({m[0] for _, m in seen})}")
-            need(all(b[0] - a[0] >= 3_000_000 for a, b in zip(seen, seen[1:], strict=False)), "a picture goes too soon")
+            need(all(3e6 <= b[0] - a[0] <= 8e6 for a, b in zip(seen, seen[1:], strict=False)), "not 3 to 8 s for each")
             for t, m in seen[:7]:
                 panel.play(t + 2_500_000)
                 rows, what = panel.picture(), f"rotation {turns}, picture {m[2]}"
@@ -5979,7 +5995,7 @@ def screen_trial():
                     edges = rows
                     ways = [w for w in turned(rows) if w[10][20:22] == RED]  # how the panel is built in is not known
                     need(len(ways) == 1, f"{what}: no red square, or several")
-                    judge_edges(what, ways[0])
+                    judge_edges(what, ways[0], glyphs)
                 elif m[2] == "dots":
                     need(set(rows) == {(WHITE + b"\0\0") * 120, (b"\0\0" + WHITE) * 120} and
                          all(a != b for a, b in zip(rows, rows[1:], strict=False)), f"{what}: not every second dot")
@@ -5999,7 +6015,7 @@ def screen_trial():
 def buttons_trial():
     with tempfile.TemporaryDirectory(dir=TEMP) as folder:
         folder = pathlib.Path(folder)
-        events, want, t, rng = [(0, "battery 3900")], [], 5_000_000, random.Random(7)
+        events, want, t, rng = [(0, "battery 3900")], [], 5_037_000, random.Random(7)
         for button in ("up", "middle", "down", "down", "up"):
             bounces, held = rng.randrange(0, 4), rng.randrange(60, 900) * 1000
             at = t
@@ -6025,13 +6041,17 @@ def buttons_trial():
         need(abs(volts[-1][1] - 3.5) <= 0.02 and len(volts) <= 8, f"battery {volts}")
         chips = Chips(folder / "log.txt", "buttons", radio=False)
         need([chips.inputs.get(n) for n in (2, 3, 4)] == ["pullup"] * 3 and 21 not in chips.pins, f"{chips.inputs}")
-        lit = [level for at, level in chips.pins[48] if at <= want[0][1] + 50_000]
-        need(lit and lit[-1] == 1 and [x for at, x in chips.pins[48] if at <= want[0][2] + 200_000][-1] == 0,
-             "the light is not lit while a button is pressed")
+        for button, begin, end, _ in want:
+            if end - begin > 150_000:
+                need(chips.light(begin + 110_000, end) == "on", f"the light is not lit while {button} is pressed")
+            need(chips.light(end + 200_000, end + 600_000) == "off", f"the light stays on after {button}")
 
-        shown = play_trial("buttons", [(0, "low middle"), (10_000_000, "off")], folder / "stuck.txt")
-        need(said(shown, "middle is held down since the start", 0, 4_000_000) and not said(shown, "RESULT: .*"),
-             f"a button that is always down: {lines_of(shown)}")
+        shown = play_trial("buttons", [(0, "low middle"), (6_000_000, "high middle"), (7_000_000, "low middle"),
+                                       (7_500_000, "high middle"), (10_000_000, "off")], folder / "stuck.txt")
+        need(len(said(shown, "middle is held down since the start", 0, 4_000_000)) == 1 and
+             not said(shown, "RESULT: .*") and [t >= 7_000_000 for t, _ in said(shown, "middle pressed")] == [True] and
+             len(said(shown, r"middle released after (499|500|501) ms, 2 changes")) == 1,
+             f"a button that is down at the start: {lines_of(shown)}")
 
 
 @criterion("E5.K5", "GitHub Actions leaves all six images, and each starts in the emulator")
@@ -6057,13 +6077,18 @@ def silent_radio():
             broken, good = 20_000_000, 50_000_000
             air = Air(site, random.Random(3), loss=0)
             events = [(0, "battery 3900"), *air.frames(range(int(90e6 / air.period)), silent=(2,)), (90_000_000, "off")]
-            events += [(broken, fault), (good, repair)] if name != "restarts" else [
-                (t, "radio restart") for t in range(broken, 80_000_000, 15_000_000)]
-            shown = play_station(flash, events, where / "log.txt")
+            if name == "restarts":
+                events += [(t, "radio restart") for t in range(broken, 80_000_000, 15_000_000)]
+            elif name == "alone":
+                events = [events[0], events[-1]]
+            else:
+                events += [(broken, fault), (good, repair)]
+            shown = play_station(flash, events, where / "log.txt", ok=False)
             chips = Chips(where / "log.txt", name)
             need(chips.light(5_000_000, broken) == 2, f"{name}: the light before it: {chips.light(5_000_000, broken)}")
-            if name == "restarts":
-                need(chips.light(broken, 88_000_000) == 2, "a chip that restarts now and then looks like a fault")
+            if not fault:
+                need(chips.light(broken, 88_000_000) == 2, f"{name}: the light tells a fault that is none")
+                need(sum(w == "sent" for _, w, _ in shown) >= 200, f"{name}: does not send")
                 return
             need(chips.light(broken + wait, good) == "fast",
                  f"{name}: the light says {chips.light(broken + wait, good)}, although nothing is sent")
@@ -6089,12 +6114,13 @@ def silent_radio():
 
         parallel(lambda job: job[0](job[1]), [
             (station, ("clock", "clock 3000", "clock 1700")), (station, ("interrupt", "dio1 off", "dio1 on")),
-            (station, ("restarts", "", "")), (receiver, None)])
+            (station, ("restarts", "", "")), (station, ("alone", "", "")), (receiver, None)])
 
 
 MESSAGES = ["RADIO FAILED", "MEMORY FAILED", "MEMORY FULL", "BATTERY WEAK", "NOT SAVED", "NOTHING SAVED", "NO NEW FILE",
             "OTHER SITE", "OTHER PERIOD", "PLAN REFUSED", "MAP REFUSED", "ROUTE REFUSED", "NO PLAN", "NO MAP",
-            "NO ROUTE", "READING", "SAVING", "PLEASE WAIT", "STAND STILL", "GET READY"]
+            "NO ROUTE", "NO DISK", "TOO SLOW", "24 HOURS OVER", "READING", "SAVING", "PLEASE WAIT", "STAND STILL",
+            "GET READY"]
 WIRES = {"SCL": ("D7", 44), "SDA": ("D6", 43), "RES": ("D5", 6), "DC": ("D4", 5), "up": ("D1", 2), "middle": ("D2", 3),
          "down": ("D3", 4), "battery": ("D0", 1)}
 
@@ -6118,8 +6144,12 @@ def instructions():
     for line in ("RESULT: ok", "RESULT: FAILED", "chip: no answer", "clock 1.8 V: FAILED", "end of sending: FAILED",
                  "no answer", "is held down since the start"):
         need(line in text, f"the answer {line!r} of a trial is not explained")
-    for word in ("again", "ping", "sf 7", "rotation 1", "log"):
+    need(re.search(r"`rotation [0-3]`", text), "the word 'rotation N' for a trial is not explained")
+    for word in ("again", "ping", "sf 7", "log"):
         need(f"`{word}`" in text, f"the word {word!r} for a trial is not explained")
+    pins = (ROOT / "firmware/common/pins.h").read_text(encoding="utf-8")
+    for constant in ("SCREEN_ROTATION", "CLOCK_SUPPLY"):
+        need(f"`{constant}`" in text and constant in pins, f"what to do with the result of a trial: {constant}")
     for thing in ("station.txt.txt", "plan.csv", "map.bin", "route.csv", "antenna", "serial_files.py"):
         need(thing in text, f"{thing} is not mentioned")
     ini = (ROOT / "firmware/platformio.ini").read_text()
@@ -6130,13 +6160,16 @@ def instructions():
     def anchor(title):
         plain = re.sub(r"\[([^]]*)\]\([^)]*\)", r"\1", title).strip().lower()
         return re.sub(r"[^\w\- ]", "", plain).replace(" ", "-")
-    outside = re.sub(r"^```.*?^```", "", text, flags=re.M | re.S)
-    anchors = {anchor(t) for t in re.findall(r"^#+ (.*)$", outside, re.M)}
-    for target in re.findall(r"\]\(([^)\s]+)\)", outside):
-        if target.startswith("#"):
-            need(target[1:] in anchors, f"a link to {target}, which is no title")
-        elif not re.match(r"https?:", target):
-            need((ROOT / "firmware" / target.split("#")[0]).exists(), f"a link to {target}, which does not exist")
+    def without_code(page):
+        return re.sub(r"^\s*```.*?^\s*```", "", page, flags=re.M | re.S)
+    for target in re.findall(r"\]\(([^)\s]+)\)", without_code(text)):
+        if not re.match(r"https?:", target):
+            name, _, title = target.partition("#")
+            path = ROOT / "firmware" / name if name else ROOT / "firmware/README.md"
+            need(path.exists(), f"a link to {target}, which does not exist")
+            if title and path.suffix == ".md":
+                titles = re.findall(r"^#+ (.*)$", without_code(path.read_text(encoding="utf-8")), re.M)
+                need(title in {anchor(t) for t in titles}, f"a link to {target}, which is no title")
 
 
 @criterion("E5.K8", "README.md and docs/device-files.md say where the firmware is, in the words the user has approved")
