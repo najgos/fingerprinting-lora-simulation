@@ -82,3 +82,9 @@
 - stage 5, iteration 4 | the wiring of supply and ground in firmware/README.md is from the user's two drawings of 2026-12-24 (transmitter x4, receiver), looked at again
 - stage 5, iteration 4 | a measurement during which one or all stations are silent runs to its end and counts as done, with only a red `silent`; the instructions warn. A question on the screen would be a new wish: name it in the final report
 - stage 5, iteration 4 | from general knowledge, not from code: names of buttons on the pages of GitHub and Windows, "up to 0.1 V beside the multimeter", "-80 dBm in one room", "at least 1 m apart"
+- stage 5, review 4 | firmware/README.md, step "stations": a station that hears nobody listens up to 8.2 s and then waits for its turn; alone it begins after 4.7 to 11.6 s, so "about 12 seconds", not 8
+- stage 5, review 4 | flashing says to switch the battery off, nothing says to switch it on again: step 5 (the voltage beside the multimeter) and step 7 (the receiver goes dark when the cable is pulled)
+- stage 5, review 4 | step 7: after flashing the cable is still in, so `USB DISK` comes at once and `RECEIVER` only flashes by; `START measuring` must be pressed for each of the 16 measurements
+- stage 5, review 4 | wiring: say that ground is the pin `GND` (also `BAT-`), that the long leg of the red light goes to the resistor, and to take cable and battery off before wiring or soldering
+- stage 5, review 4 | step 2: a radio board without any contact leaves the green light dark, which the text does not say; step 1, point 15: the terminal may have lost its port after the eject, the button B begins too
+- stage 5, review 4 | "Change a setting", point 6: with `CLOCK_SUPPLY` 3.0 the trial still says `clock 1.8 V: FAILED`; only `RESULT: ok` counts
