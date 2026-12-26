@@ -13,10 +13,9 @@
 #include "site_commands.h"
 #include "station.h"
 #include "text.h"
+#include "times.h"
 
 namespace {
-
-constexpr int64_t NEVER = INT64_MAX;
 
 struct Options {
     uint32_t seed = 0;

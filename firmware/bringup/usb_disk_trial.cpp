@@ -1,5 +1,5 @@
-// The trial program "usb-disk": the USB disk and the serial fallback on the real board, with the code the stations and
-// the receiver will use. It needs only the XIAO ESP32S3. firmware/README.md tells what to try with it.
+// The trial program "usb-disk": the USB disk and the serial fallback on the real board, with the code of the stations
+// and the receiver. It needs only the XIAO ESP32S3. firmware/README.md tells what to try with it.
 //
 // It tells what happens on the serial port of the USB cable and with the green LED of the radio board, if that is
 // there. The button B (BOOT) of the XIAO, or the word `start` on the serial port, starts a pretended measurement that
@@ -9,6 +9,7 @@
 #include <Arduino.h>
 #include <esp_heap_caps.h>
 
+#include <algorithm>
 #include <optional>
 
 #include "board/flash_files.h"
@@ -16,12 +17,12 @@
 #include "board/tasks.h"
 #include "board/terminal.h"
 #include "board/usb_driver.h"
+#include "pins.h"
 #include "trial_text.h"
 #include "usb_disk.h"
 
 namespace {
 
-constexpr int GREEN_LED = 48;
 constexpr int BOOT_BUTTON = 0;  // to ground
 constexpr uint32_t BUTTON_MS = 50;  // so long a press or release must last
 
@@ -59,9 +60,12 @@ class TrialUsb : public UsbDriver {
 public:
     bool has_failed() const { return has_failed_; }
 
-    void making_disk() override { busy_since_ = millis(); }
+    void making_disk() override {
+        is_making_ = true;
+        busy_since_ = millis();
+    }
     void show_disk() override {
-        has_failed_ = false;
+        is_making_ = has_failed_ = false;
         say("DISK VISIBLE, made in " + number(millis() - busy_since_) + " ms");
         UsbDriver::show_disk();
     }
@@ -90,7 +94,10 @@ public:
     }
     void failed(Status status) override {
         has_failed_ = true;
-        say(std::string("NOT SAVED: ") + reason_of(status));
+        const bool has_too_many = is_making_ && status == Status::no_space;
+        say((is_making_ ? "NO DISK: " : "NOT SAVED: ") +
+            std::string(has_too_many ? "there are too many small files" : reason_of(status)));
+        is_making_ = false;
     }
 
     // Tells the session everything and lets its timers run.
@@ -118,6 +125,7 @@ private:
     }
 
     uint32_t busy_since_ = 0;
+    bool is_making_ = false;  // the disk, so that a failure is not one of saving
     bool has_failed_ = false;
 };
 
@@ -253,7 +261,7 @@ void show_state() {
     say(measurement.is_running() ? "A measurement is running" : "No measurement is running");
     say("Memory: " + number(uxTaskGetStackHighWaterMark(nullptr)) + " bytes of the stack never used, " +
         number(heap_caps_get_minimum_free_size(MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT)) + " of the internal memory");
-    say("Words: start, finish, state, log, help - each with Enter");
+    say(trial_words("start, finish, state, help"));
 }
 
 // Everything that needs the files.
@@ -322,7 +330,7 @@ void read_button() {
 
 void setup() {
     port.begin();
-    led.begin(GREEN_LED);
+    led.begin(pins::LIGHT);
     pinMode(BOOT_BUTTON, INPUT_PULLUP);
     started = files.start();
     if (started == FlashFiles::Start::ok || started == FlashFiles::Start::formatted) open_files();

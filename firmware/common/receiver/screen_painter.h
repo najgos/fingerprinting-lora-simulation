@@ -20,7 +20,6 @@ public:
     Band() : Adafruit_GFX(SCREEN_WIDTH, SCREEN_HEIGHT) {}
 
     void begin_at(int top) { top_ = top; }  // only these rows are kept from now on
-    int top() const { return top_; }
     uint16_t* row(int number) { return dots_ + number * SCREEN_WIDTH; }
 
     void drawPixel(int16_t x, int16_t y, uint16_t color) override { fillRect(x, y, 1, 1, color); }

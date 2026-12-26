@@ -28,6 +28,8 @@ To look things up: [Files on the devices](#files-on-the-devices), [The light of 
 
 For steps 1 to 3 of the first start you need no wires, only the XIAO, the radio board, its antenna and a USB cable that carries data.
 
+**Before you press on, wire or solder anything, pull out the USB cable and the plug of the battery.**
+
 **The radio board** is joined to the XIAO by the small connector between the two. Press them together all the way. It needs no wires.
 
 **The antenna goes on the radio board before the board gets power, always.** The radio trial and the stations send by themselves a few seconds after the start, and sending without an antenna can destroy the radio chip. Take the 868 MHz antenna and the connector on the radio board. The one on the XIAO is for Wi-Fi, which is not used.
@@ -39,7 +41,7 @@ For steps 1 to 3 of the first start you need no wires, only the XIAO, the radio 
 | battery + | `BAT+`, a pad on the underside | | through the switch | all five |
 | battery - | `BAT-`, the pad beside it | | direct | all five |
 | capacitor 470 µF | between `BAT+` and `BAT-` | | its plus to `BAT+` | all five |
-| red light, always lit | `3V3` | | through 330 ohm to ground | all five |
+| red light, always lit | `3V3` | | `3V3`, 330 ohm, long leg of the light; its short leg to ground | all five |
 | battery voltage | `D0` | GPIO1 | from the middle of the divider: 330 ohm to `BAT+`, 330 ohm to ground, so that half of the voltage arrives | all five |
 | button up | `D1` | GPIO2 | through 220 ohm to ground | receiver |
 | button middle | `D2` | GPIO3 | through 220 ohm to ground | receiver |
@@ -51,9 +53,10 @@ For steps 1 to 3 of the first start you need no wires, only the XIAO, the radio 
 | screen `VCC` and `BLK` | `3V3` | | direct | receiver |
 | screen `GND` | `GND` | | direct | receiver |
 
+- Ground is the pin `GND`. `BAT-` is joined to it on the board.
 - The battery is one LiPo cell (3.7 V, full 4.2 V). Check with a multimeter which wire of its plug is plus: that differs between makers, and the wrong way round destroys the board.
 - `BAT+` in this table is the side of the switch that belongs to the XIAO, so the divider takes current only while the device is on: about 6 mA. The battery charges over the USB cable, but **only while the switch is on**.
-- Before you connect `D0`, measure the middle of the divider with a multimeter: it must have half of the battery voltage, never more than 2.1 V.
+- Before you connect `D0`, switch the battery on and measure the middle of the divider with a multimeter: it must have half of the battery voltage, never more than 2.1 V. Then take the battery off again.
 - The screen is an ST7789 with 240 x 240 dots and without a pin CS. `BLK` is its backlight, which is always on.
 - Leave `D8`, `D9` and `D10` free: the radio board uses them.
 
@@ -67,7 +70,7 @@ For steps 1 to 3 of the first start you need no wires, only the XIAO, the radio 
 If the images are no longer there, new ones have to be made. That takes about a quarter of an hour; then begin again with point 2.
 
 - Once `firmware/` is on `main`, the main branch (version) of the project: open **Actions**, **Firmware**, click **Run workflow** above the list of runs, leave the branch `main` and click the green **Run workflow**.
-- Before that, GitHub does not show this button. New images are then made only by a push, that is by any change that is sent to GitHub. Ask whoever writes the code for one, for example Claude in a session of this project; an empty commit is enough.
+- Before that, GitHub does not show this button. New images are then made only by a push, that is by any change that is sent to GitHub. Ask whoever writes the code for one; an empty commit is enough.
 
 ## Flash a board
 
@@ -83,7 +86,7 @@ To flash means to write an image onto a board. You need `esptool`, a program by 
    ```
 
    Near the end it must say `Hash of data verified.`
-5. Unplug the board and plug it in again, this time without holding a button.
+5. Unplug the board and plug it in again, this time without holding a button. If it has a battery, **switch the battery on again now**: without it the board goes dark as soon as you pull the cable.
 
 **From a trial to the final image**, or to a newer one: do points 2 to 5 again with the other image. It takes the place of the one before. The files on the board stay.
 
@@ -128,7 +131,7 @@ If a step fails and the page does not help, copy the whole text of the terminal 
 
 ### Step 1: the USB disk
 
-Connect: only the XIAO and the cable. If the radio board is on, its green light helps. Flash `usb-disk.bin` and open the terminal.
+Connect: only the XIAO and the cable. If the radio board is on, its green light helps. A battery is needed only for points 10 and 16: without one leave them out. Flash `usb-disk.bin` and open the terminal.
 
 | Word | What it does |
 |---|---|
@@ -142,11 +145,11 @@ Connect: only the XIAO and the cable. If the radio board is on, its green light 
 | on all the time | something is being saved, or will be in a few seconds: **do not pull the cable** |
 | two flashes, pause | there is no disk, ready for a measurement |
 | three flashes, pause | the pretended measurement is running |
-| quick flicker | a fault, or the last change could not be saved: read the text |
+| quick flicker | a fault, or the disk could not be made (`NO DISK`), or the last change not saved (`NOT SAVED`): read the text |
 
 Go through this list and note for each point whether it was as described. Use copies of files, nothing that exists only once.
 
-Points 4 to 7: the terminal may lose the port as soon as you eject, so that you cannot read `SAVED`. Unplug when the green light gives two flashes and a pause; if there is no such light, after 10 seconds. With a battery the lines are there after plugging in again; without one only the files on the disk show whether it was saved.
+After each **Eject** the terminal may lose the port, so that you cannot read `SAVED`. In points 4 to 7 unplug when the green light gives two flashes and a pause; if there is no such light, after 10 seconds. With a battery the lines are there after plugging in again; without one only the files on the disk show whether it was saved.
 
 | | Do this | This should happen | Write down |
 |---|---|---|---|
@@ -155,21 +158,21 @@ Points 4 to 7: the terminal may lose the port as soon as you eject, so that you 
 | 3 | Copy a small file onto the disk and wait | After 5 seconds `SAVED`; the disk stays | the milliseconds behind `SAVED` |
 | 4 | Right-click the disk, **Eject** | The disk goes and does not come back; `Computer: has ejected the disk`, `SAVED` | |
 | 5 | Unplug, plug in again | The file is still there | |
-| 6 | Click **Safely remove hardware** near the clock instead | The same as with **Eject**. It is not certain that Windows tells the board | which lines appear |
+| 6 | Click **Safely remove hardware** near the clock instead | The same as with **Eject**. It is not certain that Windows tells the board. Then unplug, plug in | which lines appear |
 | 7 | Delete the file on the disk, then **Eject**, unplug, plug in | The file is gone | |
-| 8 | Delete a file and pull the cable without **Eject** | The file is there again: files are deleted only after **Eject** | |
+| 8 | Delete a file, pull the cable without **Eject**, plug in | The file is there again: files are deleted only after **Eject** | |
 | 9 | Copy about 5 MB at once, some of it in many small files. While it is being saved, copy one more file | Everything arrives, Windows shows no error | the milliseconds behind `SAVED`; how long Windows seemed to hang |
 | 10 | *With a battery on the board:* copy a file and pull the cable after 2 seconds, plug in again after 20 | `Computer: silent`, 3 seconds later `SAVED`; the file is there | |
-| 11 | Pull the cable in the middle of a large copy | With a battery `NOT SAVED: the computer was still copying`. The older files are unharmed | |
+| 11 | Pull the cable in the middle of a large copy, plug in | With a battery `NOT SAVED: the computer was still copying`. The older files are unharmed | |
 | 12 | With the disk visible, let the computer sleep for a minute, then wake it | The disk is there again with all files. The computer must not wake up by itself | whether it woke up; which lines appear |
 | 13 | Leave the disk alone for 10 minutes with the computer on | Nothing. The disk must not go and come back | any line `Computer: silent` |
 | 14 | Type `start` while the disk is visible | `REFUSED` | |
-| 15 | **Eject**, type `start`, wait a minute, type `finish`, unplug, plug in | The disk stays away while it measures. Afterwards there is a new `scan-….csv` with about 600 rows | the number behind `the slowest took` |
-| 16 | *With a battery:* start with the button **B** without a cable, plug the cable in, wait, press **B** again | The disk appears only after the end of the measurement | |
+| 15 | **Eject**, type `start`, wait a minute, type `finish`, unplug, plug in. If the terminal has lost the port, press the button **B** instead of `start` and `finish` | The disk stays away while it measures. Afterwards there is a new `scan-….csv` with about 600 rows | the number behind `the slowest took` |
+| 16 | *With a battery:* pull the cable, wait 5 seconds, press the button **B**, plug the cable in, wait, press **B** again | The disk appears only after the end of the measurement | |
 | 17 | Close the terminal. Use the [serial tool](#when-the-disk-does-not-work) ten times in a row, `list`, `get` and `put` mixed, with any files | It works each time, and the board does not restart | any error message |
-| 18 | Finally type `state` | | the line `Memory` |
+| 18 | Open the terminal again and type `state` | | the line `Memory` |
 
-At the end delete all files on the disk and click **Eject**. The pretended recordings would only take up room on the finished device.
+At the end unplug the board and plug it in again, so that the disk is there. Delete all files on it, click **Eject** and unplug. The pretended recordings would only take up room on the finished device.
 
 #### Neither disk nor port
 
@@ -182,7 +185,7 @@ If nothing new appears in the Device Manager within half a minute after flashing
 
 ### Step 2: the radio of one board
 
-Connect: the radio board **with its antenna**, and the cable. Flash `radio-trial.bin`. The test begins by itself, sends three short frames (radio messages) and is over after a few seconds. The green light is dark meanwhile. Then it stays **on: all is well**, or it **blinks fast: something failed**. So you can test all five boards without reading, and open the terminal only for a bad one.
+Connect: the radio board **with its antenna**, and the cable. Flash `radio-trial.bin`. The test begins by itself, sends three short frames (radio messages) and is over after a few seconds. The green light is dark meanwhile. Then it stays **on: all is well**, or it **blinks fast: something failed**. If it stays **dark** for more than 10 seconds, the radio board has no contact at all: unplug, press it on all the way and try again. So you can test all five boards without reading, and open the terminal only for a bad one. Unplug each board before you take the next.
 
 | The text says | Meaning | What to do |
 |---|---|---|
@@ -203,7 +206,7 @@ Connect: the radio board **with its antenna**, and the cable. Flash `radio-trial
 
 ### Step 3: two radios
 
-Flash `radio-trial.bin` onto two boards, both **with antennas**, and put them a few metres apart, at least 1 m. One is on the computer, the other on a second cable, a power bank or a battery. Both lights must be on. **Switch on only two boards with this trial**: a third one answers too, and the answers disturb each other.
+Take two boards, both **with antennas**; `radio-trial.bin` is on them since step 2. Put them a few metres apart, at least 1 m. One is on the computer, the other on a second cable, a power bank or a battery that is switched on. Both lights must be on. **Switch on only two boards with this trial**: a third one answers too, and the answers disturb each other.
 
 Type `ping` in the terminal. Your board asks the other one 10 questions, and one line comes for each:
 
@@ -215,13 +218,13 @@ Type `ping` in the terminal. Your board asks the other one 10 questions, and one
 
 `sf 7` to `sf 12` sets the spreading factor: how slowly a frame is sent. Higher is slower and reaches further. Both boards need the same, and each forgets it without power; then it is 9 again. Please do `ping` with `sf 7`, `sf 9` and `sf 12`. For that, connect both boards to the computer and open a terminal for each, with its own COM number. `ping` takes 5 seconds, 16 seconds and 2 minutes. The three numbers behind `a frame is told` are for whoever writes the code; you need not change anything because of them.
 
-- Then exchange one of the two boards for the next, until all five have been tried.
+- Then exchange one of the two boards for the next, until all five have been tried. Before that type `sf 9` on the one that stays: the next one begins with 9. At the end unplug both.
 - Type `ping` on one board only. A board that asks does not answer.
 - Do not type `again` over and over with `sf 12`: that test sends for 3 seconds, and only a tenth of the time is allowed. Wait half a minute in between.
 
 ### Step 4: the screen
 
-Connect: the screen to the XIAO that will be the receiver. Radio, buttons and battery are not needed. Flash `screen-trial.bin`. Six pictures follow each other every 5 seconds, again and again: `edges`, `red`, `green`, `blue`, `white`, `dots`. In the first round the terminal says what is to be seen. **The screen cannot answer: the text comes also when it is not connected.** Only your eyes tell.
+Connect: the screen to the XIAO that will be the receiver, with the cable pulled out. Radio, buttons and battery are not needed. Flash `screen-trial.bin`. Six pictures follow each other every 5 seconds, again and again: `edges`, `red`, `green`, `blue`, `white`, `dots`. In the first round the terminal says what is to be seen. **The screen cannot answer: the text comes also when it is not connected.** Only your eyes tell.
 
 | You see | What to do |
 |---|---|
@@ -232,11 +235,11 @@ Connect: the screen to the XIAO that will be the receiver. Radio, buttons and ba
 | Flicker, stripes or wrong dots | Make the wires shorter and the contacts firm |
 | The white line is missing on a side, the picture is a mirror image, or the colours are others than the text says | Your screen is of another kind. Take a photo of `edges` and of `red`: the code has to be changed |
 
-After about 7 minutes `log` no longer shows the first lines, because it keeps only 100.
+After about 7 minutes `log` no longer shows the first lines, because it keeps only 100. When you have seen enough, unplug the board.
 
 ### Step 5: buttons and battery
 
-Connect: the three buttons and the divider with the battery. Switch the battery on. The green light is on the radio board, so leave that on, with its antenna. Flash `buttons-trial.bin` and press up, middle and down once each. The green light is lit while a button is pressed.
+Connect: the three buttons and the divider with the battery, with the cable pulled out. The green light is on the radio board, so that must be on, with its antenna. Flash `buttons-trial.bin`, switch the battery on, and open the terminal. Then press up, middle and down once each. The green light is lit while a button is pressed.
 
 | The text says | Meaning | What to do |
 |---|---|---|
@@ -248,7 +251,7 @@ Connect: the three buttons and the divider with the battery. Switch the battery 
 | `RESULT: ok` | all three were pressed and let go | Go on |
 | `battery 3.90 V` | the voltage of the cell; a new line comes only after a change | Measure the cell with a multimeter at the same moment. Up to 0.1 V of difference is fine. Write both down |
 | `battery 0.00 V` or much too little | nothing arrives at `D0` | Is the switch on? Check the divider |
-| `battery` with much more than the multimeter | too much arrives at `D0` | Switch off at once and check the divider: `D0` must get half of the voltage |
+| `battery` with much more than the multimeter | too much arrives at `D0` | Switch off and unplug at once, then check the divider: `D0` must get half of the voltage |
 
 There is no `RESULT: FAILED` here: as long as `RESULT: ok` is missing, one of the buttons has not worked.
 
@@ -256,31 +259,33 @@ There is no `RESULT: FAILED` here: as long as `RESULT: ok` is missing, one of th
 
 Make a small site for the trial first. In the main program: tab **Real site**, **New site...**, name `desk`, area width 10, area height 10, grid spacing 10, sub-band 869.4-869.65. Save the site file, then press **Save plan for the receiver...** and save `plan.csv`. That gives 4 nodes (places to measure at), and one measurement takes 2 seconds.
 
-Do this for each of the four boards:
+Each station now needs its battery with switch, capacitor, divider and red light, see [Wiring](#wiring). Do this for each of the four boards:
 
-1. Put the antenna on. Flash `transmitter.bin`. After the restart the light blinks fast: there are no files yet. A disk appears.
+1. Put the antenna on. Flash `transmitter.bin` and switch the battery on. The light blinks fast: there are no files yet. A disk appears.
 2. Copy `plan.csv` onto the disk, the same file for all four.
 3. Make `station.txt` with Notepad: it holds only the number of this station, `1`, `2`, `3` or `4`, another one for each. Copy it onto the disk too.
 4. Wait until the light has been on and blinks again: **as many times as the number of the station, a pause, and so on**.
-5. Click **Eject**, unplug the cable and use the battery. The light goes on blinking the number.
+5. Click **Eject** and unplug the cable. The light goes on blinking the number, now from the battery.
+6. Write the number on the device and switch it off until step 7.
 
-Write the number on the device. If the light goes on blinking fast, see [The light of a station](#the-light-of-a-station).
+If the light goes on blinking fast, see [The light of a station](#the-light-of-a-station).
 
 Two stations with the same number disturb each other, and no device notices it. So count the blinks of all four.
 
 ### Step 7: the receiver and the first scan
 
-1. Put the antenna on. Flash `receiver.bin`. The screen shows `RECEIVER` and a menu. The bottom of the screen always tells what the three buttons do now.
-2. Plug in the cable. The screen says `USB DISK`. Copy the same `plan.csv` onto the disk, wait for `SAVED`, click **Eject**, unplug the cable and press `ok`.
+1. Screen, buttons and battery are connected since steps 4 and 5. Put the antenna on. Flash `receiver.bin` and switch the battery on. The cable is still in, so `RECEIVER` appears only for a moment, and then `USB DISK`.
+2. Copy the same `plan.csv` onto the disk, wait for `SAVED`, click **Eject**, unplug the cable and press `ok`. Now the screen shows `RECEIVER` with the main menu. The bottom of the screen always tells what the three buttons do: here `up` and `down` go to a line, and `choose` takes it.
 3. Put the four stations around you, at least 1 m away, and switch them on.
 4. Choose `Scan`. The name of the site and `nodes 4` appear. Press `start`.
-5. Now the four numbers at the bottom must show a signal, such as `-45`, within a few seconds. **If one says `silent`, do not start**: the receiver would measure without this station, and count the place as done. Look at the light of that station.
-6. Press `START measuring`. `GET READY` appears, then `STAND STILL` and `1 of 5`. After that the next direction comes. At a real site you turn that way; now you may stay as you are.
-7. After 16 measurements the screen says `ALL MEASURED`. Press `menu`, choose `Finish scan` and press `yes, finish`.
-8. Choose `Information` and press `more`: it shows the battery voltages of the four stations. Compare them with a multimeter, as in step 5.
-9. Plug in the cable, copy `scan-001.csv` from the disk to the computer, and click **Eject**. In the main program press **Read scan...** and choose the file. The report must say `4 of 4 measured`.
+5. Now the four numbers at the bottom must show a signal, such as `-45`, within about 15 seconds. **If one says `silent`, do not start**: the receiver would measure without this station, and count the place as done. Look at the light of that station.
+6. Press `START measuring`. `GET READY` appears, then `STAND STILL` and `1 of 5`. After that comes the next direction, and it waits until you press `START measuring` again: 16 times in all. At a real site you turn or walk to the next node before each press; now you may stay as you are.
+7. After the 16th measurement the screen says `ALL MEASURED`. Press `menu`, choose `Finish scan` and press `yes, finish`. The main menu is back.
+8. Choose `Information` and press `more`: it shows the battery voltages of the four stations. Compare them with a multimeter, as in step 5. Then press `back`: **the disk comes only in the main menu**. The stations may be switched off now.
+9. Plug in the cable. The screen says `USB DISK`. Copy `scan-001.csv` from the disk to the computer. In the main program, with the site `desk` open, press **Read scan...** and choose the copy. The report must say `4 of 4 measured`.
+10. Delete `scan-001.csv` on the disk, click **Eject**, unplug the cable, press `ok` and switch the receiver off.
 
-**That was the first scan.** Plug the cable in again, delete `scan-001.csv` on the disk and click **Eject**. For a real site go on with [In the field](../README.md#in-the-field). The stations and the receiver then need the new `plan.csv`.
+**That was the first scan.** For a real site go on with [In the field](../README.md#in-the-field). The stations and the receiver then need the new `plan.csv`.
 
 ## Change a setting
 
@@ -298,7 +303,7 @@ You can do that on the web page of GitHub:
 3. Change only the number. The semicolon behind it stays.
 4. Click **Commit changes...**, leave **Commit directly to the `main` branch** as it is, and click **Commit changes**.
 5. GitHub now tests the code and makes new images by itself. That takes about a quarter of an hour. Open **Actions**, **Firmware** and wait for the green tick at the newest run. With a red cross there are no new images: look whether only the number has changed.
-6. [Download](#download-the-images) the new images and [flash](#flash-a-board) them: after `SCREEN_ROTATION` the receiver, after `CLOCK_SUPPLY` all five boards. Run the trial again with its new image first. It must now be right from the start.
+6. [Download](#download-the-images) the new images and [flash](#flash-a-board) them: after `SCREEN_ROTATION` the receiver, after `CLOCK_SUPPLY` all five boards. Run the trial again with its new image first. After `SCREEN_ROTATION` the arrow must point up from the start. After `CLOCK_SUPPLY` the line `clock 1.8 V: FAILED` stays, and that is all right: only `RESULT: ok` counts.
 
 ## Files on the devices
 
@@ -316,7 +321,7 @@ Which button of the main program makes which file: [With the real receiver](../R
 
 ### The USB disk
 
-1. Plug in the cable. A disk with the files of the device appears. On the receiver it comes only in the main menu: finish the scan or walk and close every message with `ok`.
+1. Plug in the cable. A disk with the files of the device appears. On the receiver it comes only in the main menu: finish the scan or walk, leave any other page with `back`, and close every message with `ok`.
 2. Copy the files. 5 seconds after the last one they are saved, which takes longer with many files. Then the receiver says `SAVED`, and the light of a station, which was on until then, blinks its number again.
 3. Click **Eject** on the disk, then pull the cable. To see the disk again, plug the cable in again.
 
@@ -355,7 +360,7 @@ python C:\lora\serial_files.py --port COM6 delete plan.csv
 | blinks fast and evenly | `plan.csv` or `station.txt` is missing or wrong, or could not be saved, or the radio has failed | Copy both files again and **Eject**. Look for `station.txt.txt`. If that does not help, flash `radio-trial` |
 | dark | right after the start: it reads its files, which takes seconds when there are many. Longer: no power, or the radio board has no contact | Check switch, battery and radio board |
 
-- Until it has heard the others, a station listens first: it begins to send after a few seconds, with the default radio settings after about 8 at the latest.
+- Until it has heard the others, a station listens first: it begins to send after a few seconds, with the default radio settings after about 12 at the latest.
 - A radio that fails later is noticed only after some frames, at the latest after about a minute with the default radio settings. If only the contact of the pin DIO1 is broken, the station goes on sending while its light blinks fast, but it no longer hears the others and may disturb them. Do not use it.
 
 ## The receiver
