@@ -66,3 +66,5 @@
 - stage 4, iteration 4 | the four apt packages of the emulator in the workflow have no fixed version
 - stage 4, review 4 | erases and long writes give the core away, so the display survives them; a full flash (6 MB of files) takes about 25,000 reads at power-up, plugging in and ejecting: 6 to 7 s in the emulator, 2 to 4 s guessed on the board
 - stage 4, iteration 5 | reads give the watchdog a sign (no test), so an endless loop of reads would not be caught by it
+- stage 4, review 6 | station_device.cpp:20-23: with the cable already in at power-up a station blinks fast until its plan is read (seen for 1.5 s with a plan of 541 kB); skip `show_state()` while `!has_begun_`, and test it with a cable
+- stage 4, review 6 | board/watchdog.cpp:7: the guard does not notice `LFS_NO_ASSERT`
