@@ -297,9 +297,14 @@ void PlayedBoard::watch_changes(int pin) {
 }
 
 bool PlayedBoard::take_change(PinChange& change) {
-    if (changes_.empty()) return false;
-    change = changes_.front();
-    changes_.pop_front();
+    PinChanges* oldest = nullptr;
+    for (auto& [pin, changes] : changes_) {
+        const PinChange* first = changes.first();
+        if (first != nullptr && (oldest == nullptr || first->time < oldest->first()->time)) oldest = &changes;
+    }
+    if (oldest == nullptr) return false;
+    change = *oldest->first();
+    oldest->remove_first();
     return true;
 }
 
@@ -308,7 +313,7 @@ void PlayedBoard::press(int pin, bool is_low) {
     if (button.is_high == !is_low) return;
     button.is_high = !is_low;
     if (!button.is_watched) return;
-    changes_.push_back({pin, button.is_high, now()});
+    changes_[pin].add({pin, button.is_high, now()});
     is_woken_ = true;
 }
 

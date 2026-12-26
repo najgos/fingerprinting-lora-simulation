@@ -12,6 +12,7 @@
 constexpr uint32_t LOOKAHEAD_BYTES = 128;
 lfs_config littlefs_config(Flash& flash, uint32_t lookahead_bytes = LOOKAHEAD_BYTES);
 
+// While nothing is mounted every call returns Status::failed.
 class LittlefsFiles : public FileSystem {
 public:
     // The flash is used from `format` or `mount` on.

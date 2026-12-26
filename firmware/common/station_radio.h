@@ -2,21 +2,22 @@
 // in a task of its own, before all others, so that nothing but the erasing of the flash holds it up.
 #pragma once
 
+#include <mutex>
 #include <optional>
 
 #include "flash.h"
 #include "radio.h"
 #include "station.h"
 
-// Two tasks use it, that of the radio and that of the files: a lock must be held during each call.
+// Two tasks use it, that of the radio and that of the files.
 class StationRadio {
 public:
     explicit StationRadio(Hardware& hardware) : hardware_(hardware), radio_(hardware) {}
 
     void use(const StationFiles& files);  // begins anew as this station, unless it is that already
     void stop();                          // without good files nothing is sent
-    void set_battery(uint16_t millivolts) { battery_ = millivolts; }
-    bool does_not_answer() const { return radio_.does_not_answer(); }
+    void set_battery(uint16_t millivolts);  // before the first call nothing is sent
+    bool does_not_answer() const;           // the chip, see `Radio`
 
     void run();  // does what is due. To be called at `wake_at()` and whenever something has happened
     int64_t wake_at() const;
@@ -24,16 +25,19 @@ public:
     // Whether nothing will be due for so long, so that the flash can stop the whole chip. After a turn has passed since
     // `turns` the answer is always yes: there is no longer pause than the one that begins then.
     bool has_pause(int64_t length, uint32_t turns) const;
-    uint32_t turns() const { return turns_; }  // so far
+    uint32_t turns() const;  // so far
 
 private:
+    int64_t next() const;  // when something is due
+
+    mutable std::mutex lock_;  // for everything here
     Hardware& hardware_;
     Radio radio_;
     std::optional<StationFiles> files_;
     std::optional<Station> station_;  // since the radio was set up last
     uint32_t starts_ = 0;             // of the radio, when `station_` was made
     uint32_t turns_ = 0;
-    uint16_t battery_ = 0;
+    std::optional<uint16_t> battery_;
 };
 
 // The flash, but it waits for a pause of the radio before each operation during which the chip stands still.

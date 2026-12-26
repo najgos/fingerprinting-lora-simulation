@@ -1,4 +1,4 @@
-"""The build for the board fetches and compiles only what is pinned. The compilation itself runs in GitHub Actions."""
+"""The build for the board: only what is pinned, one image for each program. It runs itself in GitHub Actions."""
 import configparser
 import json
 import re
@@ -36,3 +36,18 @@ def test_no_library_is_ignored():
     """pioarduino also takes the include paths of ESP-IDF away for names in lib_ignore: for SD those of FatFs."""
     ini = settings()
     assert not [section for section in ini.sections() if "lib_ignore" in ini[section]]
+
+
+def test_each_program_has_an_image_of_its_own():
+    """The images of GitHub Actions are named one by one, so that whatever else is compiled for tests stays out."""
+    ini = settings()
+    workflow = (FIRMWARE.parent / ".github/workflows/firmware.yml").read_text()
+    names = ini["platformio"]["default_envs"].split(", ")
+    assert names == ["transmitter", "receiver", "usb-disk"] == [s[4:] for s in ini.sections() if s.startswith("env:")]
+    assert f"for name in {' '.join(names)}; do" in workflow
+    for name in names:
+        everything, common, own = ini[f"env:{name}"]["build_src_filter"].split()
+        assert (everything, common) == ("-<*>", "+<common/>")
+        source = FIRMWARE / own[2:-1]
+        assert "void setup()" in (source / "main.cpp" if source.is_dir() else source).read_text()
+        assert "extends" not in ini[f"env:{name}"] and len(ini.options(f"env:{name}")) == 1

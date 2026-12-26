@@ -18,6 +18,9 @@ Status make_disk(Store& store, uint8_t* image, uint32_t size);
 //    safe there. And all stay when the disk may hold one unseen: clusters that belong to no file, or a recording that
 //    is not taken over (in a folder, hidden, under an impossible name) and whose content is not in the flash.
 //  - A renamed file is renamed in the flash too, not deleted and written again: a power cut in between would lose it.
-//  - `kept` gives the recordings that stay against the disk, and the new files whose names are impossible or too long.
 //  - Folders and files whose names begin with a dot are ignored.
-Status take_over(Store& store, const uint8_t* image, uint32_t size, bool deletions, std::vector<std::string>& kept);
+struct TakenOver {
+    std::vector<std::string> kept;  // recordings that stay against the disk, new files with impossible or long names
+    bool has_files = false;  // the computer has written files that the flash holds now, also ones it held already
+};
+Status take_over(Store& store, const uint8_t* image, uint32_t size, bool deletions, TakenOver& result);

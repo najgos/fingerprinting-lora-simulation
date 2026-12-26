@@ -18,7 +18,11 @@ public:
     // Before the first `show_disk`: the image the computer sees.
     void set_image(uint8_t* image, uint32_t size);
 
-    // Tells the session what has happened and lets its timers run. To be called often, always from the same task.
+    // What has happened, the oldest event first, with its time in microseconds since power-up. False when there is
+    // nothing more. To be called often.
+    bool take(UsbEvent::Kind& kind, int64_t& time);
+
+    // For a program without a device around the session: tells it everything and lets its timers run.
     void run(DiskSession& session);
 
     void show_disk() override;
@@ -39,7 +43,7 @@ public:
     void on_event(Report report);
 
 protected:
-    virtual void happened(const UsbEvent&) {}  // before the session is told, for a log
+    virtual void happened(UsbEvent::Kind) {}  // before the session is told, for a log
 
 private:
     bool is_inside(uint32_t sector, uint32_t offset, uint32_t size) const;

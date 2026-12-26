@@ -4,13 +4,8 @@
 
 #include <cstdint>
 
+#include "pin_changes.h"
 #include "times.h"
-
-struct PinChange {
-    int pin;
-    bool is_high;  // from now on
-    int64_t time;
-};
 
 // Every time is in microseconds since power-up, by the clock of the device.
 class Hardware {

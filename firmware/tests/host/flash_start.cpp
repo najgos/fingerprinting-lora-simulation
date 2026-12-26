@@ -1,10 +1,12 @@
 // flash_start FLASH GOOD: what a board does with this content of its partition `files` when it is switched on. The
 // flash works for GOOD operations, reading ones too, and fails in every one after them. Prints the answer of
-// FlashFiles::start and how many operations have written or erased. The file FLASH is not changed.
+// FlashFiles::start, how many operations have written or erased, and whether the files can be listed then. The file
+// FLASH is not changed.
 #include <cstdlib>
 #include <iostream>
 
 #include "board/flash_files.h"
+#include "board/watchdog.h"
 #include "simulated_flash.h"
 
 namespace {
@@ -38,6 +40,8 @@ esp_err_t esp_partition_erase_range(const esp_partition_t*, size_t offset, size_
     return works() && flash->erase(offset) ? ESP_OK : ESP_FAIL;
 }
 
+void still_alive() {}
+
 int main(int count, char** values) {
     if (count != 3) return 2;
     SimulatedFlash simulated(values[1], 0);
@@ -46,6 +50,10 @@ int main(int count, char** values) {
     partition.size = simulated.size();
     good = std::strtoul(values[2], nullptr, 10);
     const char* const words[] = {"ok", "formatted", "no_partition", "unreadable", "failed"};
-    FlashFiles files;
-    std::cout << words[static_cast<int>(files.start())] << " " << simulated.operations() << "\n";
+    Partition found;
+    FlashFiles files(found, found);
+    std::cout << words[static_cast<int>(files.start())] << " " << simulated.operations();
+    good = 1000;
+    std::vector<FileInfo> names;
+    std::cout << (files.list(names) == Status::ok ? " listed\n" : " refused\n");
 }

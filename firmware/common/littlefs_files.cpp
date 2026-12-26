@@ -110,6 +110,7 @@ Status LittlefsFiles::mount() {
 
 Status LittlefsFiles::list(std::vector<FileInfo>& found) {
     found.clear();
+    if (!mounted_) return Status::failed;
     lfs_dir_t folder;
     int result = lfs_dir_open(&lfs_, &folder, "/");
     if (result < 0) return status_of(result);
@@ -122,6 +123,7 @@ Status LittlefsFiles::list(std::vector<FileInfo>& found) {
 }
 
 Status LittlefsFiles::open(const std::string& name, OpenMode mode, std::unique_ptr<OpenFile>& file) {
+    if (!mounted_) return Status::failed;
     const int flags = mode == OpenMode::read     ? LFS_O_RDONLY
                       : mode == OpenMode::append ? LFS_O_WRONLY | LFS_O_CREAT | LFS_O_APPEND
                                                  : LFS_O_WRONLY | LFS_O_CREAT | LFS_O_TRUNC;
@@ -133,16 +135,17 @@ Status LittlefsFiles::open(const std::string& name, OpenMode mode, std::unique_p
 
 // littlefs itself does not refuse this for open files.
 Status LittlefsFiles::rename(const std::string& from, const std::string& to) {
-    if (open_.count(from) + open_.count(to) > 0) return Status::failed;
+    if (!mounted_ || open_.count(from) + open_.count(to) > 0) return Status::failed;
     return status_of(lfs_rename(&lfs_, from.c_str(), to.c_str()));
 }
 
 Status LittlefsFiles::remove(const std::string& name) {
-    if (open_.count(name) > 0) return Status::failed;
+    if (!mounted_ || open_.count(name) > 0) return Status::failed;
     return status_of(lfs_remove(&lfs_, name.c_str()));
 }
 
 Status LittlefsFiles::free_blocks(uint32_t& blocks) {
+    if (!mounted_) return Status::failed;
     const lfs_ssize_t used = lfs_fs_size(&lfs_);
     const uint32_t all = config_.block_count;
     blocks = used >= 0 && static_cast<uint32_t>(used) < all ? all - used : 0;  // blocks may be counted twice
@@ -152,5 +155,6 @@ Status LittlefsFiles::free_blocks(uint32_t& blocks) {
 // littlefs writes a pair of blocks of the folder anew when it is full, and divides it if more than half a block is still
 // valid. `lfs_fs_gc` does it now, with every pair of which more than half a block is written.
 Status LittlefsFiles::arrange_folder() {
+    if (!mounted_) return Status::failed;
     return status_of(lfs_fs_gc(&lfs_));
 }

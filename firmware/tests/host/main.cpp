@@ -105,10 +105,10 @@ int disk_import(Store& store, const std::string& path, bool deletions) {
     std::ifstream file(path, std::ios::binary);
     if (!file) return refuse("the file of the disk cannot be read");
     const std::vector<uint8_t> image(std::istreambuf_iterator<char>(file), {});
-    std::vector<std::string> kept;
-    const Status status = take_over(store, image.data(), image.size(), deletions, kept);
+    TakenOver result;
+    const Status status = take_over(store, image.data(), image.size(), deletions, result);
     if (status != Status::ok) return finish(status, store, "the changes on the disk");
-    for (const std::string& name : kept) std::cout << "kept " << name << "\n";
+    for (const std::string& name : result.kept) std::cout << "kept " << name << "\n";
     std::cout << "Saved\n";
     return 0;
 }

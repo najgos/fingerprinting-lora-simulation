@@ -38,6 +38,7 @@ private:
     void saved(const std::vector<std::string>& kept) override;
     void failed(Status status) override;
 
+    void measure_battery(int64_t now);
     void read_files();
     void show_state();
 
@@ -49,7 +50,8 @@ private:
     DiskSession session_;
     SerialFiles serial_;
     Battery battery_;
-    int64_t measure_at_ = 0;  // the battery
+    int64_t add_at_ = 0, measure_at_ = 0;  // the next value for `battery_`, and the next one at all
+    uint16_t highest_ = 0;                 // of all values so far
 
     bool has_begun_ = false;
     uint32_t changes_ = 0;  // of the store, when the files were read

@@ -102,6 +102,10 @@ FRESULT FatVolume::create(const std::string& name, FIL& file) {
     return f_open(&file, (ROOT + name).c_str(), FA_WRITE | FA_CREATE_NEW);
 }
 
+bool FatVolume::leave_unmarked(const std::string& name) {
+    return f_chmod((ROOT + name).c_str(), 0, AM_ARC) == FR_OK;
+}
+
 bool FatVolume::read_files(std::vector<DiskFile>& files, bool& lost_clusters) {
     files.clear();
     // FatFs checks the boot sector, but not whether the volume ends inside the image.
@@ -193,6 +197,7 @@ bool FatVolume::check_entries(const uint8_t* entries, uint32_t count, bool in_ro
         if (clusters != size / cluster_bytes() + (size % cluster_bytes() != 0)) return false;
         if ((in_root || size == 0) && ++limited_files_ > MOST_FILES) return false;
         files.push_back({"", !in_root, size, first});
+        files.back().is_written = (attributes & AM_ARC) != 0;
     }
     return true;
 }

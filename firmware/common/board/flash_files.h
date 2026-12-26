@@ -9,13 +9,14 @@ class Partition : public Flash {
 public:
     bool find(const char* label);  // to be called first; false when there is none
 
-    uint32_t size() const override { return partition_->size; }
+    uint32_t size() const override { return partition_ == nullptr ? 0 : partition_->size; }
     bool read(uint32_t address, void* data, uint32_t size) override;
     bool program(uint32_t address, const void* data, uint32_t size) override;
     bool erase(uint32_t address) override;
     bool has_failed() const { return has_failed_; }  // since the start
 
 private:
+    bool is_usable() const { return partition_ != nullptr && !has_failed_; }
     bool check(esp_err_t error);
 
     const esp_partition_t* partition_ = nullptr;
@@ -23,9 +24,10 @@ private:
 };
 
 // All calls come from one task: nothing here has a lock.
-class FlashFiles : private Partition, public LittlefsFiles {
+class FlashFiles : public LittlefsFiles {
 public:
-    FlashFiles() : LittlefsFiles(static_cast<Partition&>(*this)) {}
+    // `flash`: the partition, or something that goes before it and passes everything on.
+    FlashFiles(Partition& partition, Flash& flash) : LittlefsFiles(flash), partition_(partition) {}
 
     enum class Start {
         ok,
@@ -37,8 +39,8 @@ public:
     Start start();
     bool format();  // deletes all files; after Start::unreadable
 
-    using Partition::size;  // in bytes
-
 private:
     bool has_littlefs();
+
+    Partition& partition_;
 };

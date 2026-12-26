@@ -138,13 +138,12 @@ void DiskSession::hide() {
 
 Status DiskSession::save(bool deletions) {
     save_waits_ = false;
-    std::vector<std::string> kept;
-    const uint32_t changes = store_.changes();
-    const Status status = interrupted_ ? Status::interrupted : take_over(store_, image_, size_, deletions, kept);
+    TakenOver result;
+    const Status status = interrupted_ ? Status::interrupted : take_over(store_, image_, size_, deletions, result);
     has_failed_ = status != Status::ok;
-    if (!has_failed_ && (deletions || store_.changes() != changes)) has_lost_copy_ = false;
+    if (!has_failed_ && (deletions || result.has_files)) has_lost_copy_ = false;
     if (status == Status::ok) {
-        driver_.saved(kept);
+        driver_.saved(result.kept);
     } else {
         driver_.failed(status);
     }

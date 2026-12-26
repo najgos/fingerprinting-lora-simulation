@@ -257,15 +257,15 @@ def test_the_light_while_files_are_copied(station, copy):
 
 
 def test_an_interrupted_copy_is_told_until_files_come(station, copy):
-    """The computer wakes and sleeps again without copying. Then it writes to the new disk, but brings no file, as
-    Windows does with its own folder."""
+    """Also files copied again as they were. The computer wakes and sleeps again without copying. Then it writes to the
+    new disk, but brings no file, as Windows does with its own folder."""
     _, log = station(FILES, [(S, "connect"), copy(3 * S, "a.txt", b"a"), (3 * S + 100_000, "suspend"),
                              (10 * S, "connect"), (12 * S, "suspend"), (20 * S, "connect"),
                              copy(22 * S, "w.txt", b"x"), (22 * S + 1, "delete w.txt"), (35 * S, "off")], code=3)
     for since, until in ((8, 10), (16, 19), (29, 35)):
         assert set(blinks(log, since * S, until * S)) == {100}
     end = [(3 * S, "connect"), copy(5 * S, "b.txt", b"b"), (5 * S + 100_000, "suspend"), (12 * S, "connect")]
-    for saved in ([copy(14 * S, "b.txt", b"b")],
+    for saved in ([copy(14 * S, "b.txt", b"b")], [copy(14 * S, "station.txt", FILES["station.txt"])],
                   [(14 * S + n, f"serial {request(n, text).hex()}") for n, text in putting(1, "c.txt", b"c")]):
         _, log = station(FILES, [*end, *saved, (30 * S, "off")], code=3)
         assert set(blinks(log, 9 * S, 14 * S)) == {100} and set(blinks(log, 23 * S, 30 * S)) == {200, 1400}
@@ -311,6 +311,19 @@ def test_the_battery_without_its_dips(station):
     values = [(t, int(raw[18:20], 16)) for t, raw in sent(shown)]
     assert {v for t, v in values if t < 10 * S} == {185}  # in steps of 20 mV
     assert {v for t, v in values if t > 20 * S} == {175}
+
+
+def test_a_weak_battery_is_told_from_the_power_up_on(station):
+    """It is no dip of the power-up, so the station does not wait for it to end."""
+    shown, _ = station(FILES, [(0, "battery 3480"), *others(range(50), 3), (place(50, 1), "off")], code=3)
+    assert is_in_step(shown, 3, range(6, 50), battery=174)
+
+
+def test_the_battery_is_the_middle_value(station):
+    """Five of eleven values are higher, so the middle one is not, but the next one is."""
+    events = [(0, "battery 3700"), (20 * S + 100_000, "battery 3900"), (22 * S + 600_000, "battery 3700")]
+    shown, _ = station(FILES, [*events, *others(range(150), 3), (place(150, 1), "off")], code=3)
+    assert {int(raw[18:20], 16) for _, raw in sent(shown)} == {185}
 
 
 def test_when_the_power_goes(station, copy, host):

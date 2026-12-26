@@ -17,6 +17,7 @@ bool is_same(const StationFiles& a, const StationFiles& b) {
 }  // namespace
 
 void StationRadio::use(const StationFiles& files) {
+    const std::lock_guard<std::mutex> guard(lock_);
     if (files_ && is_same(*files_, files)) return;
     files_ = files;
     station_.reset();
@@ -24,12 +25,29 @@ void StationRadio::use(const StationFiles& files) {
 }
 
 void StationRadio::stop() {
+    const std::lock_guard<std::mutex> guard(lock_);
     files_.reset();
     station_.reset();
     radio_.stop();
 }
 
+void StationRadio::set_battery(uint16_t millivolts) {
+    const std::lock_guard<std::mutex> guard(lock_);
+    battery_ = millivolts;
+}
+
+bool StationRadio::does_not_answer() const {
+    const std::lock_guard<std::mutex> guard(lock_);
+    return radio_.does_not_answer();
+}
+
+uint32_t StationRadio::turns() const {
+    const std::lock_guard<std::mutex> guard(lock_);
+    return turns_;
+}
+
 void StationRadio::run() {
+    const std::lock_guard<std::mutex> guard(lock_);
     ReceivedFrame frame;
     while (radio_.take(frame)) {
         if (station_) station_->received(frame.end, frame.bytes, frame.size, frame.intact);
@@ -41,19 +59,25 @@ void StationRadio::run() {
     }
     if (hardware_.now() < station_->wake_at()) return;
     Transmission transmission;
-    const bool sends = station_->run(hardware_.now(), hardware_.random(), battery_, transmission);
-    if (sends) radio_.send(transmission.start, transmission.bytes.data(), transmission.bytes.size());
+    const bool sends = station_->run(hardware_.now(), hardware_.random(), battery_.value_or(0), transmission);
+    if (sends && battery_) radio_.send(transmission.start, transmission.bytes.data(), transmission.bytes.size());
     turns_++;
 }
 
 int64_t StationRadio::wake_at() const {
+    const std::lock_guard<std::mutex> guard(lock_);
+    return next();
+}
+
+int64_t StationRadio::next() const {
     const bool can_send = station_ && radio_.is_listening();
     return can_send ? std::min(station_->wake_at(), radio_.wake_at()) : radio_.wake_at();
 }
 
 bool StationRadio::has_pause(int64_t length, uint32_t turns) const {
+    const std::lock_guard<std::mutex> guard(lock_);
     if (turns != turns_ && !radio_.is_sending()) return true;
-    const int64_t wake = wake_at();
+    const int64_t wake = next();
     return wake == NEVER || wake - hardware_.now() >= length;
 }
 

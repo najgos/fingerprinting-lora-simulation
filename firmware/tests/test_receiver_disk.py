@@ -107,6 +107,18 @@ def test_a_write_that_brings_no_file_does_not_end_the_notice(host, copy):
     assert last(host, [*night, *windows, copy(30 * S, "b.txt", b"b"), (36 * S, "look")]) == SAVED
 
 
+def test_a_file_that_comes_again_as_it_was_ends_the_notice(host, copy):
+    """The computer slept while the plan was copied that the flash holds already. Then it is copied again."""
+    fill(host, {"plan.csv": PLAN, "route.csv": ROUTE})
+    night = [(S, "connect"), copy(2 * S, "plan.csv", PLAN), (2 * S + 400_000, "suspend"), (9 * S, "resume"),
+             (9 * S + 1, "connect")]
+    assert "an earlier copy" in last(host, night)
+    again = [*night, copy(12 * S, "plan.csv", PLAN)]
+    assert last(host, [*again, (18 * S, "look")]) == SAVED
+    assert last(host, [*again, (18 * S, "suspend"), (30 * S, "resume"), (30 * S + 1, "connect")]) == EMPTY
+    assert host.files() == {"plan.csv": PLAN, "route.csv": ROUTE}
+
+
 def test_the_disk_waits_for_the_main_menu(host):
     """Behind every page and behind the message at the end, but not behind the message of an earlier disk."""
     fill(host, {"plan.csv": PLAN})

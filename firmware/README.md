@@ -1,6 +1,14 @@
 # Firmware
 
-Programs for the real devices: a Seeed Studio XIAO ESP32S3 with a Wio-SX1262 radio board. So far there is one, **`usb-disk`**, a trial program. It shows whether the board works as a USB disk with your computer. Radio, screen and buttons are not needed, only the XIAO and a USB cable that carries data.
+Programs for the real devices: a Seeed Studio XIAO ESP32S3 with a Wio-SX1262 radio board. There are three images:
+
+| Image | For |
+|---|---|
+| `transmitter.bin` | the four stations, the same for all |
+| `receiver.bin` | the receiver with its screen and three buttons |
+| `usb-disk.bin` | a trial: does the board work as a USB disk with your computer? |
+
+**Nobody has tried any of them on a real board yet.** Begin with `usb-disk`. It needs no radio, screen or buttons, only the XIAO and a USB cable that carries data. The rest of this page is about it.
 
 - [Download](#download)
 - [Flash it on Windows](#flash-it-on-windows)
@@ -15,7 +23,7 @@ Programs for the real devices: a Seeed Studio XIAO ESP32S3 with a Wio-SX1262 rad
 1. Sign in to GitHub. Without that, the download is not offered.
 2. On the page of this project open **Actions**, on the left **Firmware**, and then the newest run with a green tick.
 3. At the bottom, under **Artifacts**, click **firmware-images**. GitHub deletes it after 90 days at the latest.
-4. Unpack the ZIP file, for example into `C:\lora`. It contains `usb-disk.bin`. **Keep this file**, also when everything works: with it you can flash the board again at any time, also after GitHub has deleted it.
+4. Unpack the ZIP file, for example into `C:\lora`. It contains `transmitter.bin`, `receiver.bin` and `usb-disk.bin`. **Keep these files**, also when everything works: with them you can flash the boards again at any time, also after GitHub has deleted them.
 
 If the image is no longer there, a new one has to be made. That takes a few minutes; then begin again with step 2.
 
@@ -139,23 +147,25 @@ Everything has a fixed version, with one exception: PlatformIO takes its build t
 | [ESP-IDF](https://github.com/espressif/esp-idf) | 5.5.6 (`a45de8ccca1`) | Apache-2.0 |
 | [TinyUSB](https://github.com/hathach/tinyusb) | `ad7c83db8` | MIT |
 | [littlefs](https://github.com/littlefs-project/littlefs), not the copy of the Arduino core | 2.11.3 with [one change](common/littlefs/README.md) | BSD-3-Clause |
-| [Adafruit GFX Library](https://github.com/adafruit/Adafruit-GFX-Library), which draws the screens of the receiver; not part of the image yet | 1.13.0 (`85ce269b2`) | BSD-2-Clause |
-| [Adafruit ST7735 and ST7789 Library](https://github.com/adafruit/Adafruit-ST7735-Library), which sends them to the display; not part of the image yet | 1.12.0 (`d568339f9`) | MIT |
-| [Adafruit BusIO](https://github.com/adafruit/Adafruit_BusIO), which Adafruit GFX needs; not part of the image yet | 1.17.4 (`3b8364267`) | MIT |
-| [RadioLib](https://github.com/jgromes/RadioLib), which talks to the radio chip; not part of the image yet | 7.8.1 (`2325a38a8`) | MIT |
+| [Adafruit GFX Library](https://github.com/adafruit/Adafruit-GFX-Library), which draws the screens; only in the image `receiver` | 1.13.0 (`85ce269b2`) | BSD-2-Clause |
+| [Adafruit ST7735 and ST7789 Library](https://github.com/adafruit/Adafruit-ST7735-Library), which sends them to the display; only in the image `receiver` | 1.12.0 (`d568339f9`) | MIT |
+| [Adafruit BusIO](https://github.com/adafruit/Adafruit_BusIO), which Adafruit GFX needs; only in the image `receiver` | 1.17.4 (`3b8364267`) | MIT |
+| [RadioLib](https://github.com/jgromes/RadioLib), which talks to the radio chip; in the images `transmitter` and `receiver` | 7.8.1 (`2325a38a8`) | MIT |
 | [FatFs](http://elm-chan.org/fsw/ff/) by ChaN, changed by Espressif | R0.15 | its own, like BSD with one clause |
 
 The library of the display also names the libraries seesaw and SD, for other displays. They are neither fetched nor compiled: empty ones in `stubs/` take their place.
 
-Only used as tools, not part of the image: [PlatformIO Core](https://github.com/platformio/platformio-core) 6.2.0 (Apache-2.0), [esptool](https://github.com/espressif/esptool) 5.6.0 (GPL-2.0-or-later), [pyserial](https://github.com/pyserial/pyserial) 3.5 (BSD-3-Clause).
+Only used as tools, not part of the image: [PlatformIO Core](https://github.com/platformio/platformio-core) 6.2.0 (Apache-2.0), [esptool](https://github.com/espressif/esptool) 5.6.0 (GPL-2.0-or-later), [pyserial](https://github.com/pyserial/pyserial) 3.5 (BSD-3-Clause), [QEMU of Espressif](https://github.com/espressif/qemu) esp-develop-9.2.2-20261109 (GPL-2.0).
 
 ## For developers
 
-`sh firmware/tests/setup.sh` and `.venv/bin/python -m pytest -q firmware/tests` run the tests on Debian or Ubuntu, without a board. With PlatformIO Core 6.2.0, `pio pkg install -d firmware --no-save -l file://stubs/SD -l file://stubs/seesaw` and then `pio run -d firmware` compile. Without the first command PlatformIO would take the newest SD library from its registry and compile it; it is needed again when `firmware/.pio` was deleted. The merged image is `firmware/.pio/build/usb-disk/firmware.factory.bin`.
+`sh firmware/tests/setup.sh` and `.venv/bin/python -m pytest -q firmware/tests` run the tests on Debian or Ubuntu, without a board. With PlatformIO Core 6.2.0, `pio pkg install -d firmware --no-save -l file://stubs/SD -l file://stubs/seesaw` and then `pio run -d firmware` compile. Without the first command PlatformIO would take the newest SD library from its registry and compile it; it is needed again when `firmware/.pio` was deleted. The merged images are `firmware/.pio/build/NAME/firmware.factory.bin`.
 
 - `common/`: what all programs share; `common/board/` needs the board, the rest also runs in the tests. `common/receiver/` is what the person sees on the receiver and what its buttons do, without the hardware: `layout.*` puts a screen in its place, `draw.*` paints it with Adafruit GFX. `radio.*` is the driver of the radio chip for stations and receiver, `station_device.*` and `station_radio.*` are the whole station, `receiver/receiver_device.*` with `receiver_radio.*`, `receiver_flash.*` and `screen_painter.*` the whole receiver. They reach pins, bus and clock only through `hardware.h`, the display through its library. `common/littlefs/` is littlefs with a change that keeps files from being overwritten: do not replace it without reading its README
 - `PYTHONPATH=. .venv/bin/python firmware/tests/draw_screens.py --out DIR` draws all kinds of screens of the receiver into `DIR/sheet.png`
 - `firmware/docs/receiver-screens.png` is such a sheet; draw it again when a screen changes
+- `transmitter/`, `receiver/`: the programs for the board. They bring together the device from `common/`, the real parts from `common/board/` and the tasks. A task never waits for another one: it looks at least every 10 ms what there is to do. The task of the radio has the highest priority, then come files and logic, display, and the calculation of the positions of a walk. A task that hangs for 30 s restarts the device. Every 5 s a line on UART0 tells that the program is alive, and how much memory and stack are left, see `common/board/tasks.h`
+- `tests/emulator.py` starts the images in Espressif's emulator of the chip, as the last step in GitHub Actions. That shows that memory, tasks and drivers begin and go on, not that radio, display, battery or USB work. The emulator needs the packages `libslirp0 libpixman-1-0 libgcrypt20 libsdl2-2.0-0`
 - `bringup/`: the trial program and the serial tool
 - `tests/`: the tests, in Python. `tests/build_host.py --out DIR` compiles `tests/host/` together with `common/` for the computer, with a simulated flash, radio, display and USB. `fwhost transmitter FLASH --chips LOG` plays a whole station with its radio chip and writes down everything that happens at its pins; `fwhost receiver FLASH --chips LOG` does the same with the receiver, its display, buttons, battery and serial port. `tests/old-data/` holds the flash of older versions, which newer ones must be able to read
 - `stubs/`: empty libraries in place of two that nothing here uses, see `platformio.ini`

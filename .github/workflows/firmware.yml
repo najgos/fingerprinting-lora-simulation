@@ -42,15 +42,34 @@ jobs:
       - name: Collect the images for address 0
         run: |
           mkdir images
-          for folder in firmware/.pio/build/*/; do
-            cp "$folder/firmware.factory.bin" "images/$(basename "$folder").bin"
+          for name in transmitter receiver usb-disk; do
+            cp "firmware/.pio/build/$name/firmware.factory.bin" "images/$name.bin"
           done
       - uses: actions/upload-artifact@v7
         with:
           name: firmware-images
           path: images/
           if-no-files-found: error
+      # Now and then GitHub does not find an artifact that it has just taken, so there are three tries.
       - uses: actions/download-artifact@v8
+        id: first
+        continue-on-error: true
+        with:
+          name: firmware-images
+          path: uploaded
+      - if: steps.first.outcome == 'failure'
+        run: sleep 20
+      - uses: actions/download-artifact@v8
+        id: second
+        if: steps.first.outcome == 'failure'
+        continue-on-error: true
+        with:
+          name: firmware-images
+          path: uploaded
+      - if: steps.second.outcome == 'failure'
+        run: sleep 60
+      - uses: actions/download-artifact@v8
+        if: steps.second.outcome == 'failure'
         with:
           name: firmware-images
           path: uploaded
@@ -67,3 +86,9 @@ jobs:
               echo "bytes $name ${part%:*} $hex"
             done
           done
+      - name: Install the libraries of the emulator
+        run: |
+          sudo apt-get update
+          sudo env DEBIAN_FRONTEND=noninteractive apt-get install -y libslirp0 libpixman-1-0 libgcrypt20 libsdl2-2.0-0
+      - name: Start each image in the emulator
+        run: .venv/bin/python firmware/tests/emulator.py --images images --builds firmware/.pio/build

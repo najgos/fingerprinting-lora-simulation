@@ -115,7 +115,7 @@ private:
         bool is_high = true, is_input = false, is_watched = false;
     };
     std::map<int, ButtonPin> buttons_;
-    std::deque<PinChange> changes_;  // of the watched ones
+    std::map<int, PinChanges> changes_;  // of the watched ones
     uint32_t hertz_ = 0;
     std::string screen_bus_;
     uint32_t screen_hertz_ = 0;

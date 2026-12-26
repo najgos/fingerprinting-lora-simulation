@@ -26,7 +26,8 @@ Status copy_to_disk(Store& store, const FileInfo& info, FatVolume& disk, bool& e
         if (f_write(target.get(), part.data(), size, &written) != FR_OK) return Status::failed;
         if (written != static_cast<UINT>(size)) return Status::no_space;
     }
-    return size == 0 && f_close(target.get()) == FR_OK ? Status::ok : Status::failed;
+    const bool good = size == 0 && f_close(target.get()) == FR_OK && disk.leave_unmarked(info.name);
+    return good ? Status::ok : Status::failed;
 }
 
 // The blocks of its own a file takes: exact for most sizes, never less when `at_most`, never more otherwise.
@@ -60,7 +61,7 @@ public:
 
     Status find(const std::vector<DiskFile>& files, bool deletions, bool lost_clusters);
     Status carry_out();  // Status::no_space, before anything is written, when the changes do not fit
-    const std::vector<std::string>& kept() const { return kept_; }
+    TakenOver result() const { return {kept_, comes_again_ || !copied_.empty()}; }
 
 private:
     struct Copy {
@@ -92,6 +93,7 @@ private:
     std::vector<Copy> copied_;
     std::vector<DiskFile> changed_;  // every file of the disk, also in folders, but those the flash holds unchanged
     std::vector<std::string> kept_;
+    bool comes_again_ = false;  // a file the computer has written as the flash holds it
     int32_t free_blocks_ = 0;       // without the files in `removed_`
     int32_t recording_blocks_ = 0;  // of `removed_recordings_`
 };
@@ -154,6 +156,7 @@ Status Changes::add_file(const DiskFile& file, bool& unchanged) {
     bool recording = false;
     std::unique_ptr<OpenFile> stored;
     Status status = compare(stored_[i], stored, file, unchanged);
+    comes_again_ = comes_again_ || (unchanged && file.is_written);
     if (unchanged || status != Status::ok) return status;
     status = store_.is_recording(stored_[i].name, recording);
     if (recording) {
@@ -306,7 +309,7 @@ Status make_disk(Store& store, uint8_t* image, uint32_t size) {
     return Status::failed;
 }
 
-Status take_over(Store& store, const uint8_t* image, uint32_t size, bool deletions, std::vector<std::string>& kept) {
+Status take_over(Store& store, const uint8_t* image, uint32_t size, bool deletions, TakenOver& result) {
     FatVolume disk(image, size);
     std::vector<DiskFile> files;
     bool lost_clusters = false;
@@ -314,6 +317,6 @@ Status take_over(Store& store, const uint8_t* image, uint32_t size, bool deletio
     Changes changes(store, disk);
     const Status status = changes.find(files, deletions, lost_clusters);
     if (status != Status::ok) return status;
-    kept = changes.kept();
+    result = changes.result();
     return changes.carry_out();
 }

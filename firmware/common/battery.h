@@ -3,12 +3,14 @@
 
 #include <cstdint>
 
+constexpr uint16_t WEAK_BATTERY = 3500;  // mV; below it a battery is weak, in every device
+
 class Battery {
 public:
     static constexpr int64_t EVERY_US = 500'000;  // so often it is to be measured
 
-    // The result: whether `millivolts` or `is_steady` has changed. The voltage is that of the last values without the
-    // lowest and the highest ones. It stays for at least 5 s, and as long as it would change by less than 15 mV.
+    // The result: whether `millivolts` or `is_steady` has changed. The voltage is the middle one of the last values. It
+    // stays for at least 5 s, and as long as it would change by less than 15 mV.
     bool add(uint32_t millivolts);
     uint16_t millivolts() const { return shown_; }  // 0 before the first value
     bool is_steady() const { return count_ > STAYS; }  // before that a dip of the power-up can still be in it

@@ -25,10 +25,10 @@ EMPTY = "|0.00V|||"
 NOBODY = 0  # is silent
 
 
-def play_on(host, folder, events, *options, code=0):
+def play_on(host, folder, events, *options, code=0, device="receiver"):
     """[(time, word, screen)] and the lines of the log as (time, words)."""
     log = folder / "chips.txt"
-    shown = host.play("receiver", *options, "--chips", log, events=events, code=code)
+    shown = host.play(device, *options, "--chips", log, events=events, code=code)
     lines = [line.split(" ") for line in log.read_text().splitlines()]
     return [(time, *what.split(" ", 1)) for time, what in shown], [(int(t), *rest) for t, *rest in lines]
 
@@ -449,6 +449,24 @@ def test_a_dip_at_the_power_up_is_no_weak_battery(play, dip):
     good, weak = looks(shown)
     assert good == MAIN and not [t for t, _, screen in shown if "WEAK" in screen and t < 20 * S]
     assert weak == "BATTERY|3.44V|BATTERY WEAK|receiver 3.44V|charge soon|-|ok|-"
+
+
+@pytest.mark.parametrize("plan, period", [(PLAN, 4_122_000), (FAST, 207_000)])
+@pytest.mark.parametrize("dip", [100_000, 900_000])
+def test_a_dip_at_the_power_up_of_a_station_is_no_weak_battery(play, plan, period, dip):
+    """The frames of a whole station reach the receiver. Its only warning is kept for a battery that is weak."""
+    files = {"plan.csv": plan, "station.txt": b"1"}
+    events = [(0, "battery 3300"), (dip, "battery 3900"), (30 * S, "battery 3440"), *others(range(10), 1, period),
+              (60 * S, "off")]
+    sent = [(t, text) for t, word, text in play(files, events, code=3, device="transmitter")[0] if word == "sent"]
+    assert sent[0][0] < 5.5 * S  # so early that the first value has not been outweighed yet
+    assert {int(raw[18:20], 16) for t, raw in sent if t < 30 * S} == {195}  # in steps of 20 mV
+    heard = [(t, f"frame {raw} 120 40") for t, raw in sent]
+    shown, _ = play(files, [*OPENED, *heard, (30 * S, "look"), (60 * S, "look")])
+    good, weak = looks(shown)
+    assert good.startswith("SCAN|") and "WEAK" not in good and "|1 -60|" in good
+    assert "|BATTERY WEAK|station 1 3.44V|" in weak
+    assert not [t for t, _, screen in shown if "WEAK" in screen and t < 30 * S]
 
 
 @pytest.mark.parametrize("every", [90_000, 200_000, 500_000, 700_000])

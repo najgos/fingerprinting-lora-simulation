@@ -2,6 +2,7 @@
 
 #include <Arduino.h>
 #include <esp32-hal-tinyusb.h>
+#include <esp_timer.h>
 
 #include <algorithm>
 #include <cstring>
@@ -55,22 +56,27 @@ void UsbDriver::on_event(Report report) {
     portEXIT_CRITICAL_SAFE(&events_lock_);
 }
 
+bool UsbDriver::take(UsbEvent::Kind& kind, int64_t& time) {
+    UsbEvent event{};
+    bool found = false;
+    on_event([&](UsbEvents& events, uint32_t) { found = events.take(event); });
+    // `event.time` is what `millis` said then: the lowest 32 bits of the same clock.
+    const int64_t now = esp_timer_get_time() / 1000;
+    time = (now - static_cast<uint32_t>(static_cast<uint32_t>(now) - event.time)) * 1000;
+    kind = event.kind;
+    return found;
+}
+
 void UsbDriver::run(DiskSession& session) {
-    for (;;) {
-        UsbEvent event{};
-        bool found = false;
-        uint32_t now = 0;
-        on_event([&](UsbEvents& events, uint32_t time) {
-            found = events.take(event);
-            now = time;
-        });
-        if (!found) {
-            session.run(now);  // everything before `now` has been told, nothing after it
-            break;
-        }
-        happened(event);
-        session.happened(event.kind, event.time);
+    UsbEvent::Kind kind;
+    int64_t time;
+    uint32_t now = millis();
+    while (take(kind, time)) {
+        happened(kind);
+        session.happened(kind, session_time(time));
+        now = millis();
     }
+    session.run(now);  // everything before `now` has been told
 }
 
 void UsbDriver::show_disk() {

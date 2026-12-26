@@ -15,6 +15,7 @@
 
 #include "board/flash_files.h"
 #include "board/led.h"
+#include "board/tasks.h"
 #include "board/usb_driver.h"
 #include "usb_disk.h"
 
@@ -30,7 +31,8 @@ constexpr uint32_t ROWS_PER_CHECK = 50;  // of the free space
 
 UsbSerial port;
 Led led;
-FlashFiles files;
+Partition partition;
+FlashFiles files(partition, partition);
 FlashFiles::Start started;
 std::optional<Store> store;
 std::deque<std::string> history;  // for a terminal that is opened later
@@ -102,8 +104,8 @@ public:
     }
 
 protected:
-    void happened(const UsbEvent& event) override {
-        switch (event.kind) {
+    void happened(UsbEvent::Kind kind) override {
+        switch (kind) {
             case UsbEvent::connected: say("Computer: has set the device up"); break;
             case UsbEvent::suspended: say("Computer: silent (asleep, restarted, or the cable is pulled)"); break;
             case UsbEvent::resumed: say("Computer: awake"); break;
@@ -255,7 +257,7 @@ void show_state() {
         std::vector<FileInfo> found;
         int32_t free = 0;
         const bool good = store->list(found) == Status::ok && store->free_blocks(free) == Status::ok;
-        say("Flash for files: " + number(files.size()) + " bytes, " +
+        say("Flash for files: " + number(partition.size()) + " bytes, " +
             (good ? number(std::max<int32_t>(free, 0) * BLOCK_BYTES) + " free, " + number(found.size()) + " files"
                   : std::string("FAULT: IT CANNOT BE READ")));
         for (const FileInfo& file : found) say("  " + number(file.size) + "  " + file.name);
@@ -270,7 +272,7 @@ void show_state() {
 // Everything that needs the files.
 void open_files() {
     store.emplace(files);
-    const uint32_t size = files.size() + DISK_EXTRA_BYTES;
+    const uint32_t size = partition.size() + DISK_EXTRA_BYTES;
     auto* image = static_cast<uint8_t*>(heap_caps_malloc(size, MALLOC_CAP_SPIRAM));
     if (image != nullptr) {
         usb.set_image(image, size);
@@ -375,5 +377,6 @@ void loop() {
     read_button();
     if (store) measurement.run();
     show_led();
+    tell_alive();
     delay(1);
 }

@@ -17,6 +17,7 @@ struct DiskFile {
     uint32_t cluster;  // the first one, 0 for an empty file
     // `name` is only the short one, like LONGNA~1.CSV: the long one has over 255 bytes. Not told for one in a folder.
     bool is_short_name = false;
+    bool is_written = false;  // by the computer, since `leave_unmarked`
 };
 
 // Only one at a time, and nobody else may change the image while it exists.
@@ -32,6 +33,9 @@ public:
     // asked for if there is space for them: a file takes one, and one more per 13 characters of its name.
     bool format(uint32_t clusters, uint32_t entries);
     FRESULT create(const std::string& name, FIL& file);
+
+    // Takes the archive mark away from a file that is closed. Every system sets it again when it writes the file.
+    bool leave_unmarked(const std::string& name);
 
     // Checks the whole volume and gives the files of all folders, those of the root folder first. False if it is
     // damaged: a wrong boot sector, a file whose clusters do not agree with its size, clusters that belong to two

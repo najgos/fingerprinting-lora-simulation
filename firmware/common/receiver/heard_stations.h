@@ -1,10 +1,9 @@
 // What is known of the four stations from their frames, for the screen: signal and battery.
 #pragma once
 
+#include "battery.h"
 #include "recording.h"
 #include "screen.h"
-
-constexpr uint16_t WEAK_BATTERY = 3500;  // mV; below it a battery is weak, of the receiver too
 
 // Never reads a clock. Every time is in microseconds of the receiver's own clock.
 class HeardStations {

@@ -209,7 +209,8 @@ def test_how_a_board_starts(host, fwhost):
         r = subprocess.run([pathlib.Path(fwhost).with_name("flash_start"), host.flash, str(good)], capture_output=True,
                            text=True, timeout=60)
         assert r.returncode == 0, r
-        answer, changes = r.stdout.split()
+        answer, changes, files = r.stdout.split()
+        assert files == ("listed" if answer in ("ok", "formatted") else "refused")
         return answer, int(changes)
 
     host.ok("put", "scan-001.csv", data=b"x" * 5000)

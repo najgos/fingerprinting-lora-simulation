@@ -4,6 +4,14 @@
 
 #include "pins.h"
 
+namespace {
+
+// A battery that is weak right after the power-up may only have a dip. So long the station waits for a better value
+// before it sends the first frame, and looks so often. It still sends from the 8th cycle on with the shortest period.
+constexpr int64_t DIP_US = 1'000'000, DIP_STEP_US = 20'000;
+
+}  // namespace
+
 StationDevice::StationDevice(Hardware& hardware, StationRadio& radio, Store& store, Light& light, DiskDriver& usb,
                              SerialPort& port, uint8_t* disk, uint32_t disk_bytes)
     : hardware_(hardware), radio_(radio), store_(store), light_(light), usb_(usb),
@@ -23,14 +31,25 @@ int64_t StationDevice::wake_at() const {
 }
 
 void StationDevice::run() {
-    if (hardware_.now() >= measure_at_) {
-        measure_at_ = hardware_.now() + Battery::EVERY_US;
-        battery_.add(2 * hardware_.millivolts(pins::BATTERY));
-        radio_.set_battery(battery_.millivolts());
-    }
+    const int64_t now = hardware_.now();
+    if (now >= measure_at_) measure_battery(now);
     session_.run(session_time(hardware_.now()));
     if (!has_begun_ || store_.changes() != changes_) read_files();
     show_state();
+}
+
+// The receiver tells a weak battery only once, so no frame may hold a voltage that is only a dip. As long as the values
+// of the power-up can still outweigh the others, the highest one counts: a dip goes only down.
+void StationDevice::measure_battery(int64_t now) {
+    const uint32_t millivolts = 2 * hardware_.millivolts(pins::BATTERY);
+    highest_ = std::max<uint32_t>(highest_, millivolts);
+    if (now >= add_at_) {
+        add_at_ = now + Battery::EVERY_US;
+        battery_.add(millivolts);
+    }
+    const bool may_be_dip = now < DIP_US && highest_ < WEAK_BATTERY;
+    measure_at_ = may_be_dip ? std::min(add_at_, now + DIP_STEP_US) : add_at_;
+    if (!may_be_dip) radio_.set_battery(battery_.is_steady() ? battery_.millivolts() : highest_);
 }
 
 void StationDevice::read_files() {
