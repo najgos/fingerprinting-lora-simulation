@@ -6,15 +6,15 @@ Push: yes
 Conversation language: Polish
 Phase: closing
 Stage: 5 / 5
-Iteration: 5 / 12
+Iteration: 6 / 12
 No progress: 0 / 2
 Passing: all of E0; all of E1; all of E2; all of E3; all of E4; all of E5
-Running: full check, then the stage review
+Running: none (iteration 6, waiting for GitHub Actions and the review)
 Lock: cse_01YBX8EeGLkXehdB18gRbnXh, since 2026-12-26 18:15
 Waiting for: none
 
 ## Now
-Closing stage 5: full check, stage review, final report. No stored format has changed since stage 4, so no old-data/stage-5.
+Closing stage 5: the stage review gave OK and 47 of 47 criteria pass. Iteration 6: its five minor findings (order of bus and reset of the display, advice in firmware/README.md). Then a short review, "Stage 5 closed", final report. No stored format has changed since stage 4, so no old-data/stage-5.
 - The look for the builder of the pictures: scratchpad sketch/receiver-screens-draft-3.png.
 - The user has no devices yet: trials on a board are postponed, not a condition for going on (NOTES.md).
 - No branch but this one may be pushed. Agents are agreed to by the user. Slow commands: run independent ones at the same time.
