@@ -72,13 +72,14 @@ For the user to check: nothing before the boards are there. Only they show the r
 Three more programs for the first start, each for one part alone, with the same drivers as station and receiver, and the instructions for everything. First the devices learn to tell a radio that starts but never sends.
 
 - **E5.K1** The radio trial on one board: does the chip answer, does its clock run with 1.8 V and with 3.0 V, does sending work, how long it takes to begin. Every fault is named in the text at the USB port, and the green light tells good from bad without a computer.
-- **E5.K2** Two boards with the radio trial: one asks, the other answers. The signal in both directions, lost answers, and how much too late the chip tells that a frame has arrived, for SF 7, 9 and 12. It never sends more than a tenth of the time.
+- **E5.K2** Two boards with the radio trial: one asks, the other answers. The signal in both directions, lost answers, and how much too late the chip tells that a frame has arrived, for SF 7, 9 and 12. It asks so seldom that it sends a tenth of the time at most.
 - **E5.K3** The screen trial: a line at the outermost dots, coloured corners, an arrow up, full colours, fine dots. The picture can be turned by a word, to find the right way up for the receiver.
 - **E5.K4** The buttons trial: names each button, tells how long it was pressed and how often its contact bounced, and shows the battery voltage for a comparison with a multimeter. A button that is always down is named.
 - **E5.K5** GitHub Actions leaves all six images, and each starts in the emulator. This needs a change of E4.K6, which allowed exactly three.
 - **E5.K6** A station whose radio starts but never sends, or whose clock stands still, blinks fast instead of its number, and the receiver shows `RADIO FAILED`. A chip that merely restarts now and then is no fault.
 - **E5.K7** `firmware/README.md` names every image, wire, message, library and answer of the trials exactly as the code does, and its links lead somewhere.
 - **E5.K8** `README.md` and `docs/device-files.md` say where the firmware is, in the words the user has approved, and nothing else in them has changed. This needs a change of E0.K1, which allowed no change there.
+- **E5.K9** The voltage of the radio's clock and the way up of the picture are two lines in `common/pins.h`. After a change of both, station, receiver, trials and all tests of the firmware follow, so GitHub Actions gives new images without further work.
 
 For the user to check: `firmware/README.md`, whether every step can be followed. The trials themselves wait for the boards.
 

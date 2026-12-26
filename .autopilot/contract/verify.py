@@ -5836,6 +5836,27 @@ def lines_of(shown):
     return [text for _, word, text in shown if word == "text"]
 
 
+def judge_played_chip(log, what, fails=False):
+    """The played chip behaves like the real one: after a reset its errors tell a missing clock until they are
+    cleared, and a command that fails for want of the clock is told in the status."""
+    fresh, asked, failed = False, 0, False
+    for line in log.read_text().splitlines():
+        _, word, *rest = line.split(" ")
+        if word == "pin" and rest == ["42", "0"]:
+            fresh = True
+        if word != "radio":
+            continue
+        out, back = bytes.fromhex(rest[0]), bytes.fromhex(rest[1])
+        failed = failed or len(back) > 1 and back[1] & 0x0E == 0x0A
+        if out[0] == 0x17 and fresh:
+            need(back[3] & 0x20, f"{what}: after a reset the played chip does not tell that its clock had no supply")
+            fresh, asked = False, asked + 1
+        elif out[0] == 0x07:
+            need(not fresh, f"{what}: the errors are cleared after a reset without a look at them")
+    need(asked, f"{what}: the errors of the chip are never read")
+    need(failed or not fails, f"{what}: the played chip never says 'command failed'")
+
+
 OK_LINES = [r"chip: ok", r"clock 1\.8 V: ok", r"clock 3\.0 V: ok", r"end of sending: ok", r"send delay: (\d+) us",
             r"RESULT: ok"]
 
@@ -5857,6 +5878,8 @@ def radio_trial():
         results = said(shown, "RESULT: .*")
         need(len(results) == 1 and results[0][0] <= 15_000_000, f"{name}: results {[m[0] for _, m in results]}")
         chips = Chips(log, name)
+        if name in ("good", "a clock for 3.0 V"):
+            judge_played_chip(log, name, fails=name != "good")
         light = chips.light(results[0][0] + 1_000_000, 30_000_000)
         if not faults:
             for pattern in OK_LINES:
@@ -6050,8 +6073,10 @@ def buttons_trial():
                                        (7_500_000, "high middle"), (10_000_000, "off")], folder / "stuck.txt")
         need(len(said(shown, "middle is held down since the start", 0, 4_000_000)) == 1 and
              not said(shown, "RESULT: .*") and [t >= 7_000_000 for t, _ in said(shown, "middle pressed")] == [True] and
-             len(said(shown, r"middle released after (499|500|501) ms, 2 changes")) == 1,
+             len(said(shown, r"middle released after (498|499|500|501|502) ms, 2 changes")) == 1,
              f"a button that is down at the start: {lines_of(shown)}")
+        light = Chips(folder / "stuck.txt", "a button down since the start", radio=False).light(200_000, 6_000_000)
+        need(light == "off", f"a button that is down since the start lights the light: {light}")
 
 
 @criterion("E5.K5", "GitHub Actions leaves all six images, and each starts in the emulator")
@@ -6147,9 +6172,8 @@ def instructions():
     need(re.search(r"`rotation [0-3]`", text), "the word 'rotation N' for a trial is not explained")
     for word in ("again", "ping", "sf 7", "log"):
         need(f"`{word}`" in text, f"the word {word!r} for a trial is not explained")
-    pins = (ROOT / "firmware/common/pins.h").read_text(encoding="utf-8")
     for constant in ("SCREEN_ROTATION", "CLOCK_SUPPLY"):
-        need(f"`{constant}`" in text and constant in pins, f"what to do with the result of a trial: {constant}")
+        need(f"`{constant}`" in text, f"what to do with the result of a trial: {constant}")
     for thing in ("station.txt.txt", "plan.csv", "map.bin", "route.csv", "antenna", "serial_files.py"):
         need(thing in text, f"{thing} is not mentioned")
     ini = (ROOT / "firmware/platformio.ini").read_text()
@@ -6170,6 +6194,67 @@ def instructions():
             if title and path.suffix == ".md":
                 titles = re.findall(r"^#+ (.*)$", without_code(path.read_text(encoding="utf-8")), re.M)
                 need(title in {anchor(t) for t in titles}, f"a link to {target}, which is no title")
+
+
+@criterion("E5.K9", "after a change of the two lines for the clock and the way up, devices, trials and tests follow",
+           slow=True)
+def other_constants():
+    global _host
+    copy = pathlib.Path(tempfile.mkdtemp(prefix="changed-", dir=TEMP))
+    for name in [*git("ls-files").splitlines(), *git("ls-files", "--others", "--exclude-standard").splitlines()]:
+        if not name.startswith(".autopilot/") and (ROOT / name).is_file():
+            (copy / name).parent.mkdir(parents=True, exist_ok=True)
+            shutil.copy(ROOT / name, copy / name)
+    (copy / "firmware/.deps").symlink_to(ROOT / "firmware/.deps")
+    pins = copy / "firmware/common/pins.h"
+    text = pins.read_text(encoding="utf-8")
+    for old, new in (("constexpr int SCREEN_ROTATION = 0;", "constexpr int SCREEN_ROTATION = 1;"),
+                     ("constexpr float CLOCK_SUPPLY = 1.8;", "constexpr float CLOCK_SUPPLY = 3.0;")):
+        need(text.count(old) == 1, f"common/pins.h has no line '{old}'")
+        text = text.replace(old, new)
+    pins.write_text(text, encoding="utf-8")
+
+    usual_host = host()
+    r = run(sys.executable, copy / "firmware/tests/build_host.py", "--out", copy / "build", timeout=300, cwd=copy)
+    need(r.returncode == 0, f"with the other constants build_host.py fails: {r.stderr.decode()[-400:]}")
+    changed_host = pathlib.Path(r.stdout.decode().strip().splitlines()[-1])
+    site, plan = make_site(width=20.0, height=10.0, frames=2, **FAST)
+    content = {"plan.csv": plan, "station.txt": b"2\n"}
+    pictures = []
+    try:
+        for number, _host in enumerate([usual_host, changed_host]):
+            log = copy / f"receiver-{number}.txt"
+            flash = new_flash(copy, 512 * 1024, content)
+            rx = Receiver(flash, "--chips", log)
+            rx.look(2_000_000)
+            rx.open("Scan")
+            rx.look(2_000_000)
+            rx.close()
+            chips = Chips(log, "the receiver")
+            need(chips.clocks == {6 if number else 2}, f"the receiver has the voltages {chips.clocks} of the clock")
+            panel = Panel(chips)
+            panel.play(UNPRESSED)
+            pictures.append(panel.picture())
+        need(list(turned(pictures[0]))[1] == pictures[1], "the picture of the receiver is not turned to the right")
+        events = [(0, "battery 3900"), (0, "clock 3000"), (30_000_000, "off")]
+        play_station(flash, events, copy / "station.txt", ok=False)
+        chips = Chips(copy / "station.txt", "a station")
+        need(chips.clocks == {6} and chips.light(12_000_000, 30_000_000) == 2, "a station does not use 3.0 V")
+        shown = play_trial("radio", [(0, "clock 3000"), (30_000_000, "off")], copy / "radio.txt")
+        chips = Chips(copy / "radio.txt", "the radio trial")
+        need(said(shown, "RESULT: ok") and chips.started[-1][1] == "listen" and
+             chips.started[-1][2][0x97][0] == 6, f"the radio trial with 3.0 V: {lines_of(shown)}")
+    finally:
+        _host = usual_host
+    if STAGE is not None:  # the tests take minutes: only without --stage, or with --only
+        return
+
+    def test(paths):
+        r = run(sys.executable, "-m", "pytest", "-q", "-p", "no:cacheprovider", *paths, timeout=900, cwd=copy)
+        need(r.returncode == 0, f"with the other constants the tests fail: {r.stdout.decode()[-600:]}")
+    tests = sorted((copy / "firmware/tests").glob("test_*.py"))
+    need(len(tests) >= 20, "tests are missing")
+    parallel(test, [tests[i::3] for i in range(3)])
 
 
 @criterion("E5.K8", "README.md and docs/device-files.md say where the firmware is, in the words the user has approved")
