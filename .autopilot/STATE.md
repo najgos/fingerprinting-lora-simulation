@@ -6,15 +6,15 @@ Push: yes
 Conversation language: Polish
 Phase: stage loop
 Stage: 5 / 5
-Iteration: 1 / 12
+Iteration: 2 / 12
 No progress: 0 / 2
 Passing: all of E0; all of E1; all of E2; all of E3; all of E4; E5.K6
-Running: none
+Running: builder, iteration 2 of stage 5
 Lock: cse_01YBX8EeGLkXehdB18gRbnXh, since 2026-12-26 18:15
 Waiting for: none
 
 ## Now
-Iteration 1: a radio that never sends (E5.K6), and the two constants in pins.h (part of E5.K9).
+Iteration 2: what the trials share, and the radio trial (E5.K1, K2).
 - The look for the builder of the pictures: scratchpad sketch/receiver-screens-draft-3.png.
 - The user has no devices yet: trials on a board are postponed, not a condition for going on (NOTES.md).
 - No branch but this one may be pushed. Agents are agreed to by the user. Slow commands: run independent ones at the same time.
