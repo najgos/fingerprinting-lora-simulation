@@ -9,12 +9,12 @@ Stage: 4 / 5, contract 9 approved by the user on 2026-12-26
 Iteration: 2 / 12
 No progress: 0 / 2
 Passing: all of E0; all of E1; all of E2; all of E3; E4.K2
-Running: builder, iteration 2, the receiver at its pins
+Running: reviewer, iteration 2
 Lock: cse_01YBX8EeGLkXehdB18gRbnXh, since 2026-12-25 23:51
 Waiting for: none
 
 ## Now
-Iteration 1 is done (review OK). Next: iteration 2, the receiver at its pins (E4.K1, K3).
+Iteration 1 is done (review OK). Iteration 2, the receiver at its pins, is built (WIP commit), `--stage 4` 19/22 with E4.K1, K2, K3, K5 OK; it waits for its review.
 - At the end of the stage show the user the pictures of all screens made by the finished code.
 - The look for the builder of the pictures: scratchpad sketch/receiver-screens-draft-3.png.
 - The user has no devices yet: trials on a board are postponed, not a condition for going on (NOTES.md).

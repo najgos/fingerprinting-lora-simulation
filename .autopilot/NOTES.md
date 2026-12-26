@@ -67,3 +67,5 @@
 - stage 4, review 1 | station_device.cpp `saved`: no test notices the condition `if (is_used_)`; missing: interrupted copy, reconnect, sleep with an untouched disk (the light must stay fast)
 - stage 4, review 1 | station_device.cpp: after an interrupted copy any write to the new disk ends the fast light, also one Windows makes by itself; to be repaired together with the same notice of the receiver (usb_disk_by_hand.cpp)
 - stage 4, review 1 | layout.cpp `place_next`: the number of the next checkpoint can stand nearer to another checkpoint than to its own (zigzag routes); refuse such places
+- stage 4, iteration 2 | recordings can differ from those without `--chips` when a press falls into the few ms before the new screen is whole (it counts for the old one), and when the calculation is much slower than the updates (1500 ms at 207 or 412 ms): 18 of 1400 random sessions
+- stage 4, iteration 2 | untried without a board: 40 MHz on the display, the short reset, processor time for painting, button interrupts

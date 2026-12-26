@@ -156,6 +156,14 @@ Commands (Linux; run in the repository root):
 - After a failed copy the light stays fast until a used disk is saved or files come by the serial port.
 - On the board one lock around `StationRadio` for the tasks of radio and files; `PatientFlash` sits between partition and littlefs.
 
+**The receiver at its pins (from stage 4, iteration 2):**
+- `Receiver::radio()` says what to listen with. `Display::show(screen, number)` returns at once; `Receiver::appeared(number, time)` follows when the screen is whole. A press before that counts for the old screen.
+- `ReceiverDevice` runs the logic in its own time (events in their order plus the time of the flash), so radio and display never shift a cycle.
+- Tasks: `run_radio`, `run` (logic and flash), `ScreenPainter::run`, and the calculation. Radio and painter are locked with `std::mutex`. The task of the display must wake the logic when a screen has become whole.
+- `ReceiverFlash` lets the display finish once the flash has held it up for 100 ms, otherwise `SAVING` would never show.
+- The painter keeps a copy of the display (115 kB, PSRAM) and sends only what differs.
+- Adafruit ST7735 and ST7789 Library 1.12.0 names seesaw and SD for other displays. Seesaw 1.8.0 is pinned but never compiled; `pio pkg install --skip-dependencies` runs before `pio run`, so nothing is looked up in the registry in its newest version.
+
 ## Tasks and the flash (shape for stage 4, kept to from stage 1 on)
 - One storage task does everything with the flash (`Store`, `DiskSession`, serial protocol have no locks). The radio has its own task of higher priority, with an interrupt in internal memory that notes the time, and a queue of frames to the logic. Between two flash operations the radio task gets its turn.
 - The logic of stations and scan never waits and never reads a clock: it gets events with their time and is asked when it wants to be called next.
