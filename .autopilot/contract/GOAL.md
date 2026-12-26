@@ -7,6 +7,7 @@ Finished when: the recordings written by this code on a computer with a fake rad
 ## Binding documents
 - `docs/device-files.md`: every **duty** and definition in it holds. README, chapter "In the field": how the devices must behave.
 - The desktop program (`lorasim/`, `tests/`, `docs/`, root `README.md`, other root files, `.github/workflows/tests.yml`) is not changed without asking the user. Only `firmware/`, `.github/workflows/firmware.yml` and additions to `.gitignore` are new.
+- Exception, approved by the user on 2026-12-26: `README.md` (two places) and `docs/device-files.md` (one place) no longer say that the firmware does not exist, in exactly the words of `APPROVED` in `verify.py`. Nothing else there changes without asking.
 
 ## Hardware (user's drawings, and the maker's schematic "Wio-SX1262 for XIAO V1.0")
 - 5 sets XIAO ESP32-S3 (8 MB flash, 8 MB octal PSRAM) + Seeed Wio-SX1262, joined by the B2B connector. Antenna 868 MHz, 3 dBi, on the Wio board (the connector on the XIAO is for Wi-Fi).
