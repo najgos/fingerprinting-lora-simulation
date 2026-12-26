@@ -9,7 +9,7 @@ Stage: 5 / 5
 Iteration: 5 / 12
 No progress: 0 / 2
 Passing: all of E0; all of E1; all of E2; all of E3; all of E4; all of E5
-Running: none (waiting for GitHub Actions and the review)
+Running: none
 Lock: cse_01YBX8EeGLkXehdB18gRbnXh, since 2026-12-26 18:15
 Waiting for: none
 
@@ -26,7 +26,7 @@ Iteration 5: the BLOCKING task and the findings of review 4 in firmware/README.m
 - [x] what the trials share (log, words, reason of the start), taken from usb_disk_trial.cpp, and the radio trial (E5.K1, K2)
 - [x] the screen trial and the buttons trial (E5.K3, K4, the rest of K9), the three environments, six images, all in the emulator (E5.K5)
 - [x] firmware/README.md for everything (E5.K7), the three approved texts (E5.K8)
-- [ ] BLOCKING: firmware/README.md, step 7: point 8 ends on the page `INFORMATION`, where the receiver shows no disk, and point 9 says to copy from the disk; say to press `back` first, and that the disk comes only in the main menu
+- [x] BLOCKING (fixed): firmware/README.md, step 7: point 8 ends on the page `INFORMATION`, where the receiver shows no disk, and point 9 says to copy from the disk; say to press `back` first, and that the disk comes only in the main menu
 - [x] cleanup: the entries of NOTES.md about code still in use
 - [ ] closing: old-data/stage-5 if the format of anything stored has changed, full check, stage review
 

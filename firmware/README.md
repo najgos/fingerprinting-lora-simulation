@@ -160,14 +160,14 @@ After each **Eject** the terminal may lose the port, so that you cannot read `SA
 | 5 | Unplug, plug in again | The file is still there | |
 | 6 | Click **Safely remove hardware** near the clock instead | The same as with **Eject**. It is not certain that Windows tells the board. Then unplug, plug in | which lines appear |
 | 7 | Delete the file on the disk, then **Eject**, unplug, plug in | The file is gone | |
-| 8 | Delete a file, pull the cable without **Eject**, plug in | The file is there again: files are deleted only after **Eject** | |
+| 8 | Copy a file and wait for `SAVED`. Delete it, pull the cable without **Eject**, plug in again after 10 seconds | The file is there again: files are deleted only after **Eject** | |
 | 9 | Copy about 5 MB at once, some of it in many small files. While it is being saved, copy one more file | Everything arrives, Windows shows no error | the milliseconds behind `SAVED`; how long Windows seemed to hang |
 | 10 | *With a battery on the board:* copy a file and pull the cable after 2 seconds, plug in again after 20 | `Computer: silent`, 3 seconds later `SAVED`; the file is there | |
-| 11 | Pull the cable in the middle of a large copy, plug in | With a battery `NOT SAVED: the computer was still copying`. The older files are unharmed | |
+| 11 | Pull the cable in the middle of a large copy, plug in again after 10 seconds | With a battery `NOT SAVED: the computer was still copying`. The older files are unharmed | |
 | 12 | With the disk visible, let the computer sleep for a minute, then wake it | The disk is there again with all files. The computer must not wake up by itself | whether it woke up; which lines appear |
 | 13 | Leave the disk alone for 10 minutes with the computer on | Nothing. The disk must not go and come back | any line `Computer: silent` |
 | 14 | Type `start` while the disk is visible | `REFUSED` | |
-| 15 | **Eject**, type `start`, wait a minute, type `finish`, unplug, plug in. If the terminal has lost the port, press the button **B** instead of `start` and `finish` | The disk stays away while it measures. Afterwards there is a new `scan-….csv` with about 600 rows | the number behind `the slowest took` |
+| 15 | **Eject**, type `start`, wait a minute, type `finish`, unplug, plug in. If the terminal has lost the port, press the button **B** instead of `start` and `finish` | The disk stays away while it measures. Afterwards there is a new `scan-….csv` with about 600 rows | the number behind `the slowest took`. Without a battery it is gone if the terminal had lost the port: then leave it out |
 | 16 | *With a battery:* pull the cable, wait 5 seconds, press the button **B**, plug the cable in, wait, press **B** again | The disk appears only after the end of the measurement | |
 | 17 | Close the terminal. Use the [serial tool](#when-the-disk-does-not-work) ten times in a row, `list`, `get` and `put` mixed, with any files | It works each time, and the board does not restart | any error message |
 | 18 | Open the terminal again and type `state` | | the line `Memory` |
@@ -253,7 +253,7 @@ Connect: the three buttons and the divider with the battery, with the cable pull
 | `battery 0.00 V` or much too little | nothing arrives at `D0` | Is the switch on? Check the divider |
 | `battery` with much more than the multimeter | too much arrives at `D0` | Switch off and unplug at once, then check the divider: `D0` must get half of the voltage |
 
-There is no `RESULT: FAILED` here: as long as `RESULT: ok` is missing, one of the buttons has not worked.
+There is no `RESULT: FAILED` here: as long as `RESULT: ok` is missing, one of the buttons has not worked. When all is well, switch the battery off and unplug the board.
 
 ### Step 6: the four stations
 
@@ -274,7 +274,7 @@ Two stations with the same number disturb each other, and no device notices it. 
 
 ### Step 7: the receiver and the first scan
 
-1. Screen, buttons and battery are connected since steps 4 and 5. Put the antenna on. Flash `receiver.bin` and switch the battery on. The cable is still in, so `RECEIVER` appears only for a moment, and then `USB DISK`.
+1. Screen, buttons and battery are connected since steps 4 and 5. If the capacitor and the red light are still missing, add them now, see [Wiring](#wiring). Put the antenna on. Flash `receiver.bin` and switch the battery on. The cable is still in, so `RECEIVER` appears only for a moment, and then `USB DISK`.
 2. Copy the same `plan.csv` onto the disk, wait for `SAVED`, click **Eject**, unplug the cable and press `ok`. Now the screen shows `RECEIVER` with the main menu. The bottom of the screen always tells what the three buttons do: here `up` and `down` go to a line, and `choose` takes it.
 3. Put the four stations around you, at least 1 m away, and switch them on.
 4. Choose `Scan`. The name of the site and `nodes 4` appear. Press `start`.
