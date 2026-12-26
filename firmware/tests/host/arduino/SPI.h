@@ -27,6 +27,7 @@ public:
 
 private:
     int sck_ = -1, mosi_ = -1;
+    bool is_taken_ = false;
 };
 
 extern SPIClass SPI;

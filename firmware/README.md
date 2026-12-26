@@ -357,7 +357,7 @@ python C:\lora\serial_files.py --port COM6 delete plan.csv
 |---|---|---|
 | blinks 1 to 4 times, pause | all is well; this is the number of the station | |
 | on all the time | files on the disk are not saved yet | Wait, do not pull the cable |
-| blinks fast and evenly | `plan.csv` or `station.txt` is missing or wrong, or could not be saved, or the radio has failed | Copy both files again and **Eject**. Look for `station.txt.txt`. If that does not help, flash `radio-trial`. If no disk appears although the computer is on the cable, the memory for the files cannot be read: flash `usb-disk` and type `state`; if it says `THE FILES IN THE FLASH CANNOT BE READ`, the word `format` helps, and it deletes all files |
+| blinks fast and evenly | `plan.csv` or `station.txt` is missing or wrong, or could not be saved, or the radio has failed | Copy both files again and **Eject**. Look for `station.txt.txt`. If that does not help, flash `radio-trial`. If no disk appears on the computer, try another cable first: many only charge. If there is still none, flash `usb-disk` and type `state`. If it says `THE FILES IN THE FLASH CANNOT BE READ`, type `format`, which deletes all files, then flash `transmitter` again and copy both files again |
 | dark | right after the start: it reads its files, which takes seconds when there are many. Longer: no power, or the radio board has no contact | Check switch, battery and radio board |
 
 - Until it has heard the others, a station listens first: it begins to send after a few seconds, with the default radio settings after about 12 at the latest.

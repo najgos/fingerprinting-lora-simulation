@@ -3,6 +3,8 @@
 #include <Arduino.h>
 #include <SPI.h>
 
+#include <stdexcept>
+
 namespace {
 
 constexpr int DC = 5;  // by the document of the board
@@ -54,11 +56,14 @@ bool SPIClass::begin(int8_t sck, int8_t, int8_t mosi, int8_t) {
 }
 
 void SPIClass::beginTransaction(const SPISettings& settings) {
+    if (is_taken_) throw std::logic_error("on the board this waits for ever: a transaction has not ended");
+    is_taken_ = true;
     board->use_screen_bus(settings.hertz, settings.mode, sck_, mosi_);
 }
 
 void SPIClass::endTransaction() {
     send();
+    is_taken_ = false;
 }
 
 uint8_t SPIClass::transfer(uint8_t byte) {
