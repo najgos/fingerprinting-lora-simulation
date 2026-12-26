@@ -70,11 +70,16 @@ def git(*args):
 
 # --- the host program ------------------------------------------------------------------------------------------------
 
-_host = None
+_host, _building = None, threading.Lock()
 
 
 def host():
     """The path of fwhost, built once per run into a temporary folder."""
+    with _building:
+        return _built_host()
+
+
+def _built_host():
     global _host
     if _host is None:
         script = ROOT / "firmware/tests/build_host.py"
@@ -136,10 +141,44 @@ def parallel(function, items):
 
 # --- stage 0 ---------------------------------------------------------------------------------------------------------
 
-@criterion("E0.K1", "no file of the desktop program, its tests, documents and workflow has changed")
+# The only changes outside firmware/, word for word as the user approved them with contract 10.
+APPROVED = {"README.md": [
+    ("The firmware of the radio boards does not exist yet; a virtual receiver takes its place for practice.",
+     "The firmware of the radio boards is in the folder [firmware/](firmware/README.md); nobody has tried it on real "
+     "boards yet. For practice there is a virtual receiver."),
+    ("**The firmware does not exist yet.** Firmware is the program that runs on the transmitters and on the receiver. "
+     "Without it they cannot measure anything, so for now only the practice with a simulated receiver is possible. "
+     "[docs/device-files.md](docs/device-files.md) is the instruction for writing the firmware. This text describes "
+     "the devices as they will behave when they follow it.",
+     "**Nobody has tried the firmware on real devices yet.** Firmware is the program that runs on the transmitters and "
+     "on the receiver. It is in the folder [firmware/](firmware/README.md), with instructions for flashing it and for "
+     "the first start. Without the devices you can practise with a simulated receiver. "
+     "[docs/device-files.md](docs/device-files.md) describes the files and radio frames of the devices exactly."),
+], "docs/device-files.md": [
+    ("**The firmware does not exist yet**, neither for the stations nor for the receiver. Until then "
+     "`field simulate-scan` and `field simulate-walk` write the recordings of a virtual receiver,",
+     "**The firmware is in the folder [firmware/](../firmware/README.md)**, for the stations and for the receiver. "
+     "Nobody has tried it on real devices yet. `field simulate-scan` and `field simulate-walk` write the recordings of "
+     "a virtual receiver,"),
+]}
+
+
+def approved_text(name):
+    """The document as it was, and as the user has approved it."""
+    before = after = git("show", f"{START}:{name}")
+    for old, new in APPROVED[name]:
+        need(after.count(old) == 1, f"the check itself is wrong: {name} does not hold {old[:50]!r} once")
+        after = after.replace(old, new)
+    return before, after
+
+
+@criterion("E0.K1", "no file of the desktop program, its tests, documents and workflow has changed, but approved texts")
 def unchanged():
     ours = [":(exclude)firmware", ":(exclude).autopilot", ":(exclude).gitignore",
-            ":(exclude).github/workflows/firmware.yml"]
+            ":(exclude).github/workflows/firmware.yml", *(f":(exclude){name}" for name in APPROVED)]
+    for name in APPROVED:
+        need((ROOT / name).read_text(encoding="utf-8").rstrip("\n") in [x.rstrip("\n") for x in approved_text(name)],
+             f"{name} has other changes than the approved ones")
     changed = git("diff", "--name-only", START, "--", ".", *ours)
     need(not changed, f"changed: {changed.split()}")
     new = git("ls-files", "--others", "--exclude-standard", "--", ".", *ours)
@@ -4895,7 +4934,7 @@ OPTIMAL_PA = [tuple(map(int, x.split())) for x in OPTIMAL_PA.replace("\n", "").s
 class Chips:
     """What the log of `--chips` tells: `radio_at` for every begin of sending or listening, the light, the screen."""
 
-    def __init__(self, path, what, restarts=()):
+    def __init__(self, path, what, restarts=(), radio=True):
         self.what, self.buses, self.pins, self.inputs = what, {}, collections.defaultdict(list), {}
         self.started, self.screen, last = [], [], 0  # started: (time, "send" or "listen", settings)
         self.restarts = sorted(restarts)
@@ -4922,7 +4961,7 @@ class Chips:
             else:
                 need(word in ("command", "data"), f"{what}: a line of the log: {line[:60]}")
                 self.screen.append((t, word, bytes.fromhex(rest[0])))
-        need(self.buses.get("radio", [])[1:] == [0, 7, 8, 9, 41] and 1e6 <= self.buses["radio"][0] <= 16e6,
+        need(not radio or self.buses.get("radio", [])[1:] == [0, 7, 8, 9, 41] and 1e6 <= self.buses["radio"][0] <= 16e6,
              f"{what}: the bus of the radio: {self.buses.get('radio')}")
 
     def _forget(self, known=True, lost=0):
@@ -5671,6 +5710,7 @@ def device_flashes():
 
 
 IMAGES = ["receiver.bin", "transmitter.bin", "usb-disk.bin"]
+TRIALS = ["buttons-trial.bin", "radio-trial.bin", "screen-trial.bin"]  # from stage 5 on
 
 
 def latest_logs():
@@ -5695,21 +5735,26 @@ def emulated(texts, word):
     return found
 
 
-@criterion("E4.K6", "GitHub Actions leaves the three images with pinned libraries, and each starts in the emulator")
+@criterion("E4.K6", "GitHub Actions leaves the images for the devices with pinned libraries; each starts in emulation")
 def device_images():
     ini = (ROOT / "firmware/platformio.ini").read_text()
     for name in ("transmitter", "receiver", "usb-disk"):
         need(re.search(rf"^\[env:{name}\]", ini, re.M), f"platformio.ini has no environment {name}")
     for library in ("jgromes/RadioLib", "adafruit/Adafruit-ST7735-Library", "adafruit/Adafruit-GFX-Library"):
         need(re.search(rf"github\.com/{library}(\.git)?#", ini, re.I), f"platformio.ini does not pin {library}")
+    judge_images(IMAGES, others=TRIALS)
+
+
+def judge_images(images, others=()):
+    """The artifact holds these images, and no more than `others` besides; each has run in the emulator."""
     texts, digest = latest_logs()
     facts = uploaded_facts(texts, digest)
     listed = sorted(set(re.findall(r"^\S+Z image (\S+) \d+\s*$", facts, re.M)))
-    need(listed == IMAGES, f"the artifact holds {listed} instead of {IMAGES}")
-    for name in IMAGES:
+    need(set(images) <= set(listed) <= {*images, *others}, f"the artifact holds {listed}")
+    for name in listed:
         check_image(facts, name)
     ran = {name: list(map(int, rest)) for name, *rest in emulated(texts, "image")}
-    need(sorted(ran) == IMAGES, f"in the emulator ran {sorted(ran)}")
+    need(sorted(ran) == listed, f"in the emulator ran {sorted(ran)}")
     for name, (seconds, starts, faults) in ran.items():
         need(seconds >= 30 and starts == 1 and faults == 0,
              f"{name} in the emulator: its main loop ran {seconds} s, {starts} starts, {faults} faults")
@@ -5760,6 +5805,346 @@ def in_emulator():
     need(all(raw[:4].hex() == site.id and raw[4] == sent[0][4] for raw in sent), "frames of another site or station")
     need(counters == sorted(counters) and counters[-1] - counters[0] <= len(counters) * 1.1,
          f"the counters of the station: {counters[:5]} ... {counters[-3:]}")
+
+# --- stage 5 ---------------------------------------------------------------------------------------------------------
+
+def play_trial(name, events, log, *options):
+    """[(time, word, rest)] of what `fwhost NAME-trial` prints; `text` is a line at the serial port."""
+    text = "".join(f"{t} {what}\n" for t, what in sorted(events, key=lambda e: e[0]))
+    r = fw(f"{name}-trial", *options, "--chips", log, data=text.encode(), timeout=120)
+    shown = []
+    for line in r.stdout.decode().splitlines():
+        t, word, *rest = line.split(" ", 2)
+        shown.append((int(t), word, rest[0] if rest else ""))
+    return shown
+
+
+def typed(text):
+    return f"serial {(text + chr(13)).encode().hex()}"
+
+
+def said(shown, pattern, since=0, until=UNPRESSED):
+    """[(time, match)] of the lines of text that fit."""
+    found = [(t, re.fullmatch(pattern, text)) for t, word, text in shown if word == "text" and since <= t < until]
+    return [(t, m) for t, m in found if m]
+
+
+def lines_of(shown):
+    return [text for _, word, text in shown if word == "text"]
+
+
+OK_LINES = [r"chip: ok", r"clock 1\.8 V: ok", r"clock 3\.0 V: ok", r"end of sending: ok", r"send delay: (\d+) us",
+            r"RESULT: ok"]
+
+
+@criterion("E5.K1", "the radio trial tells whether the chip answers, its clock runs and sending works, and what fails")
+def radio_trial():
+    cases = [("good", [], 300, []), ("another delay", [], 700, []),
+             ("no chip", [(0, "radio off")], 300, ["chip: no answer"]),
+             ("a clock for 3.0 V", [(0, "clock 3000")], 300, [r"clock 1\.8 V: FAILED.*"]),
+             ("no clock", [(0, "clock 5000")], 300, [r"clock 1\.8 V: FAILED.*", r"clock 3\.0 V: FAILED.*"]),
+             ("no interrupt", [(0, "dio1 off")], 300, ["end of sending: FAILED.*"])]
+
+    def one(case):
+        name, events, delay, faults = case
+        log = folder / f"{name.replace(' ', '-')}.txt"
+        shown = play_trial("radio", [*events, (30_000_000, "off")], log, "--send-delay", delay)
+        need(lines_of(shown)[:1] and lines_of(shown)[0].startswith("start: "), f"{name}: begins {lines_of(shown)[:2]}")
+        results = said(shown, "RESULT: .*")
+        need(len(results) == 1 and results[0][0] <= 15_000_000, f"{name}: results {[m[0] for _, m in results]}")
+        chips = Chips(log, name)
+        light = chips.light(results[0][0] + 1_000_000, 30_000_000)
+        if not faults:
+            for pattern in OK_LINES:
+                need(len(said(shown, pattern)) == 1, f"{name}: no line {pattern!r} in {lines_of(shown)}")
+            measured = int(said(shown, OK_LINES[4])[0][1][1])
+            need(abs(measured - delay) <= 50, f"{name}: a send delay of {measured} us instead of {delay}")
+            need(light == "on", f"{name}: the light says {light}")
+            volts = {now[0x97][0] for _, _, now in chips.started if now["known"] and now.get(0x97)}
+            need(volts == {2, 6}, f"{name}: tried the voltages {volts} of the clock, not 1.8 and 3.0 V")
+            need(chips.started[-1][1] == "listen", f"{name}: does not listen afterwards")
+            chips.judge_radio(trial_site(9), chips.started[-1][0], sends=False)
+        else:
+            need(results[0][1][0].startswith("RESULT: FAILED, "), f"{name}: {results[0][1][0]}")
+            for pattern in faults:
+                need(len(said(shown, pattern)) == 1, f"{name}: no line {pattern!r} in {lines_of(shown)}")
+            need(light == "fast", f"{name}: the light says {light}")
+            if name == "a clock for 3.0 V":
+                need(said(shown, OK_LINES[2]) and "3.0 V" in results[0][1][0], f"{name}: {lines_of(shown)}")
+
+    with tempfile.TemporaryDirectory(dir=TEMP) as folder:
+        folder = pathlib.Path(folder)
+        parallel(one, cases)
+        # after a repair, without switching off; `log` shows everything once more
+        shown = play_trial("radio", [(0, "radio off"), (20_000_000, "radio on"), (21_000_000, typed("again")),
+                                     (50_000_000, typed("log")), (52_000_000, "off")], folder / "again.txt")
+        need(said(shown, "RESULT: ok", 21_000_000, 40_000_000), f"tried again: {lines_of(shown)}")
+        first = [x for t, w, x in shown if w == "text" and t < 50_000_000]
+        again = [x for t, w, x in shown if w == "text" and t >= 50_000_000]
+        need([x for x in again if x in first] == first, f"'log' shows {again}")
+
+
+def trial_site(sf):
+    return make_site("trial", sf=sf, bw_khz=125, tx_dbm=14, payload_bytes=10, sub_band="869.4-869.65")[0]
+
+
+@criterion("E5.K2", "two boards with the radio trial answer each other: signal both ways, and how late a frame is told")
+def two_radios():
+    def one(case):
+        sf, late = case
+        end = {7: 40_000_000, 9: 60_000_000, 12: 240_000_000}[sf]
+        where = folder / str(sf)
+        where.mkdir()
+        both = [(16_000_000, typed(f"sf {sf}"))] if sf != 9 else []
+        ask = [*both, (18_000_000, typed("ping")), (end, "off")]
+        alone = play_trial("radio", ask, where / "alone.txt", "--late", late)
+        asked = [(t, x) for t, w, x in alone if w == "sent" and t > 18_000_000]
+        need(len(asked) == 10 and all(len(x) == 20 for _, x in asked), f"SF {sf}: asks {len(asked)} times")
+        need(said(alone, "PING: 0 of 10 answered.*"), f"SF {sf}: alone {lines_of(alone)[-3:]}")
+        begins = [b[0] - a[0] for a, b in zip(asked, asked[1:], strict=False)]
+        need(min(begins) >= 10 * frame_us(trial_site(sf)), f"SF {sf}: sends more than a tenth of the time")
+
+        heard = [(t, f"frame {x} 150 -20") for t, x in asked]
+        other = play_trial("radio", [*both, *heard, (end, "off")], where / "other.txt", "--late", late, "--seed", 5)
+        answers = [(t, x) for t, w, x in other if w == "sent" and t > 18_000_000]
+        need(len(answers) == 10, f"SF {sf}: the other board answers {len(answers)} of 10")
+        lost = answers[:3] + answers[4:]
+        shown = play_trial("radio", [*ask, *((t, f"frame {x} 100 24") for t, x in lost)], where / "asks.txt",
+                           "--late", late)
+        need([x for t, w, x in shown if w == "sent" and t > 18_000_000] == [x for _, x in asked],
+             f"SF {sf}: the answers change the questions")
+        good = said(shown, r"ping (\d+): here (-\d+) dBm, (-?\d+\.\d) dB, there (-\d+) dBm, (-?\d+\.\d) dB")
+        need([int(m[1]) for _, m in good] == [1, 2, 3, 5, 6, 7, 8, 9, 10], f"SF {sf}: {lines_of(shown)[-12:]}")
+        need(all(m.groups()[1:] == ("-50", "6.0", "-75", "-5.0") for _, m in good), f"SF {sf}: {good[0][1][0]!r}")
+        need(len(said(shown, "ping 4: no answer")) == 1, f"SF {sf}: the lost answer is not told")
+        total = said(shown, r"PING: 9 of 10 answered, a frame is told (-?\d+) us late")
+        need(len(total) == 1 and abs(int(total[0][1][1]) - late) <= 100,
+             f"SF {sf}: {[x for x in lines_of(shown) if x.startswith('PING')]} instead of {late} us")
+        Chips(where / "asks.txt", f"asks with SF {sf}").judge_radio(trial_site(sf), 18_000_000)
+        Chips(where / "other.txt", f"answers with SF {sf}").judge_radio(trial_site(sf), 18_000_000)
+
+    with tempfile.TemporaryDirectory(dir=TEMP) as folder:
+        folder = pathlib.Path(folder)
+        parallel(one, [(7, 0), (9, 1600), (12, 30_000)])
+
+
+WHITE, RED, GREEN, BLUE, YELLOW = b"\xff\xff", b"\xf8\0", b"\x07\xe0", b"\0\x1f", b"\xff\xe0"
+
+
+def judge_edges(what, rows):
+    """The picture `edges`: a white line all around, four coloured squares, something in the middle."""
+    dot = [[row[i:i + 2] for i in range(0, 480, 2)] for row in rows]
+    around = {*dot[0], *dot[239], *(row[0] for row in dot), *(row[239] for row in dot)}
+    need(around == {WHITE}, f"{what}: the outermost dots are {[x.hex() for x in around][:4]}")
+    second = {*dot[1][1:239], *dot[238][1:239], *(row[1] for row in dot[1:239]), *(row[238] for row in dot[1:239])}
+    need(second == {b"\0\0"}, f"{what}: the dots beside them are {[x.hex() for x in second][:4]}")
+    for name, color, y, x in (("upper left", RED, 10, 10), ("upper right", GREEN, 10, 190),
+                              ("lower left", BLUE, 190, 10), ("lower right", YELLOW, 190, 190)):
+        square = {c for row in dot[y:y + 40] for c in row[x:x + 40]}
+        need(square == {color}, f"{what}: the square at the {name} is {[c.hex() for c in square][:4]}")
+    need(any(c != b"\0\0" for row in dot[60:180] for c in row[60:180]), f"{what}: no arrow in the middle")
+
+
+@criterion("E5.K3", "the screen trial shows the edges, the way up, the colours and fine dots, and can be turned")
+def screen_trial():
+    plain = {"red": RED, "green": GREEN, "blue": BLUE, "white": WHITE}
+    names = ["edges", *plain, "dots"]
+    with tempfile.TemporaryDirectory(dir=TEMP) as folder:
+        folder = pathlib.Path(folder)
+        rx = Receiver(new_flash(folder, 512 * 1024, {}), "--chips", folder / "receiver.txt")
+        rx.look(2_000_000)
+        rx.close()
+        usual = Panel(Chips(folder / "receiver.txt", "the receiver"))
+        usual.play(2_000_000)
+        usual.picture()
+
+        def one(turns):
+            events = [(500_000, typed(f"rotation {turns}"))] if turns else []
+            log = folder / f"{turns}.txt"
+            shown = play_trial("screen", [*events, (60_000_000, "off")], log)
+            chips = Chips(log, f"rotation {turns}", radio=False)
+            need(chips.buses.get("screen", [0])[0] <= 40e6 and chips.buses["screen"][1:] == [3, 44, 43],
+                 f"the bus of the screen: {chips.buses.get('screen')}")
+            panel = Panel(chips)
+            seen = said(shown, r"picture ([1-6]) (\w+), (\d+) ms", 0 if not turns else 700_000)
+            need(turns or seen and seen[0][0] <= 1_500_000 and seen[0][1][2] == "edges",
+                 f"begins with {[m[0] for _, m in seen[:1]]}")
+            need({m[2] for _, m in seen} == set(names) and all(names[int(m[1]) - 1] == m[2] for _, m in seen),
+                 f"the pictures {sorted({m[0] for _, m in seen})}")
+            need(all(b[0] - a[0] >= 3_000_000 for a, b in zip(seen, seen[1:], strict=False)), "a picture goes too soon")
+            for t, m in seen[:7]:
+                panel.play(t + 2_500_000)
+                rows, what = panel.picture(), f"rotation {turns}, picture {m[2]}"
+                if m[2] == "edges":
+                    edges = rows
+                    ways = [w for w in turned(rows) if w[10][20:22] == RED]  # how the panel is built in is not known
+                    need(len(ways) == 1, f"{what}: no red square, or several")
+                    judge_edges(what, ways[0])
+                elif m[2] == "dots":
+                    need(set(rows) == {(WHITE + b"\0\0") * 120, (b"\0\0" + WHITE) * 120} and
+                         all(a != b for a, b in zip(rows, rows[1:], strict=False)), f"{what}: not every second dot")
+                else:
+                    need(set(rows) == {plain[m[2]] * 240}, f"{what}: not one colour")
+            need(turns or panel.state.get(0x36, b"\0")[:1] == usual.state.get(0x36, b"\0")[:1],
+                 "rotation 0 is not that of the receiver")
+            return edges
+
+        pictures = parallel(one, range(4))
+        for turns, rows in enumerate(pictures):
+            need(list(turned(pictures[0]))[turns] == rows,
+                 f"rotation {turns} is not the picture turned {turns} times to the right")
+
+
+@criterion("E5.K4", "the buttons trial names each button, counts its bounces, and shows the voltage of the battery")
+def buttons_trial():
+    with tempfile.TemporaryDirectory(dir=TEMP) as folder:
+        folder = pathlib.Path(folder)
+        events, want, t, rng = [(0, "battery 3900")], [], 5_000_000, random.Random(7)
+        for button in ("up", "middle", "down", "down", "up"):
+            bounces, held = rng.randrange(0, 4), rng.randrange(60, 900) * 1000
+            at = t
+            for _ in range(bounces):
+                events += [(at, f"low {button}"), (at + 700, f"high {button}")]
+                at += 1500
+            events += [(at, f"low {button}"), (t + held, f"high {button}")]
+            want.append((button, t, t + held, 2 * bounces + 2))
+            t += 2_000_000
+        events += [(20_000_000, "battery 3500"), (40_000_000, "off")]
+        shown = play_trial("buttons", events, folder / "log.txt")
+        pressed = said(shown, "(up|middle|down) pressed")
+        released = said(shown, r"(up|middle|down) released after (\d+) ms, (\d+) changes")
+        need([m[1] for _, m in pressed] == [w[0] for w in want] == [m[1] for _, m in released],
+             f"told are {lines_of(shown)}")
+        for (button, begin, end, changes), (a, _), (b, m) in zip(want, pressed, released, strict=True):
+            need(0 <= a - begin <= 100_000 and 0 <= b - end <= 200_000, f"{button} at {begin}: told at {a} and {b}")
+            need(abs(int(m[2]) - (end - begin) / 1000) <= 2 and int(m[3]) == changes, f"{button} at {begin}: {m[0]!r}")
+        done = said(shown, "RESULT: ok")
+        need(len(done) == 1 and want[2][2] <= done[0][0] <= want[2][2] + 300_000, f"RESULT at {[t for t, _ in done]}")
+        volts = [(t, float(m[1])) for t, m in said(shown, r"battery (\d\.\d\d) V")]
+        need(volts and volts[0][0] <= 8_000_000 and abs(volts[0][1] - 3.9) <= 0.02, f"battery {volts[:1]}")
+        need(abs(volts[-1][1] - 3.5) <= 0.02 and len(volts) <= 8, f"battery {volts}")
+        chips = Chips(folder / "log.txt", "buttons", radio=False)
+        need([chips.inputs.get(n) for n in (2, 3, 4)] == ["pullup"] * 3 and 21 not in chips.pins, f"{chips.inputs}")
+        lit = [level for at, level in chips.pins[48] if at <= want[0][1] + 50_000]
+        need(lit and lit[-1] == 1 and [x for at, x in chips.pins[48] if at <= want[0][2] + 200_000][-1] == 0,
+             "the light is not lit while a button is pressed")
+
+        shown = play_trial("buttons", [(0, "low middle"), (10_000_000, "off")], folder / "stuck.txt")
+        need(said(shown, "middle is held down since the start", 0, 4_000_000) and not said(shown, "RESULT: .*"),
+             f"a button that is always down: {lines_of(shown)}")
+
+
+@criterion("E5.K5", "GitHub Actions leaves all six images, and each starts in the emulator")
+def all_images():
+    ini = (ROOT / "firmware/platformio.ini").read_text()
+    for name in TRIALS:
+        need(re.search(rf"^\[env:{name[:-4]}\]", ini, re.M), f"platformio.ini has no environment {name[:-4]}")
+    judge_images([*IMAGES, *TRIALS])
+
+
+@criterion("E5.K6", "station and receiver tell a radio that starts but never sends, or whose clock stands still")
+def silent_radio():
+    with tempfile.TemporaryDirectory(dir=TEMP) as folder:
+        folder = pathlib.Path(folder)
+        site, plan = make_site(width=20.0, height=10.0, frames=2, **FAST)
+        wait = 10_000_000 + 12 * site.period_ms * 1000
+
+        def station(case):
+            name, fault, repair = case
+            where = folder / name
+            where.mkdir()
+            flash = new_flash(where, 512 * 1024, {"plan.csv": plan, "station.txt": b"2\n"})
+            broken, good = 20_000_000, 50_000_000
+            air = Air(site, random.Random(3), loss=0)
+            events = [(0, "battery 3900"), *air.frames(range(int(90e6 / air.period)), silent=(2,)), (90_000_000, "off")]
+            events += [(broken, fault), (good, repair)] if name != "restarts" else [
+                (t, "radio restart") for t in range(broken, 80_000_000, 15_000_000)]
+            shown = play_station(flash, events, where / "log.txt")
+            chips = Chips(where / "log.txt", name)
+            need(chips.light(5_000_000, broken) == 2, f"{name}: the light before it: {chips.light(5_000_000, broken)}")
+            if name == "restarts":
+                need(chips.light(broken, 88_000_000) == 2, "a chip that restarts now and then looks like a fault")
+                return
+            need(chips.light(broken + wait, good) == "fast",
+                 f"{name}: the light says {chips.light(broken + wait, good)}, although nothing is sent")
+            need(chips.light(good + wait, 89_000_000) == 2, f"{name}: the light after the repair is wrong")
+            need(sum(w == "sent" for t, w, _ in shown if t > good + wait) >= 60, f"{name}: does not send again")
+
+        def receiver(_):
+            rx = Receiver(new_flash(folder, 512 * 1024, {"plan.csv": plan}), "--chips", folder / "rx.txt",
+                          air=Air(site, random.Random(4), loss=0))
+            rx.send(0, "clock 3000")
+            rx.look(11_000_000)
+            if not rx.look().is_message:  # in the main menu it need not try to listen
+                rx.open("Scan")
+                rx.until(lambda s: s.is_message, 10_100_000)
+            need(rx.look().has("RADIO FAILED"), f"a radio whose clock stands still: {rx.look().line!r}")
+            rx.send(rx.now + 1, "clock 1700")
+            if rx.ok().title == "RECEIVER":
+                rx.open("Scan")
+            rx.look(10_000_000 + 2 * rx.air.period)
+            rx.tap("middle")  # the signals stand on the next screen
+            need_signals(rx, site, rx.look(100_000))
+            rx.close()
+
+        parallel(lambda job: job[0](job[1]), [
+            (station, ("clock", "clock 3000", "clock 1700")), (station, ("interrupt", "dio1 off", "dio1 on")),
+            (station, ("restarts", "", "")), (receiver, None)])
+
+
+MESSAGES = ["RADIO FAILED", "MEMORY FAILED", "MEMORY FULL", "BATTERY WEAK", "NOT SAVED", "NOTHING SAVED", "NO NEW FILE",
+            "OTHER SITE", "OTHER PERIOD", "PLAN REFUSED", "MAP REFUSED", "ROUTE REFUSED", "NO PLAN", "NO MAP",
+            "NO ROUTE", "READING", "SAVING", "PLEASE WAIT", "STAND STILL", "GET READY"]
+WIRES = {"SCL": ("D7", 44), "SDA": ("D6", 43), "RES": ("D5", 6), "DC": ("D4", 5), "up": ("D1", 2), "middle": ("D2", 3),
+         "down": ("D3", 4), "battery": ("D0", 1)}
+
+
+@criterion("E5.K7", "the instructions name every image, wire, message, library and answer of the trials as in code")
+def instructions():
+    text = (ROOT / "firmware/README.md").read_text(encoding="utf-8")
+    rows = [[c.strip() for c in line.strip().strip("|").split("|")] for line in text.splitlines()
+            if line.lstrip().startswith("|")]
+    for name in [*IMAGES, *TRIALS]:
+        need(any(f"`{name}`" in row[0] for row in rows), f"no row of a table tells what {name} is for")
+    need(re.search(r"esptool(\.exe)? --chip esp32s3 --port COM\d+ write-flash 0x0 \S+\.bin", text), "no flash command")
+    for part, (pin, gpio) in WIRES.items():
+        need(any(re.search(rf"\b{part}\b", row[0], re.I) and any(re.search(rf"\b{pin}\b", c) for c in row[1:]) and
+                 any(re.search(rf"\bGPIO ?{gpio}\b", c) for c in row[1:]) for row in rows),
+             f"the wiring: no row for {part}, {pin}, GPIO{gpio}")
+    code = "".join(p.read_text(encoding="utf-8") for p in (ROOT / "firmware").rglob("*.cpp") if ".pio" not in p.parts)
+    for message in MESSAGES:
+        need(message in code, f"the check itself is wrong: {message}")
+        need(f"`{message}`" in text, f"the message {message} is not explained")
+    for line in ("RESULT: ok", "RESULT: FAILED", "chip: no answer", "clock 1.8 V: FAILED", "end of sending: FAILED",
+                 "no answer", "is held down since the start"):
+        need(line in text, f"the answer {line!r} of a trial is not explained")
+    for word in ("again", "ping", "sf 7", "rotation 1", "log"):
+        need(f"`{word}`" in text, f"the word {word!r} for a trial is not explained")
+    for thing in ("station.txt.txt", "plan.csv", "map.bin", "route.csv", "antenna", "serial_files.py"):
+        need(thing in text, f"{thing} is not mentioned")
+    ini = (ROOT / "firmware/platformio.ini").read_text()
+    for address, commit in re.findall(r"^\s+https://github\.com/([\w./-]+?)(?:\.git)?#([0-9a-f]{40})", ini, re.M):
+        need(any(address.lower() in " ".join(row).lower() and commit[:7] in " ".join(row) for row in rows),
+             f"the table of licences lacks {address} at {commit[:7]}")
+
+    def anchor(title):
+        plain = re.sub(r"\[([^]]*)\]\([^)]*\)", r"\1", title).strip().lower()
+        return re.sub(r"[^\w\- ]", "", plain).replace(" ", "-")
+    outside = re.sub(r"^```.*?^```", "", text, flags=re.M | re.S)
+    anchors = {anchor(t) for t in re.findall(r"^#+ (.*)$", outside, re.M)}
+    for target in re.findall(r"\]\(([^)\s]+)\)", outside):
+        if target.startswith("#"):
+            need(target[1:] in anchors, f"a link to {target}, which is no title")
+        elif not re.match(r"https?:", target):
+            need((ROOT / "firmware" / target.split("#")[0]).exists(), f"a link to {target}, which does not exist")
+
+
+@criterion("E5.K8", "README.md and docs/device-files.md say where the firmware is, in the words the user has approved")
+def approved_documents():
+    for name in APPROVED:
+        need((ROOT / name).read_text(encoding="utf-8").rstrip("\n") == approved_text(name)[1].rstrip("\n"),
+             f"{name} does not hold the approved text")
+
 
 
 def main():
