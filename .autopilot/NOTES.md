@@ -79,3 +79,6 @@
 - stage 5, review 2 | for the instructions: do not repeat `again` endlessly at SF 12, a test sends 3 s there
 - stage 5, review 2 | the fix in usb_driver.cpp (no listener without a disk) has no test that fails without it; the emulator has no USB
 - stage 5, iteration 3 | for the instructions: the screen trial says its lines also without a display, two every 5 s, so after about 4 minutes `log` no longer shows the reason of the start; very fast bounces of a button can be counted too low
+- stage 5, review 3 | buttons_trial.cpp `measure_battery`: no test covers `!battery_.is_steady()` (a dip at power-up told as the first line); `text.insert(text.size() - 1, " ")` depends on the form of the receiver's text
+- stage 5, review 3 | screen_trial.cpp `run`: `to be seen now: ...` comes with every picture in every round and pushes the start and the words out of `log`; only in the first round and after `rotation N` would do
+- stage 5, review 3 | tests/host/trial_player.cpp: the names of the trials stand in two places, and an unknown one plays the radio trial

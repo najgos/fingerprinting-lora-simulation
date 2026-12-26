@@ -8,8 +8,8 @@ Phase: stage loop
 Stage: 5 / 5
 Iteration: 3 / 12
 No progress: 0 / 2
-Passing: all of E0; all of E1; all of E2; all of E3; all of E4; E5.K1, K2, K6
-Running: none (waiting for GitHub Actions)
+Passing: all of E0; all of E1; all of E2; all of E3; all of E4; E5.K1 to K6, K9
+Running: none
 Lock: cse_01YBX8EeGLkXehdB18gRbnXh, since 2026-12-26 18:15
 Waiting for: none
 
