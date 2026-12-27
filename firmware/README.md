@@ -15,6 +15,12 @@ A file that is written onto a board as a whole is called an **image**. There are
 
 **Nobody has tried any of them on a real board yet.** They were only tested on a computer, with played parts. So begin with the trials, in the order of this page. Each tries one part alone, and what goes wrong is easier to find. Write down what you see, also when all is well.
 
+What the receiver shows on its screen:
+
+![Six screens of the receiver: the main menu, a scan before, during and after measuring, a walk with the position on the map, and files saved over USB](docs/receiver-main-screens.png)
+
+The program of the receiver has drawn these pictures on a computer, with made-up signals. They are no photos of a real screen. [All kinds of screens](docs/receiver-screens.png)
+
 1. [Wiring](#wiring)
 2. [Download the images](#download-the-images)
 3. [Flash a board](#flash-a-board)
@@ -450,9 +456,9 @@ Only used as tools, not part of the image: [PlatformIO Core](https://github.com/
 `sh firmware/tests/setup.sh` and `.venv/bin/python -m pytest -q firmware/tests` run the tests on Debian or Ubuntu, without a board. With PlatformIO Core 6.2.0, `pio pkg install -d firmware --no-save -l file://stubs/SD -l file://stubs/seesaw` and then `pio run -d firmware` compile. Without the first command PlatformIO would take the newest SD library from its registry and compile it; it is needed again when `firmware/.pio` was deleted. The merged images are `firmware/.pio/build/NAME/firmware.factory.bin`.
 
 - `common/`: what all programs share; `common/board/` needs the board, the rest also runs in the tests. `common/receiver/` is what the person sees on the receiver and what its buttons do, without the hardware: `layout.*` puts a screen in its place, `draw.*` paints it with Adafruit GFX. `radio.*` is the driver of the radio chip for stations and receiver, `station_device.*` and `station_radio.*` are the whole station, `receiver/receiver_device.*` with `receiver_radio.*`, `receiver_flash.*` and `screen_painter.*` the whole receiver. They reach pins, bus and clock only through `hardware.h`, the display through its library. `common/littlefs/` is littlefs with a change that keeps files from being overwritten: do not replace it without reading its README
-- `PYTHONPATH=. .venv/bin/python firmware/tests/draw_screens.py --out DIR` draws all kinds of screens of the receiver into `DIR/sheet.png`
+- `PYTHONPATH=. .venv/bin/python firmware/tests/draw_screens.py --out DIR` draws all kinds of screens of the receiver into `DIR/sheet.png`, and the few at the top of this page into `DIR/main.png`
 - [`docs/decisions.md`](docs/decisions.md): why the code is as it is, the known limits, and every command of `fwhost`
-- `firmware/docs/receiver-screens.png` is such a sheet; draw it again when a screen changes
+- `firmware/docs/receiver-screens.png` and `receiver-main-screens.png` are these two; draw them again when a screen changes
 - `transmitter/`, `receiver/`: the programs for the board. They bring together the device from `common/`, the real parts from `common/board/` and the tasks. A task never waits for another one: it looks at least every 10 ms what there is to do. The task of the radio has the highest priority, then come files and logic, display, and the calculation of the positions of a walk. A task that hangs for 30 s restarts the device, and so does a failed assertion, for example of littlefs; the files are then as after a power cut. When the flash is full of recordings, reading it at power-up takes seconds: meanwhile the receiver shows `READING`, and the light of a station stays dark. Every 5 s a line on UART0 tells that the program is alive, and how much memory and stack are left, see `common/board/tasks.h`
 - `common/pins.h`: every pin, and the two settings for [the voltage of the radio's clock and the way up of the picture](#change-a-setting). Devices, trials and tests follow them
 - `tests/emulator.py` starts the images in Espressif's emulator of the chip, as the last step of the images in GitHub Actions. That shows that memory, tasks and drivers begin and go on, not that radio, display, battery or USB work. A second job there runs it with `--devices`: the whole station and the whole receiver from `tests/chip/`, with the tasks, the flash and the memory of the chip, but a played radio chip, buttons and battery. The station sends, and a played person does a scan and a walk; `tests/whole_devices.py` says what must come out. The programs for that, `pio run -d firmware -e transmitter-emulator -e receiver-emulator`, are not for a board. The emulator needs the packages `libslirp0 libpixman-1-0 libgcrypt20 libsdl2-2.0-0`

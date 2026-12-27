@@ -3,7 +3,8 @@
     PYTHONPATH=. .venv/bin/python firmware/tests/draw_screens.py --out DIR
 
 DIR gets a picture NAME.ppm with its description NAME.txt for every screen, and sheet.png with all of them in twice
-their size. The sites and signals are made up. test_pictures.py checks the same pictures.
+their size. main.png is the picture at the top of ../README.md. The sites and signals are made up. test_pictures.py
+checks the pictures of the sheet.
 """
 import argparse
 import pathlib
@@ -181,10 +182,25 @@ SESSIONS = [
 ]
 
 
-def take_shots(host, folder):
-    """Plays all sessions. {name: (caption, texts of the screen)}, in their order; the pictures are in the folder."""
+# The few pictures in ../README.md: a day on which nothing goes wrong.
+MAIN_SESSIONS = [
+    Session(FILES, [], {"main-menu": (S, "main menu")}),
+    Session(FILES, [*OPENED, *hears(range(9)), *press(2, "middle")],
+            {"main-ready": (at(2, 0.4), "scan: ready to measure"), "main-measuring": (at(6, 0.4), "scan: measuring")}),
+    Session({"plan.csv": plan_file(nodes=[(0.0, 0.0)])},
+            [*OPENED, *hears(range(30)), *(e for i in range(4) for e in press(1 + 7 * i, "middle"))],
+            {"main-finished": (at(29), "scan: all measured")}),
+    Session(FILES, [*WALK, *STARTED, *frames(range(20), rssi=150), *press(5, "middle"), *press(6, "middle")],
+            {"main-walk": (at(7, 0.95), "walk: position on the map")}, ("--seed", 3)),
+    Session({}, [(S, "connect")], {"main-saved": (8 * S, "files copied over USB")},
+            copies={2 * S: ("plan.csv", GARDEN)}),
+]
+
+
+def take_shots(host, folder, sessions=SESSIONS):
+    """Plays the sessions. {name: (caption, texts of the screen)}, in their order; the pictures are in the folder."""
     shots = {}
-    for session in SESSIONS:
+    for session in sessions:
         host.ok("format", str(int(session.megabytes * 256) * 4096))
         fill(host, session.files)
         events = [*session.events, *((time, what) for name, (time, _) in session.shots.items()
@@ -201,7 +217,7 @@ def take_shots(host, folder):
     return shots
 
 
-def draw_sheet(folder, shots, columns=6):
+def draw_sheet(path, folder, shots, columns=6):
     size, gap, above = 480, 24, 30
     rows = (len(shots) + columns - 1) // columns
     sheet = Image.new("RGB", (columns * (size + gap) + gap, rows * (size + above + gap) + gap), "#ebebeb")
@@ -211,7 +227,7 @@ def draw_sheet(folder, shots, columns=6):
         draw.text((x, y), f"{i + 1}  {caption}", "black", ImageFont.load_default(20))
         with Image.open(folder / f"{name}.ppm") as picture:
             sheet.paste(picture.resize((size, size), Image.Resampling.NEAREST), (x, y + above))
-    sheet.save(folder / "sheet.png")
+    sheet.save(path)
 
 
 def main():
@@ -221,8 +237,10 @@ def main():
     folder.mkdir(parents=True, exist_ok=True)
     with tempfile.TemporaryDirectory() as work:
         work = pathlib.Path(work)
-        shots = take_shots(Host(build(work / "build"), work / "flash.bin"), folder)
-    draw_sheet(folder, shots)
+        host = Host(build(work / "build"), work / "flash.bin")
+        shots, main_shots = take_shots(host, folder), take_shots(host, folder, MAIN_SESSIONS)
+    draw_sheet(folder / "sheet.png", folder, shots)
+    draw_sheet(folder / "main.png", folder, main_shots, columns=3)
     print(folder / "sheet.png")
 
 
